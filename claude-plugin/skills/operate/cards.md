@@ -1,5 +1,7 @@
 # Cards
 
+For a monitored queue, use the listener's trusted launcher, directory and queue settings for `pefleet inbox --here` when available and for all card commands. Verify STATE before taking an answer.
+
 ## Before asking
 
 Filing an issue and starting work are separate decisions. If you notice a bug while watching a queue and need permission for both, give each its own card. A yes to filing alone leaves the work pending. Apply the same check to a design choice, a setup change or a release, even without a goal.
@@ -16,9 +18,10 @@ Filing an issue and starting work are separate decisions. If you notice a bug wh
 ## Writing a card
 
 - A card is a JSON file with the texts `title`, `about`, `decide`, `recommend` and `unsure`, and a list `more` with links and files if there are any. If something is missing, the command says what belongs there. Write it outside the repository, in the language of the person. If `pefleet help` lists `card --language`, run that before your first card, and again when you no longer know what it said: the person may have set a language. If they want another one for all cards, offer `PEFLEET_CARD_LANGUAGE`. Only your texts are in it. The keys of the JSON stay as they are.
+- Apply these rules to every card, including replacements and edits after a checker finding. Lead with the decision, what yes changes in the reader's current app or command and what stays unresolved. Name unsupported environments up front. Say when support is unknown. Use the actual request or observed events. Say who did what to which item and what happened. Never invent dialogue, imply an invented history or repeat a rejected illustration. Omit examples when the facts suffice. Only if an illustration materially clarifies a choice, make it specific and label it hypothetical. For replies, distinguish who saves the answer, who collects it, who acts and who gets a warning. A batch receipt alone proves neither reading nor action. Write prose in the reader's language. Copy every product name, pefleet command, subcommand, feature name and UI label exactly as displayed, including case. Keep `inbox`, `pefleet monitor status`, `Planned intake` and `Last collected` as written. After every edit check names against the source and verify IDs, targets and approval limits.
 - Write for somebody returning to the project. They should need no chat, link or diff to understand the decision. For a simple case use one short line per field.
   - Ask one plain question in `title` about the outcome.
-  - Start `about` with the affected workflow, who asked and why now. Distinguish observations, outside inspiration and hypothetical examples. Say when evidence is missing. Never invent a reason or incident. Say what works, what is done or where work stopped.
+  - Start `about` with the immediate effect and remaining gap in the affected workflow, who asked and why now. Distinguish observations, outside inspiration and hypothetical examples. Say when evidence is missing. Never invent a reason or incident. Say what works, what is done or where work stopped.
   - Compare the benefit and cost of each choice on the same terms in `decide`, including declining or waiting. Say exactly what agreeing changes and what needs a later decision. For a blocker, say what was already allowed and whether the proposed remedy would have prevented the stop. Put exact commands after the decision and references in `more`.
   - Give the reason for your choice in `recommend` and the main uncertainty and its consequence in `unsure`.
 - A goal can come to its gate with a card from its worker, and `pefleet inbox` says so. It is a claim and not a finding, so nobody has looked yet. Read the work yourself. Before replacing the card, check for an answer. If the person has already answered a local landing question, handle their reply below. Otherwise replace the card with your own after review.

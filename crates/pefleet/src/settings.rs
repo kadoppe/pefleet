@@ -879,14 +879,28 @@ impl Settings {
 
     /// How to call pefleet for this queue where this process was called, with the same environment
     pub fn call(&self) -> String {
+        self.call_with("pefleet")
+    }
+
+    /// The operator may listen and acknowledge in different shells.
+    pub(crate) fn queue_command(&self, words: &str) -> String {
+        let executable = quoted(&self.executable);
+        if self.elsewhere.is_some() {
+            format!("{} {words}", self.call_with(&executable))
+        } else {
+            format!("{}{executable} {words}", self.place_in_words())
+        }
+    }
+
+    fn call_with(&self, executable: &str) -> String {
         let Some(elsewhere) = &self.elsewhere else {
-            return "pefleet".into();
+            return executable.into();
         };
         let place = self.place_in_words();
         // It would lead to the queue of the caller.
         let without = elsewhere.caller_names_home && !place.contains("PEFLEET_HOME=");
         let env = if without { "env -u PEFLEET_HOME " } else { "" };
-        format!("cd {} && {env}{place}pefleet", quoted(&self.cwd))
+        format!("cd {} && {env}{place}{executable}", quoted(&self.cwd))
     }
 
     /// What somebody finds who calls `pefleet`. Workers can have the same directories in another order, because the

@@ -505,6 +505,8 @@ cp -R path/to/pefleet/examples/review-pr/. .pefleet/
 | [`extensions/theirs/comments`](../examples/review-pr/extensions/theirs/comments) | Check: the comments have the form that GitHub takes, and are about lines in the diff |
 | [`extensions/theirs/send`](../examples/review-pr/extensions/theirs/send) | You call this at the gate |
 
+The agent reviews the diff itself. Where relevant it looks for problems with concurrent edits, interruption and dependencies that are unavailable or do not answer in time. This needs no delegation or execution of the proposed code. If you copied the example earlier, update item 4 of `prompts/review-pr.md` to include these questions.
+
 The agent has to be allowed to run `get`, `git diff`, `git show`, `git grep` and `git rev-parse`, and to write into `.pefleet/goals`. Then add a goal for each review. The address has to end with the number:
 
 ```bash

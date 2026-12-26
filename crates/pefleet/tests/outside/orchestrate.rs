@@ -106,10 +106,14 @@ fn queue_delegation_on_start_and_resume() {
                     .trim_end()
                     .replace("DIR/repo/.pefleet", "DIR/home")
                     .replace(
-                        "`pefleet ",
-                        "`PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet ",
+                        "`PROGRAM ",
+                        "`PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home PROGRAM ",
                     )
-                    .replace("DIR", s.dir().to_str().unwrap());
+                    .replace("DIR", s.dir().to_str().unwrap())
+                    .replace(
+                        "PROGRAM",
+                        &pefleet::drivers::program::quoted(&crate::scene::under_test()),
+                    );
                 assert_eq!(briefing, expected);
                 let expected = if question.is_empty() {
                     "Wait for the person's instructions before taking any action."
@@ -119,5 +123,29 @@ fn queue_delegation_on_start_and_resume() {
                 assert_eq!(request, expected);
             }
         }
+    });
+}
+
+#[test]
+fn the_queue_executable_survives_a_different_path() {
+    play_on_one_terminal(|s| {
+        let selected = s.dir().join("queue's program");
+        std::os::unix::fs::symlink(crate::scene::under_test(), &selected).unwrap();
+        s.call_by(&selected);
+        crate::common::script(&s.stage.stub.join("pefleet"), "#!/bin/sh\nexit 44");
+        let path = format!(
+            "{}:{}",
+            s.stage.stub.display(),
+            s.stage.path().to_string_lossy()
+        );
+        s.set("PATH", &path);
+        let expected = pefleet::drivers::program::quoted(&selected);
+        assert_eq!(s.try_run("orchestrate"), Some(7));
+        let started = read(&s.stage.stub.join("claude-started"));
+        assert!(started.contains(&format!("{expected} help")), "{started}");
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("{expected} start"))
+        );
     });
 }
