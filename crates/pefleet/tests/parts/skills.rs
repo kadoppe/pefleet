@@ -73,11 +73,6 @@ const OMITTED: &[Omitted] = &[
         "for a person at their own terminal, and for scripts",
     ),
     (
-        Kind::Setting,
-        &["PEFLEET_SANDBOX"],
-        "for trying pefleet or an extension away from the queue, and the skills are about the real one",
-    ),
-    (
         Kind::Option,
         &[
             "adopt --branch",
