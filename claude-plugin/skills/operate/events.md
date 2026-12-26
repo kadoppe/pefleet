@@ -9,6 +9,10 @@
 
 ## Continuous monitoring
 
+Here `pefleet` means the original trusted queue launcher. Keep its absolute path, executable override, working directory, queue environment and STATE across turns and scheduled checks. Verify `--version`, `help` and `check` there. Never switch to a PATH copy for watch, follow, pending, ack, inbox or cards. On unexpected drift, stop and report it.
+
+If status shows a daemon reader, compare it with the client. Different versions can work. On a refused batch or an incompatible pending batch, report the gap, preserve wait.json and coordinate a compatible update and restart with the owner. Reopen the inbox with that launcher. Verify STATE and status, recover any original batch once and check for later replies. Never clear the cursor, launch a competing wait or retry a persistent failure in a loop.
+
 If `pefleet help` lists `wait --follow`, check `pefleet monitor status` for daemon, listener, pending work and last collection. Check the independent notification route with the person. The request survives a gap. An unread reply notice can cover several replies during one gap. In the original conversation check `pefleet inbox --here` when available and reconcile pending batches and earlier actions before acting. A notice takes no answer and confirms no batch. Never turn it back on automatically. On return reconcile `pefleet list`, the cards you wrote and any pending work, even if the daemon ended. Do not start another operator or send input to a terminal.
 
 **Local Claude Code with Monitor**, if `pefleet help` lists `monitor watch` and this conversation owns the queue:

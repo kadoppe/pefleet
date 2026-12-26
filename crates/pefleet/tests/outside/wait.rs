@@ -1069,3 +1069,123 @@ fn update_review_reaches_even_an_old_skill_once() {
         assert!(!s.run(wait).contains(&name));
     });
 }
+
+#[test]
+fn reader_checks_the_offer_before_writing_and_keeps_the_gate_across_restart() {
+    play_on_one_terminal(|s| {
+        s.set("CODEX_THREAD_ID", "operator");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        crate::inbox::goal_at_gate(s);
+        crate::inbox::write_card(s, "Ready?");
+        s.run("card release card.json");
+        s.run("monitor on");
+        let daemon = s.daemon();
+        s.wait_until("started", || daemons_started(s) == 1);
+        let cursor = s.home().join("wait.json");
+        let path = s
+            .home()
+            .join(format!("shipped/{}/monitor-reader.json", daemon.pid()));
+        let marker =
+            json!({"schema":1,"pid":daemon.pid(),"version":"different","features":["delivery-v1"]});
+        write(&path, &marker.to_string());
+        let refusal = s.refused(POLL);
+        assert!(
+            refusal.contains("next-conditions") && refusal.contains("restart"),
+            "{refusal}"
+        );
+        assert!(!cursor.exists());
+        assert!(s.refused("monitor watch").contains("next-conditions"));
+        write(&path, "{}");
+        assert!(s.refused(POLL).contains("unknown"));
+        let mut compatible = marker;
+        compatible["features"] = json!(["delivery-v1", "next-conditions"]);
+        write(&path, &compatible.to_string());
+        let gate = poll(s);
+        assert_eq!(gate["events"][0]["event"], "gate");
+        let bytes = read(&cursor);
+        let record: Value = serde_json::from_str(&bytes).unwrap();
+        assert!(
+            !record["delivery"]["pending"]["next"]["conditions"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+        compatible["pid"] = json!(daemon.pid() + 1);
+        write(&path, &compatible.to_string());
+        assert!(
+            s.run("monitor status")
+                .contains("Pending batch may be unreadable")
+        );
+        let id = gate["batch"].as_str().unwrap();
+        assert!(s.run(&format!("monitor pending {id}")).contains(id));
+        drop(daemon);
+        crate::inbox::answer_in_the_file(s);
+        let _next = s.daemon();
+        s.wait_until("restart", || daemons_started(s) == 2);
+        assert!(s.run("monitor status").contains("next-conditions"));
+        assert_eq!(poll(s), gate);
+        assert_eq!(read(&cursor), bytes);
+        ack(s, &gate);
+        ack(s, &gate);
+        let reply = poll(s);
+        assert_eq!(reply["events"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["events"][0]["event"], "answer");
+        assert!(s.run("inbox --here").contains("Why?"));
+        let taken: Value = serde_json::from_str(&s.run("card --take release")).unwrap();
+        assert_eq!(taken["text"], "Why?");
+        assert!(taken["taken_at"].is_null());
+        assert_eq!(poll(s), reply);
+        let replay: Value = serde_json::from_str(&s.run("card --take release")).unwrap();
+        assert!(replay["taken_at"].is_number());
+        ack(s, &reply);
+        assert!(
+            s.run("monitor status")
+                .contains(reply["batch"].as_str().unwrap())
+        );
+        assert!(poll(s)["batch"].is_null());
+    });
+}
+
+#[test]
+fn reader_with_a_released_daemon() {
+    let Some(before) = std::env::var_os("PEFLEET_BEFORE") else {
+        return;
+    };
+    play_on_one_terminal(|s| {
+        s.call_by(before.as_ref());
+        let version = s.run("--version");
+        if !matches!(version.trim(), "pefleet 0.22.0" | "pefleet 0.23.0") {
+            return;
+        }
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        crate::inbox::goal_at_gate(s);
+        s.run("monitor on");
+        let daemon = s.daemon();
+        s.wait_until("started", || daemons_started(s) == 1);
+        s.update();
+        if version.contains("0.22.0") {
+            assert!(s.refused(POLL).contains("0.22.0"));
+            s.call_by(before.as_ref());
+            assert!(s.run("monitor status").contains("no offered batch"));
+            let gate = poll(s);
+            let bytes = read(&s.home().join("wait.json"));
+            drop(daemon);
+            s.update();
+            let _new = s.daemon();
+            s.wait_until("updated", || daemons_started(s) == 2);
+            assert_eq!(poll(s), gate);
+            assert_eq!(read(&s.home().join("wait.json")), bytes);
+            ack(s, &gate);
+            return;
+        }
+        assert!(
+            s.run("monitor status")
+                .contains("version 0.23.0 (delivery-v1, next-conditions)")
+        );
+        let gate = poll(s);
+        assert_eq!(gate["events"][0]["event"], "gate");
+        s.call_by(before.as_ref());
+        assert_eq!(poll(s), gate);
+        ack(s, &gate);
+    });
+}

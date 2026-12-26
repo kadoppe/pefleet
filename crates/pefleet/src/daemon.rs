@@ -103,6 +103,46 @@ pub fn running(home: &Path) -> Option<i32> {
     }
 }
 
+/// A listener can outlive several daemons. Bind a reader description to one
+/// completed startup, including the snapshot in case a PID gets reused.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Instance {
+    Stopped,
+    Uncertain,
+    Running {
+        pid: i32,
+        announced: i64,
+        nanos: i64,
+        file: u64,
+        snapshot: u64,
+    },
+}
+
+pub(crate) fn instance(home: &Path) -> Instance {
+    let pid = match owner(home) {
+        Owner::Nobody if running(home).is_none() => return Instance::Stopped,
+        Owner::Process(pid) => pid,
+        _ => return Instance::Uncertain,
+    };
+    let path = pid_file(home);
+    let (Ok(file), Ok(dir)) = (
+        path.symlink_metadata(),
+        files::kept(home, pid).symlink_metadata(),
+    ) else {
+        return Instance::Uncertain;
+    };
+    if !dir.is_dir() || !file.is_file() || read_pid(&path) != Some(pid) {
+        return Instance::Uncertain;
+    }
+    Instance::Running {
+        pid,
+        announced: file.mtime(),
+        nanos: file.mtime_nsec(),
+        file: file.ino(),
+        snapshot: dir.ino(),
+    }
+}
+
 /// What the daemon that runs has kept for itself. `None` without a daemon, and while it starts.
 pub fn kept(home: &Path) -> Option<PathBuf> {
     let kept = files::kept(home, running(home)?);

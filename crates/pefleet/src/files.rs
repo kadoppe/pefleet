@@ -55,7 +55,7 @@ pub fn go_with_daemon(command: Option<&str>) -> bool {
 
 /// Copy the shipped files for this process, because an upgrade may remove them while it runs, and those of the
 /// project, because the person may allow another version. The copy appears as a whole or not at all.
-pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
+pub fn keep(settings: &Settings, reader: &Value) -> Result<PathBuf, String> {
     forget(&settings.home);
     let copy = kept(&settings.home, std::process::id().cast_signed());
     let unfinished = copy.with_extension("new");
@@ -81,6 +81,8 @@ pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
             project::keep_repo(&unfinished, repo).map_err(|error| failed(&copies, error))?;
         }
     }
+    let path = unfinished.join("monitor-reader.json");
+    fs::write(&path, reader.to_string()).map_err(|error| failed(&path, error))?;
     fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
     Ok(copy)
 }

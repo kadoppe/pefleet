@@ -574,7 +574,9 @@ impl Engine {
 
     pub(crate) fn run_with_intake(&mut self, intake: Option<Intake>) -> Result<(), Failure> {
         let post = daemon::take(&self.settings.home)?;
-        self.settings.use_shipped(files::keep(&self.settings)?);
+        let reader = crate::monitor::delivery::reader();
+        self.settings
+            .use_shipped(files::keep(&self.settings, &reader)?);
         post.announce()?;
         self.notice_sleep();
         self.hold_on_to(files::lock_file(&self.settings.home), post.number());

@@ -12,12 +12,16 @@ pub(super) fn checkpoint(
     position: &Position,
     d: &mut Delivery,
 ) -> Result<(), String> {
+    let reader = d
+        .pending
+        .as_ref()
+        .map(|_| delivery::Reader::observe(&engine.settings.home));
     let _lock = engine.lock()?;
     if monitor::read(&engine.settings.home)? == State::Off {
         return Err("monitoring stopped".into());
     }
     d.scan = Some(now());
-    delivery::save(engine, position, d)
+    delivery::save_checked(engine, position, d, reader.as_ref())
 }
 
 pub(super) fn offer(
