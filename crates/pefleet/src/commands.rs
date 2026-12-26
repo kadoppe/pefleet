@@ -1868,12 +1868,21 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
-        ["ack", id] => {
+        ["binding"] => {
             engine.need_own_home().map_err(failure)?;
-            say(monitor::delivery::ack(engine, id)?);
+            say(&monitor::binding(engine)?.to_string());
             return Ok(());
         }
-        _ => return told("usage: monitor on|off|status|watch|pending ID|ack ID"),
+        ["ack", id] | ["ack", id, "--if-on", _] => {
+            engine.need_own_home().map_err(failure)?;
+            say(monitor::delivery::ack(engine, id, words.get(3).copied())?);
+            return Ok(());
+        }
+        _ => {
+            return told(
+                "usage: monitor on|off|status|watch|binding|pending ID|ack ID [--if-on EPOCH]",
+            );
+        }
     };
     let phase = match state {
         State::Off => "off".to_string(),

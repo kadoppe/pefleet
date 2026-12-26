@@ -4,7 +4,7 @@
 pub mod delivery;
 
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -153,6 +153,43 @@ fn replace(engine: &Engine, name: &str, record: &serde_json::Value) -> Result<()
         })
 }
 
+// Unlike monitor.json, this stays put when the daemon notices a gap.
+// Only hosts that ask for a binding need one.
+const BINDING: &str = "monitor-binding.json";
+
+fn epoch(home: &Path) -> Result<Option<String>, String> {
+    if read(home)? == State::Off {
+        return Err("Monitoring is off".into());
+    }
+    load(home, BINDING)?
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(String::from)
+                .ok_or_else(|| "Invalid monitoring binding".into())
+        })
+        .transpose()
+}
+
+pub fn binding(engine: &Engine) -> Result<serde_json::Value, String> {
+    let _lock = engine.lock()?;
+    let home = &engine.settings.home;
+    let id = match epoch(home)? {
+        Some(id) => id,
+        None => {
+            let mut bytes = [0; 16];
+            fs::File::open("/dev/urandom")
+                .and_then(|mut f| f.read_exact(&mut bytes))
+                .map_err(|e| e.to_string())?;
+            let id = format!("{:032x}", u128::from_ne_bytes(bytes));
+            replace(engine, BINDING, &json!(id))?;
+            id
+        }
+    };
+    Ok(json!({"state": home.to_str().ok_or("Non-UTF8 queue directory")?, "epoch": id}))
+}
+
 pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
     let _lock = engine.lock()?;
     let before = read(&engine.settings.home)?;
@@ -162,6 +199,16 @@ pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
         (true, state) => state,
     };
     if after != before {
+        // Invalidate before changing state. A crash can require a new
+        // attachment, but cannot revive one across an off/on cycle.
+        if engine.has_lost_its_home() {
+            return Err("The queue directory changed".into());
+        }
+        if let Err(error) = fs::remove_file(engine.settings.home.join(BINDING))
+            && error.kind() != ErrorKind::NotFound
+        {
+            return Err(format!("Cannot invalidate monitoring binding: {error}"));
+        }
         save(engine, after)?;
     }
     Ok(after)
