@@ -162,13 +162,8 @@ pub struct Watcher {
 }
 
 /// What this queue can verify without hearing from the operator.
-fn recovery(
-    settings: &Settings,
-    queue: &Queue,
-    own: &[Card],
-    has_daemon: bool,
-    now: Time,
-) -> Option<&'static str> {
+fn recovery(settings: &Settings, queue: &Queue, own: &[Card]) -> Option<&'static str> {
+    use monitor::AnswerPosition;
     use pefleet_kernel::monitor::{GRACE, State};
 
     let home = &settings.home;
@@ -180,33 +175,39 @@ fn recovery(
     let Ok(cursor) = monitor::delivery::load(home) else {
         return Some("cursor");
     };
-    let overdue = |at: Time| queue.sleeps().awake(at.max(0), now) >= GRACE;
-    let alerted = matches!(state, State::Alerted { .. });
+    let at_read = now();
+    let overdue = |at: Time| queue.sleeps().awake(at.max(0), at_read) >= GRACE;
+    // A daemon holding its lock may have stopped between observations.
+    let gap = matches!(state, State::Alerted { .. })
+        || matches!(state, State::Missing { since } if queue.has_unfinished_goals() && overdue(since));
     if let Some(offer) = &cursor.1.pending {
-        if offer.at > now {
+        if offer.at > at_read {
             return Some("cursor");
         }
         if overdue(offer.at) {
             return Some("overdue");
         }
-        if alerted {
+        if gap {
             return Some("pending");
         }
-    } else if queue.has_unfinished_goals()
-        && (alerted || matches!(state, State::Missing { since } if !has_daemon && overdue(since)))
-    {
+    } else if gap && queue.has_unfinished_goals() {
         return Some("gap");
     }
     // A reply notice sent without a daemon does not establish collection.
-    own.iter()
-        .any(|card| {
-            card.waiting_answer().is_some_and(|answer| {
-                overdue(answer.at)
-                    && unresolved(card, Some(queue))
-                    && !monitor::covered(&cursor, &crate::cards::answer_key(card, answer))
-            })
-        })
-        .then_some("reply")
+    let mut warning = None;
+    for card in own {
+        if let Some(answer) = card.waiting_answer()
+            && overdue(answer.at)
+            && unresolved(card, Some(queue))
+        {
+            match monitor::answer_position(&cursor, &crate::cards::answer_key(card, answer)) {
+                AnswerPosition::Committed => (),
+                AnswerPosition::Offered => return Some("pending"),
+                AnswerPosition::Neither => warning = Some("reply"),
+            }
+        }
+    }
+    warning
 }
 
 impl Watcher {
@@ -306,7 +307,7 @@ impl Watcher {
                 let follower = why_doubtful(settings, queue, &entries, now);
                 let problem = queue.check_usable().err();
                 if problem.is_none() {
-                    warning = recovery(settings, queue, &own, has_daemon, now);
+                    warning = recovery(settings, queue, &own);
                 }
                 (problem, is_open, follower, entries)
             }

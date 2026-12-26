@@ -312,7 +312,7 @@ fn monitor_warns_once_per_gap_and_leaves_the_news_for_the_owner() {
         s.set("CODEX_THREAD_ID", "first");
         s.run("add a A");
         s.behave("a", "human");
-        let daemon = s.daemon();
+        let mut daemon = s.daemon();
         s.wait_until("parked", || s.log().contains("RUN waiting"));
         assert_eq!(news(s), "park a");
         s.run("monitor on");
@@ -336,7 +336,11 @@ fn monitor_warns_once_per_gap_and_leaves_the_news_for_the_owner() {
         let mut card = s.in_background("wait --card release");
         add_gated(s, "c");
         s.wait_until("unread gate", || s.status("c") == "gate");
+        daemon.signal(libc::SIGSTOP);
         s.ahead(200);
+        let shown = s.run("inbox --here");
+        daemon.signal(libc::SIGCONT);
+        assert!(shown.contains("Monitoring recovery unverified"), "{shown}");
         s.wait_until("loss without a command", || {
             s.notices_about("no queue wait") == 1
         });
@@ -1005,7 +1009,12 @@ fn inbox_recovery_without_a_host_distinguishes_missing_evidence_from_a_late_batc
         let batch = poll(s);
         // The fallback gets the same offer and exits without a receipt.
         assert_eq!(poll(s), batch);
-        assert!(!s.run("inbox").contains("Batch overdue"));
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("Batch pending, recovery unverified"),
+            "{shown}"
+        );
+        assert!(!shown.contains("Batch overdue"));
         s.ahead(180);
         let cursor = s.home().join("wait.json");
         let saved = read(&cursor);

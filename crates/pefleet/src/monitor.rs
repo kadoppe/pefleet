@@ -19,19 +19,32 @@ use crate::flock;
 /// Saved with the answer when the inbox takes responsibility for notification.
 pub const FALLBACK: &str = "notified_without_daemon";
 
-/// An offer can already be in the owner's hands, even before its receipt.
-pub(crate) fn covered(
+pub(crate) enum AnswerPosition {
+    Committed,
+    Offered,
+    Neither,
+}
+
+/// An offer includes older keys from the committed position too.
+pub(crate) fn answer_position(
     cursor: &(Option<delivery::Position>, delivery::Delivery),
     key: &str,
-) -> bool {
+) -> AnswerPosition {
     let (position, delivery) = cursor;
-    position
+    if position
         .as_ref()
         .is_some_and(|p| p.answers.contains_key(key))
-        || delivery
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.next.answers.contains_key(key))
+    {
+        AnswerPosition::Committed
+    } else if delivery
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.next.answers.contains_key(key))
+    {
+        AnswerPosition::Offered
+    } else {
+        AnswerPosition::Neither
+    }
 }
 
 fn outstanding(
@@ -54,7 +67,10 @@ fn outstanding(
         let Some(cursor) = cursor else {
             return true;
         };
-        !covered(cursor, &cards::answer_key(card, answer))
+        matches!(
+            answer_position(cursor, &cards::answer_key(card, answer)),
+            AnswerPosition::Neither
+        )
     })?;
     Some((cards, card))
 }
