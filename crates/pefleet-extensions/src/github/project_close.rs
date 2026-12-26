@@ -36,23 +36,24 @@ fn inspect(t: &Tracker, row: &Value) -> Result<Value, End> {
     } else {
         ("$entry:ID!", "")
     };
+    let content = "content{__typename ... on Issue {
+        id databaseId url number repository{id nameWithOwner} state title body updatedAt locked viewerCanClose
+        timelineItems(first:1,itemTypes:[REOPENED_EVENT]){totalCount}
+        subIssuesSummary{total completed}
+        subIssues(first:100){totalCount nodes{id url state stateReason} pageInfo{hasNextPage}}
+    }}";
     let selection = format!(
         r#"
         viewer{{id login}}
         repository(owner:$owner,name:$name){{defaultBranchRef{{target{{oid}}}} {release} }}
         entry:node(id:$entry){{... on ProjectV2Item {{
-          {} content{{__typename ... on Issue {{
-            id databaseId url number repository{{id nameWithOwner}} state title body updatedAt locked viewerCanClose
-            timelineItems(first:1,itemTypes:[REOPENED_EVENT]){{totalCount}}
-            subIssuesSummary{{total completed}}
-            subIssues(first:100){{totalCount nodes{{id url state stateReason}} pageInfo{{hasNextPage}}}}
-          }} }}
+          {} {content}
         }} }}"#,
         planned::ENTRY
     );
     let mut data = planned::bound(t, b, args, &selection, "", vars)?;
     let entry = &data["entry"];
-    let live = planned::row(t, b, entry, true)?.ok_or_else(invalid)?;
+    let live = planned::with_content(t, b, entry, content)?.ok_or_else(invalid)?;
     if live["state"] != "issue"
         || live["option"] != grant["done"]
         || ["entry", "item", "url"].iter().any(|k| live[*k] != row[*k])

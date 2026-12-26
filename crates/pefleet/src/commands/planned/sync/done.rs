@@ -152,7 +152,8 @@ fn close(e: &Engine, g: &Grant, scan: &mut Scan, item: &str) -> ResultOf<()> {
     }
     // No queue lock across a network call. The helper checks for replacement
     // again after its live read and before spending the one-shot approval.
-    let mut guard = json!({});
+    let pid = std::process::id();
+    let mut guard = json!({"pid":pid});
     for name in ["queue.json", GRANT, CONFIG] {
         let m = s.home.join(name).metadata().map_err(|_| STORAGE)?;
         guard[name] = json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len()]);
@@ -161,7 +162,12 @@ fn close(e: &Engine, g: &Grant, scan: &mut Scan, item: &str) -> ResultOf<()> {
     if json!(fresh.get(item)) != row["work"] {
         return Err("work changed during scan");
     }
+    // Only this command can attest that the guard belongs to the reviewed
+    // generation. The helper must not accept new file stamps on stdin alone.
+    let intent = format!("project-close-{pid}.intent");
+    report::save(e, &intent, &json!({"row":row,"guard":guard})).map_err(|_| STORAGE)?;
     let result = ask(e, g, "close", row, guard);
+    let _ = fs::remove_file(s.home.join(intent));
     if let Ok(status) = result {
         row["status"] = status;
         if row["status"] == "closed" {
@@ -179,17 +185,15 @@ fn close(e: &Engine, g: &Grant, scan: &mut Scan, item: &str) -> ResultOf<()> {
     }
 }
 
-fn notify(e: &Engine, scan: &Scan) -> Done {
+fn notify(e: &Engine, scan: &Scan, policy: &str, wanted: Option<&str>) -> Done {
     let mut reasons = BTreeSet::new();
-    if let Some(problem) = scan.problem {
-        reasons.insert(problem.to_string());
-    }
+    let problem = scan.problem.unwrap_or("");
     for row in &scan.rows {
         if row["status"] == "blocked" {
             reasons.insert(format!("{} {}", text(&row["item"]), text(&row["reason"])));
         }
     }
-    let message = if reasons.is_empty() {
+    let message = if reasons.is_empty() && problem.is_empty() {
         None
     } else {
         let why = reasons
@@ -201,7 +205,7 @@ fn notify(e: &Engine, scan: &Scan) -> Done {
         Some(Text::read(
             &json!({
                 "title":"Check project-done",
-                "about":format!("{} findings. {why}",reasons.len()),
+                "about":format!("{} ({policy}) {problem}. {} blocked. {why}",wanted.unwrap_or("Done"),reasons.len()),
                 "decide":"Check the whole issue and its children. An answer grants no permission.",
                 "recommend":"Run issues --project-done with the same release policy for all findings.",
                 "unsure":"An interrupted close may already have succeeded. Never retry by deleting a record."
@@ -241,9 +245,19 @@ pub(in crate::commands) fn run(e: &Engine, args: &[&str]) -> Done {
         Ok(())
     });
     scan.problem = result.err();
+    if let (Some(item), Err(why)) = (wanted, result) {
+        for row in scan
+            .rows
+            .iter_mut()
+            .filter(|r| r["item"] == item && r["status"] == "ready")
+        {
+            row["status"] = json!("refused");
+            row["reason"] = json!(why);
+        }
+    }
     report::show(&scan, true);
     if rest == ["--notify"] || (wanted.is_some() && result.is_err()) {
-        notify(e, &scan)?
+        notify(e, &scan, policy, wanted)?
     }
     if let Err(why) = result {
         return told(why);

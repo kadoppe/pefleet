@@ -488,6 +488,9 @@ fn project_done_requires_fresh_scope_landing_and_separate_authority() {
         );
         s.refused(CLOSE);
         authorize(s, PREVIEW);
+        says(s, "mode", "replace");
+        assert!(s.refused(CLOSE).contains("final check failed"));
+        assert!(s.home().join("replaced").exists());
         for mode in [
             "late-edit",
             "child",
@@ -519,7 +522,12 @@ fn project_done_reconciles_a_lost_close_and_respects_reopening() {
         reviewed(s);
         authorize(s, PREVIEW);
         says(s, "mode", "lost");
-        s.refused(CLOSE);
+        assert!(s.refused(CLOSE).contains("close uncertain"));
+        let inbox = s.run("inbox --here");
+        assert!(
+            inbox.contains("github:i") && inbox.contains("close uncertain"),
+            "{inbox}"
+        );
         assert!(s.run(CLOSE).contains("already closed"));
         says(s, "mode", "reopened");
         s.refused(CLOSE);
@@ -541,6 +549,7 @@ fn project_done_reconciles_a_lost_close_and_respects_reopening() {
         s.git("commit -qm Release");
         says(s, "trunk", s.tip("main").trim());
         says(s, "notes", &notes);
+        says(s, "mode", "fields");
         let preview = "issues --project-done --release v1.0.0";
         authorize(s, preview);
         s.refused(CLOSE);

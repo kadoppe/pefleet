@@ -818,19 +818,27 @@ impl CiState {
 pub fn reserve_close(world: &World, row: &Value, guard: &Value, id: &str) -> Option<()> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let home = PathBuf::from(world.home()?);
-    let valid = || -> Option<()> {
+    let private = |name: &str| -> Option<Value> {
         let f = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(home.join("project-close.json"))
+            .open(home.join(name))
             .ok()?;
         let m = f.metadata().ok()?;
         // SAFETY: geteuid has no preconditions.
         let owner = unsafe { libc::geteuid() };
-        if !m.is_file()
-            || m.mode() & 0o077 != 0
-            || m.uid() != owner
-            || serde_json::from_reader::<_, Value>(f).ok()?.ne(row)
+        if !m.is_file() || m.mode() & 0o077 != 0 || m.uid() != owner {
+            return None;
+        }
+        serde_json::from_reader(f).ok()
+    };
+    let valid = || -> Option<()> {
+        // SAFETY: getppid takes no arguments and has no preconditions.
+        let pid = unsafe { libc::getppid() };
+        if guard["pid"] != pid
+            || private(&format!("project-close-{pid}.intent"))?
+                != serde_json::json!({"row":row,"guard":guard})
+            || private("project-close.json")?.ne(row)
         {
             return None;
         }

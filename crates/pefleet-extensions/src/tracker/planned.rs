@@ -49,7 +49,23 @@ pub(crate) fn bound(
 }
 
 /// A missing field means unset only if the connection is complete.
-pub(crate) fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>, End> {
+fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>, End> {
+    let identity = if all {
+        format!("content{{__typename ... on Issue {{ {CONTENT} state }} }}")
+    } else {
+        String::new()
+    };
+    with_content(t, b, entry, &identity)
+}
+
+/// Request the same content on each page so a change cannot hide between pages.
+pub(crate) fn with_content(
+    t: &Tracker,
+    b: &Value,
+    entry: &Value,
+    identity: &str,
+) -> Result<Option<Value>, End> {
+    let all = !identity.is_empty();
     let id = word(&entry["id"])?;
     if entry["project"]["id"] != b["project"] {
         return Err(unexpected());
@@ -74,11 +90,6 @@ pub(crate) fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Op
         if !info.has_next_page {
             break;
         }
-        let identity = if all {
-            format!("content{{__typename ... on Issue {{ {CONTENT} state }} }}")
-        } else {
-            String::new()
-        };
         let query = format!(
             "query($id:ID!,$fields:String!){{ more:node(id:$id){{ ... on ProjectV2Item {{ {ENTRY} {identity} }} }} }}"
         );
