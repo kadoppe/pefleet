@@ -281,6 +281,15 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         whole_issue: Option<Value>,
     },
+    Tell {
+        goal: String,
+        seen: Stamp,
+        text: String,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        commit: String,
+    },
     Reject {
         goal: String,
         text: String,
@@ -488,6 +497,7 @@ impl Event {
             // With a stamp, this is a round that cleans up.
             Event::Clean { seen, .. } => seen.is_none(),
             Event::ProposeNoPr { .. }
+            | Event::Tell { .. }
             | Event::AnswerNoPr { .. }
             | Event::Continue { .. }
             | Event::BackToGate { .. }
@@ -817,6 +827,7 @@ impl Event {
             | Event::ProposeNoPr {..} | Event::AnswerNoPr {..}
             | Event::Approve { .. }
             | Event::Reject { .. }
+            | Event::Tell { .. }
             | Event::Continue { .. }
             | Event::BackToGate { .. }
             | Event::Accept { .. }

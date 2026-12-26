@@ -299,9 +299,25 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 - **A place counts within a group** of [the order above](CONCEPTS.md#who-goes-first). So `--first` puts a new goal ahead of other new ones, and goals under way still go first. It needs a free slot like any other. [`urgent`](CONCEPTS.md#putting-a-goal-first) is for a goal that cannot wait for that. Among urgent goals, the place decides. `change` leaves the mark as it is.
 - **A place does not go past [the focus](CONCEPTS.md#themes-and-the-focus).** Goals of a theme in focus go before others of their group, wherever they are in the queue. The answer names them.
 - **The order of `after` matters,** because the branch starts from the first one and the others are merged into it. New ones go to the end. The last line says what the branch will start from. Without a dependency, the goal starts without that work.
-- **A goal has started** as soon as a round launches it. From then on, its branch is there and its worker has the prompt, so use `reject` or `continue` with a text. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
+- **A goal has started** as soon as a round launches it. From then on, use `tell` while it runs, `reject` at a gate or `continue` when parked. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
 - **`rm` refuses a goal that others name in `after`,** also if these are done, and says which. Use `--not-after` for each of them first, or remove them before it. Only next to a damaged goal, where `change` does not work, `rm` removes it anyway. Then rounds do not run and nothing can be added until you have used `--not-after` with the ID that is gone, for one goal after the other.
 - **pefleet counts how often a goal was passed** by others that you have put ahead of it. `list` shows `passed 2 times` under NOTE from the second time on, until the goal starts. It changes nothing about the order. Goals that go first because of the order above do not count.
+
+### Adding instructions
+
+If you remember another release check while the worker is busy, run
+`pefleet tell release "Check the archive too"`. pefleet appends the text to the goal's
+`notes.md` before sending it to the current worker. The step and its completion token stay the same.
+The worker may already be finishing. Check its answer to see whether it did the extra work.
+If delivery is uncertain, look before sending again. A note records the request even if delivery fails.
+The daemon does not replay notes.
+
+If the goal is already `done` and still in the queue, use
+`pefleet tell release "Check the archive too" --to verify`. Name a work step at or before the
+current step, or `main` for a goal without steps. The goal waits for its turn with the text saved
+as feedback, as after a rejection. The steps from there on run again, including their gates.
+Earlier commits and work that other goals have already started stay in place.
+Start the daemon if it has ended. Wait for any errand or check to finish first.
 
 ### Other steps
 

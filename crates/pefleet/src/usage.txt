@@ -4,7 +4,7 @@ Usage: pefleet <command> [arguments]
   init                     create an empty queue.json
   add <id> <prompt> [...]  add a goal. Options:
                              --prompt-file FILE  read the prompt from a file, in place of <prompt>. With - as FILE,
-                                                 read the standard input. adopt, change, approve, ask, reject
+                                                 read the standard input. adopt, change, approve, ask, reject, tell
                                                  and continue have this option too, for the text that they take
                              --after a,b@STEP    wait for goal a, and for b to reach STEP
                              --resources r,s     never run together with goals that use r or s
@@ -165,6 +165,9 @@ Usage: pefleet <command> [arguments]
                            The first call ends at once if goals wait already, later ones only for news
   wait --card NAME [--card NAME]... [--timeout-min N]
                            end as soon as the person has answered one of these cards. Needs no queue
+  tell <id> <text> [--to STEP]
+                           add instructions to a running worker and its notes. For a done goal, give --to STEP
+                           to reopen it with feedback at that work step (main for a goal without steps)
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   ask <id> <question>      ask the worker of a goal at a gate something. It answers and changes nothing, and the goal

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "tell keeps the current request and its token",
+    "now": 100,
+    "queue": {"goals":[{"id":"a","status":"running","token":"abc"}]},
+    "event": {"type":"tell","goal":"a","text":"also check this"},
+    "do": [{"instruct":{"goal":"a","text":"also check this"}}]
+  },
+  {
+    "name": "tell reopens main with feedback in one decision",
+    "now": 100,
+    "queue": {"goals":[{"id":"a","status":"done","done_at":80,"prompted_step":0}]},
+    "event": {"type":"tell","goal":"a","text":"check again","to":"main"},
+    "change": {"a":{"set":{"status":"waiting","step":0,"reserved":false,"nudges":0,"feedback":[{"step":"main","from":"main","text":"check again","at":100,"source":"human","via":"cli"}]},"unset":["done_at","prompted_step"]}},
+    "do": [{"log":"TELL a: reopened at main"},{"reply":"a: the next round resumes main with your feedback (use run or tick if no daemon is running)"}]
+  }
+]
