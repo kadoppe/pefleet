@@ -52,6 +52,8 @@ Usage: pefleet <command> [arguments]
                            show open issues that are accepted or were taken. With --candidates also show those
                            written and edited only by people on the list. With --planned preview the selection
                            in planned.json instead. With --project-sync preview status changes. Reads only. Needs PEFLEET_TRACKER
+  issues --project-done [--release TAG | --landed-only] [--notify | --approve-close ITEM]
+                           preview open Done issues as JSON lines. Optionally notify inbox or apply one private approval
   issues --planned --url URL [--json]
                            find one issue in the selection and show existing goals by item ID
   issues --planned --next URL --json

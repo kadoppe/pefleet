@@ -812,3 +812,47 @@ impl CiState {
         }
     }
 }
+
+/// One permanent reservation per issue, even across different tags or a lost reply.
+/// Compare queue file identity without interpreting the queue.
+pub fn reserve_close(world: &World, row: &Value, guard: &Value, id: &str) -> Option<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let home = PathBuf::from(world.home()?);
+    let valid = || -> Option<()> {
+        let f = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(home.join("project-close.json"))
+            .ok()?;
+        let m = f.metadata().ok()?;
+        // SAFETY: geteuid has no preconditions.
+        let owner = unsafe { libc::geteuid() };
+        if !m.is_file()
+            || m.mode() & 0o077 != 0
+            || m.uid() != owner
+            || serde_json::from_reader::<_, Value>(f).ok()?.ne(row)
+        {
+            return None;
+        }
+        for name in ["queue.json", "project-sync.json", "planned.json"] {
+            let m = home.join(name).metadata().ok()?;
+            if guard[name]
+                != serde_json::json!([m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len()])
+            {
+                return None;
+            }
+        }
+        Some(())
+    };
+    valid()?;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(home.join(format!("project-close-{id}.sent")))
+        .ok()?;
+    serde_json::to_writer(&mut f, row).ok()?;
+    f.sync_all().ok()?;
+    fs::File::open(&home).ok()?.sync_all().ok()?;
+    valid()
+}

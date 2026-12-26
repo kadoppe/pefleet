@@ -292,7 +292,7 @@ An extension can say two things about itself in comments that begin with `#`. Th
 
 If it uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs it. A daemon keeps its version until you restart it.
 
-**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `github/merge-stack`, `github/project-status`, `github/release-receipt`, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review), [`github/merge`](OPERATING.md#merging-what-you-have-allowed), and `github/comments` with [its check and helper](OPERATING.md#comments-on-your-pull-requests) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
+**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `github/merge-stack`, `github/project-status`, `github/project-close`, `github/release-receipt`, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review), [`github/merge`](OPERATING.md#merging-what-you-have-allowed), and `github/comments` with [its check and helper](OPERATING.md#comments-on-your-pull-requests) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
 
 ### Trying one
 

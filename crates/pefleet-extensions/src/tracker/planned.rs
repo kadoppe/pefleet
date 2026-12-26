@@ -6,7 +6,7 @@ const BINDING: &str = "
  field: node(id:$field){ ... on ProjectV2SingleSelectField {
    id name project {id} options {id name}
  }}";
-const ENTRY: &str = "
+pub(crate) const ENTRY: &str = "
  id isArchived project {id}
  fieldValues(first:100,after:$fields){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue {
     field {... on ProjectV2SingleSelectField {id}} optionId
@@ -20,7 +20,7 @@ fn word(v: &Value) -> Result<&str, End> {
         .ok_or_else(unexpected)
 }
 
-fn bound(
+pub(crate) fn bound(
     t: &Tracker,
     b: &Value,
     extra: &str,
@@ -49,7 +49,7 @@ fn bound(
 }
 
 /// A missing field means unset only if the connection is complete.
-fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>, End> {
+pub(crate) fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>, End> {
     let id = word(&entry["id"])?;
     if entry["project"]["id"] != b["project"] {
         return Err(unexpected());
