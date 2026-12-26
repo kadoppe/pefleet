@@ -297,6 +297,8 @@ fn needs_merged_and_tested_trunk() {
     l.stays(10, "no record");
     fs::write(l.g.state("tested"), "HEAD").unwrap();
     l.stays(10, "no record");
+    fs::write(l.g.state("tested"), l.g.tip("pefleet/a^{tree}")).unwrap();
+    l.stays(10, "no record");
     l.tested();
     l.lands();
 }

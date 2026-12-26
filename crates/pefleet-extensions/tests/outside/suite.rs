@@ -37,6 +37,7 @@ fn suite_ran_compares_the_files() {
         "",
         "HEAD",
         "pefleet/a",
+        &goal.tip("pefleet/a^{tree}"),
         &tip[..39],
         &format!(" {tip}"),
         &format!("{tip} "),

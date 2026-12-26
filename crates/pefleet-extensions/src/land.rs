@@ -134,6 +134,16 @@ impl Land {
         let Some(id) = self.files.tested() else {
             return Ok(false);
         };
+        // A tree or tag can also resolve to the right tree, but names no tested commit directly.
+        let commit = self.git.quiet(args![
+            "rev-parse",
+            "-q",
+            "--verify",
+            format!("{id}^{{commit}}")
+        ])?;
+        if !commit.succeeded() || trim(&commit.out) != id.as_bytes() {
+            return Ok(false);
+        }
         let tested = self.git.ask(args![
             "rev-parse",
             "-q",

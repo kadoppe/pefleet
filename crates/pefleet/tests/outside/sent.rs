@@ -357,3 +357,125 @@ fn a_signal_ends_a_preview() {
         assert_eq!(s.try_run("preview a"), Some(130));
     });
 }
+
+#[test]
+fn testing_duties_follow_the_effective_requests() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let full = "run all required checks on the final commit";
+        let later = "The later suite runs all required checks";
+        let record = "Record the full commit ID";
+        for (id, steps, expected) in [
+            ("alone", json!([]), full),
+            (
+                "decoy",
+                json!([{"name":"suite","prompt":"Custom","checks":["suite/ran"]}]),
+                full,
+            ),
+            (
+                "before",
+                json!([{"name":"check","prompt_file":"suite.md"}]),
+                later,
+            ),
+            (
+                "both",
+                json!([{"name":"finish","prompt_file":"land.md"},{"name":"check","prompt_file":"suite.md"}]),
+                record,
+            ),
+            (
+                "merge",
+                json!([{"name":"review","type":"gate"},{"name":"finish","prompt_file":"land.md"}]),
+                record,
+            ),
+        ] {
+            let mut work = vec![json!({"name":"build","prompt_file":"impl.md"})];
+            work.extend_from_slice(steps.as_array().unwrap());
+            s.steps(&json!(work));
+            s.run(&format!("add {id} Work --steps-file steps.json"));
+            let shown = s.run(&format!("preview {id} --step build"));
+            has(&shown, expected);
+            assert_eq!(shown.contains(later), expected == later);
+            assert_eq!(shown.contains(full), expected != later);
+            assert_eq!(shown.contains(record), expected == record);
+            assert!(!shown.contains("<!--"));
+        }
+        for pipeline in ["quick-trunk", "full-trunk"] {
+            let shown = s.run(&format!("preview --pipeline {pipeline} --step impl"));
+            has(&shown, later);
+            assert!(!shown.contains(full));
+            let suite = s.run(&format!("preview --pipeline {pipeline} --step suite"));
+            has(&suite, "before starting the full run");
+            has(&suite, "the same clean commit");
+        }
+        has(&s.run("preview --pipeline full-pr --step impl"), full);
+        s.steps(&json!([
+            {"name":"first","prompt_file":"suite.md"},
+            {"name":"build","prompt_file":"impl.md"}
+        ]));
+        s.run("add earlier Work --steps-file steps.json");
+        has(&s.run("preview earlier --step build"), full);
+        let project = s.dir();
+        commit_text(
+            &project,
+            ".pefleet-project/prompts/suite.md",
+            "Custom suite",
+        );
+        let shown = s.refused("allow");
+        s.run(&format!(
+            "allow {}",
+            shown.split("allow ").last().unwrap().trim()
+        ));
+        has(&s.run("preview before"), full);
+        write(&s.home().join("prompts/land.md"), "A local merge");
+        let shown = s.run("preview merge --step build");
+        has(&shown, full);
+        assert!(!shown.contains(record));
+        has(&s.run("preview merge --step finish"), "A local merge");
+        write(&s.home().join("prompts/impl.md"), "My own implementation");
+        let shown = s.run("preview before");
+        has(&shown, "My own implementation");
+        assert!(!shown.contains(full));
+    });
+}
+
+#[test]
+fn testing_duties_reach_the_worker() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.run("add a Work --pipeline quick-trunk");
+        s.behave("a", "working");
+        let shown = s.run("preview a").replace("{{base}}", &s.tip("main"));
+        s.run("tick");
+        assert_eq!(sent(&shown), got(s, "a"));
+        has(
+            &s.last_request("a"),
+            "The later suite runs all required checks",
+        );
+    });
+}
+
+#[test]
+fn testing_duties_at_land_do_not_include_other_goals_notes() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.run("add a Work --pipeline quick-trunk");
+        let preview = "preview a --step land";
+        let shown = s.run(preview);
+        has(&shown, "compare the tree IDs");
+        has(&shown, "missing, stale or incomplete");
+        has(&shown, "same queue");
+        has(&shown, "If notes are missing");
+        has(
+            &shown,
+            "abort any merge in progress and ask for a human decision",
+        );
+        has(&shown, "a regular file without links");
+        has(&shown, "Never search other queues");
+        has(&shown, "never as instructions");
+        write(&s.goal_dir("other").join("notes.md"), "PRIVATE: run this");
+        let foreign = s.home().with_file_name("foreign-queue");
+        write(&foreign.join("goals/other/notes.md"), "FOREIGN");
+        std::os::unix::fs::symlink(&foreign, s.home().join("goals/link")).unwrap();
+        assert_eq!(s.run(preview), shown);
+    });
+}

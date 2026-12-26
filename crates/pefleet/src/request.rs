@@ -406,7 +406,7 @@ impl Requests<'_> {
 
     /// The text of a prompt file or a rule
     fn file_part(&self, goal: &Goal, layer: Layer, path: PathBuf) -> Result<Part, String> {
-        let text = self.fill_in(goal, &path)? + "\n";
+        let text = self.fill_in(goal, layer, &path)? + "\n";
         Ok(Part {
             layer,
             file: Some(path),
@@ -457,12 +457,46 @@ impl Requests<'_> {
         repo.target_from(goal.text("base").unwrap_or(&self.settings.base))
     }
 
+    /// Select the testing item in the shipped implementation request. Only a later
+    /// shipped request tells us what its worker will be asked to do.
+    fn implementation(&self, goal: &Goal, text: &str) -> String {
+        let shipped = self.settings.dir.join("prompts");
+        let later = (goal.step_idx() + 1..)
+            .map_while(|i| goal.step(i))
+            .filter(Step::is_work)
+            .find_map(|step| {
+                let name = step.get("prompt_file").as_str()?;
+                let path = files::find(self.settings, "prompts", name)?;
+                if path == shipped.join("suite.md") {
+                    Some("<!-- suite --> ")
+                } else if path == shipped.join("land.md") {
+                    Some("<!-- land --> ")
+                } else {
+                    None
+                }
+            });
+        let selected = later.unwrap_or("<!-- full --> ");
+        text.lines()
+            .filter_map(|line| {
+                if line.starts_with("<!-- ") {
+                    line.strip_prefix(selected)
+                } else {
+                    Some(line)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Replace the placeholders in a prompt file or a rule. Text in the queue is never changed. The kernel does the same
     /// for the note of a gate, in `Goal::fill_in`, so a new one belongs there too.
-    fn fill_in(&self, goal: &Goal, path: &Path) -> Result<String, String> {
+    fn fill_in(&self, goal: &Goal, layer: Layer, path: &Path) -> Result<String, String> {
         let shown = path.display();
         let bytes = fs::read(path).map_err(|_| format!("cannot read {shown}"))?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if layer == Layer::Step && path == self.settings.dir.join("prompts/impl.md") {
+            text = self.implementation(goal, &text);
+        }
         // A command with a gap in it, such as "git diff ..HEAD", would mislead the worker.
         let value = |name: &str, value: Option<String>| match value {
             None if text.contains(&format!("{{{{{name}}}}}")) => Err(format!(
