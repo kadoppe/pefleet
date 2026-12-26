@@ -1,5 +1,24 @@
 [
   {
+    "name": "a restart does not end the wait for delivery, a new gate does",
+    "steps": [{"name":"review","type":"gate"},{"name":"land"}],
+    "lines": [
+      [1,"a","arrive","review","gate"],
+      [130,"a","approve","land","waiting",{"answer_v1":{"route":"inbox","saved_at":100,"step":"review","kind":"gate","since":1}}],
+      {"event":"run","at":131,"pid":4,"limit":2},
+      [140,"a","launch","land","starting"],
+      [150,"a","start","land","working"],
+      [151,"a","arrive","review","gate"],
+      [155,"a","approve","land","waiting",{"answer_v1":{"route":"operator","saved_at":152,"step":"review","kind":"gate","since":151}}],
+      [160,"a","arrive","review","gate"],
+      [170,"a","start","land","working"]
+    ],
+    "looks": [
+      {"from":1,"to":145,"expect":{"cards":{"action":{"outstanding":{"start":{"count":1,"oldest_secs":15}},"saved_to_applied":{"count":1,"spread":{"median_secs":30}}}}}},
+      {"from":145,"to":180,"expect":{"cards":{"action":{"applied_to_start":{"count":1,"spread":{"median_secs":20},"unknown":1},"saved_to_start":{"count":1,"spread":{"longest_secs":50}},"taken_to_applied":{"unknown":1}}}}}
+    ]
+  },
+  {
     "name": "recap keeps the last move in the same second and separates a pending verdict from a dialog",
     "steps": [{"name":"work"},{"name":"review","type":"gate"}],
     "lines": [

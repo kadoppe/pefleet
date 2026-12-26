@@ -130,6 +130,41 @@ pub struct Settled {
     pub own: bool,
 }
 
+/// Evidence for one settlement only. Never inherited by follow-up events.
+#[derive(Clone, Copy)]
+pub(crate) enum AnswerSource<'a> {
+    Operator(&'a str),
+    Inbox(Time),
+}
+
+struct Taken {
+    cards: crate::cards::Cards,
+    card: pefleet_kernel::cards::Card,
+}
+
+impl Taken {
+    fn check(engine: &Engine, id: &str, reference: &str, event: &Event) -> Result<Self, Refused> {
+        let settings = &engine.settings;
+        let cards = crate::cards::Cards::of(settings.given.as_ref())?;
+        let place = crate::cards::Place::of(settings)?;
+        let stale =
+            || "The answer or work changed. Check the latest answer and stop again.".to_string();
+        let card = cards.same(&place.card(id, true, 0)).ok_or_else(stale)?;
+        let queue = engine.read()?;
+        let goal = queue.goal(id).ok_or_else(stale)?;
+        let tip = crate::facts::hear_branch_tip(settings, goal)?;
+        let files = crate::facts::artifacts(settings, goal);
+        if crate::cards::answer_ref(&card, settings).as_deref() != Some(reference)
+            || card.goal.as_deref() != Some(id)
+            || card.fit(Some(goal), Some(&tip), Some(&files)) != pefleet_kernel::cards::Fit::Now
+            || matches!(event,Event::Approve{commit,..}|Event::Reject{commit,..} if *commit!=tip)
+        {
+            return Err(stale().into());
+        }
+        Ok(Self { cards, card })
+    }
+}
+
 pub struct Engine {
     pub settings: Settings,
     pub store: Store,
@@ -323,10 +358,43 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
+        self.settle_observed(event, None, before_write)
+    }
+
+    pub(crate) fn settle_answer(
+        &self,
+        event: &Event,
+        source: Option<AnswerSource<'_>>,
+    ) -> Result<Settled, Refused> {
+        self.settle_observed(event, source, &mut |_, _| Ok(()))
+    }
+
+    fn settle_observed(
+        &self,
+        event: &Event,
+        source: Option<AnswerSource<'_>>,
+        before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
+    ) -> Result<Settled, Refused> {
         let settled = loop {
+            let taken = if let Some(AnswerSource::Operator(reference)) = source {
+                let id = match event {
+                    Event::Approve { goal, .. }
+                    | Event::Reject { goal, .. }
+                    | Event::Continue { goal, .. }
+                    | Event::Accept { goal, .. } => goal,
+                    _ => return Err("Unexpected answer reference".to_string().into()),
+                };
+                Some(Taken::check(self, id, reference, event)?)
+            } else {
+                None
+            };
+            let saved = match source {
+                Some(AnswerSource::Inbox(at)) => Some(at),
+                _ => None,
+            };
             let refused = |why| Refused::NoQueue(Fault::write(why));
             let lock = self.lock().map_err(refused)?;
-            let settled = self.settle_checked_in(&lock, event, before_write);
+            let settled = self.settle_checked_in(&lock, event, before_write, taken.as_ref(), saved);
             drop(lock);
             match settled {
                 // The second look comes without the lock, for which others wait.
@@ -349,7 +417,16 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        self.settle_checked_in(lock, event, &mut |_, after| before_write(after))
+        self.settle_checked_in(lock, event, &mut |_, after| before_write(after), None, None)
+    }
+
+    pub(crate) fn settle_inbox_in(
+        &self,
+        lock: &Locked,
+        event: &Event,
+        saved: Option<Time>,
+    ) -> Result<Settled, Refused> {
+        self.settle_checked_in(lock, event, &mut |_, _| Ok(()), None, saved)
     }
 
     fn settle_checked_in(
@@ -357,6 +434,8 @@ impl Engine {
         lock: &Locked,
         event: &Event,
         before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
+        taken: Option<&Taken>,
+        saved: Option<Time>,
     ) -> Result<Settled, Refused> {
         // The time comes first. So no sleep is in it that the queue does not know of.
         let now = now();
@@ -367,6 +446,27 @@ impl Engine {
             effects,
             own,
         } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
+        // A concurrent correction either wins here or is written after the decision.
+        let _held = if let Some(taken) = taken {
+            let lock = taken.cards.lock(|| true)?;
+            let card = &taken.card;
+            let stop = card
+                .goal
+                .as_deref()
+                .and_then(|id| before.goal(id))
+                .and_then(pefleet_kernel::cards::Stop::of);
+            if lock.same(card).as_ref() != Some(card)
+                || stop.is_none()
+                || card.answers.last().and_then(|a| a.rest.get("taken_stop")) != Some(&json!(stop))
+            {
+                return Err("The answer or stop changed. Recheck before acting."
+                    .to_string()
+                    .into());
+            }
+            Some(lock)
+        } else {
+            None
+        };
         before_write(&before, &queue)?;
         if queue != before {
             #[expect(
@@ -377,7 +477,21 @@ impl Engine {
                 .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
             // Under the same lock, so that the lines are in the order of the decisions
             let config = &self.settings.kernel;
-            let moves = moves(&before, &queue, event, config, now);
+            let mut moves = moves(&before, &queue, event, config, now);
+            let answer = taken.and_then(|t| t.card.answers.last());
+            if let Some(at) = saved.or_else(|| answer.map(|a| a.at))
+                && let Event::Approve { goal, .. }
+                | Event::Reject { goal, .. }
+                | Event::Continue { goal, .. }
+                | Event::Accept { goal, .. } = event
+                && let Some(previous) = before.goal(goal)
+                && let Some(stop) = pefleet_kernel::cards::Stop::of(previous)
+                && let Some(line) = moves.iter_mut().find(|m| m.goal == *goal)
+            {
+                line.answer_v1 = Some(json!({"route":if answer.is_some(){"operator"}else{"inbox"},
+                    "saved_at":at,"taken_at":answer.and_then(|a|a.taken_at),
+                    "kind":stop.why,"since":stop.since,"step":previous.step_name()}));
+            }
             let mut lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
             let turns = turns(&before, &queue, config, now);
             lines.extend(turns.iter().map(|line| json!(line)));

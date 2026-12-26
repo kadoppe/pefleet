@@ -713,3 +713,164 @@ fn only_a_monitored_queue_warns_of_an_inbox_reply_without_a_daemon() {
         assert_eq!(s.notices_about("unread inbox reply"), 1);
     });
 }
+
+fn timings(s: &Scene) -> Value {
+    let report: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+    report["cards"].clone()
+}
+
+#[test]
+fn answer_timing_separates_take_from_application_and_delivery() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.repository();
+        let land = json!({"name":"land","prompt":"Land","resources":["checkout"]});
+        s.steps(&json!([{"name":"impl","prompt":"Work"},{"name":"look","type":"gate"},land]));
+        s.run("add search Search --steps-file steps.json");
+        s.behave("search", "commit:work.txt");
+        s.run("tick");
+        s.run("tick");
+        s.steps(&json!([land]));
+        s.run("add holder Holder --steps-file steps.json");
+        s.behave("holder", "working");
+        s.run("tick");
+        write_card(s, TITLE);
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            s.tip("pefleet/search").trim()
+        ));
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Private approval");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        let answer: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+        s.ahead(1620);
+        let cards = timings(s);
+        assert_eq!(cards["taken"], 1, "{cards}");
+        assert_eq!(
+            cards["action"]["outstanding"]["disposition"]["count"], 1,
+            "{cards}"
+        );
+        let key = answer["answer_ref"].as_str().unwrap();
+        s.behave("search", "working");
+        s.run(&format!("approve --from-answer {key} search"));
+        s.ahead(1680);
+        let cards = timings(s);
+        let a = &cards["action"];
+        assert_eq!(a["outstanding"]["start"]["count"], 1, "{cards}");
+        assert!(
+            a["taken_to_applied"]["spread"]["median_secs"]
+                .as_i64()
+                .unwrap()
+                >= 1620
+        );
+        s.run("done holder");
+        s.run("tick");
+        s.ahead(1700);
+        let cards = timings(s);
+        let a = &cards["action"];
+        assert_eq!(a["saved_to_start"]["count"], 1, "{cards}");
+        assert!(
+            a["applied_to_start"]["spread"]["median_secs"]
+                .as_i64()
+                .unwrap()
+                >= 60
+        );
+        assert_eq!(a["outstanding"]["start"]["count"], 0);
+        assert!(s.run("insights").contains("taken to applied"));
+        let history = fs::read_to_string(s.home().join("history.jsonl")).unwrap();
+        assert!(!history.contains(key) && !history.contains("Private approval"));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(s.home().join("history.jsonl"))
+            .unwrap()
+            .write_all(history.as_bytes())
+            .unwrap();
+        assert_eq!(timings(s)["action"]["saved_to_start"]["count"], 1);
+    });
+}
+
+#[test]
+fn answer_timing_for_a_daemon_verdict_needs_no_take() {
+    crate::scene::play_with_fake_clock(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search");
+        write_card(s, TITLE);
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            tip.trim()
+        ));
+        let mut daemon = waiting_daemon(s);
+        stop_between_card_writes(s, &mut daemon);
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(
+            &mut view,
+            &format!("Approve search at {}? Next: again.", &tip[..7]),
+        );
+        view.wait_until_it_shows("The next round applies it.");
+        s.ahead(30);
+        let pending = timings(s);
+        daemon.signal(libc::SIGCONT);
+        s.wait_until("the verdict moves the goal", || {
+            s.step("search") == "3/3 again"
+        });
+        s.ahead(40);
+        assert_eq!(
+            pending["action"]["outstanding"]["apply"]["count"], 1,
+            "{pending}"
+        );
+        let a = timings(s)["action"].clone();
+        assert_eq!(a["applied"]["inbox"], 1, "{a}");
+        assert_eq!(a["without_start"], 1);
+        assert_eq!(a["taken_to_applied"]["count"], 0);
+        assert!(
+            a["saved_to_applied"]["spread"]["median_secs"]
+                .as_i64()
+                .unwrap()
+                >= 30
+        );
+    });
+}
+
+#[test]
+fn answer_timing_of_a_correction_supersedes_a_late_take() {
+    crate::scene::play_with_fake_clock(|s| {
+        goal_at_gate(s);
+        write_card(s, TITLE);
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            s.tip("pefleet/search").trim()
+        ));
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("a write");
+        let mut reply = |text: &str| {
+            if text == "Wait" {
+                view.wait_until_it_shows(" ago. Read ");
+            }
+            send(&mut view, "a");
+            view.wait_until_it_shows("To the agent, about");
+            send_later(&mut view, text);
+            send_later(&mut view, "\r");
+            view.wait_until_it_shows("Not read yet.");
+        };
+        reply("Proceed");
+        s.ahead(1600);
+        let answer: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+        s.ahead(1610);
+        let cards = timings(s);
+        assert_eq!(cards["action"]["saved"]["operator"], 1, "{cards}");
+        assert!(cards["to_take"]["median_secs"].as_i64().unwrap() >= 1600);
+        reply("Wait");
+        let old = answer["answer_ref"].as_str().unwrap();
+        s.refused(&format!("approve --from-answer {old} search"));
+        s.run("card --take --goal search");
+        s.run("card --close --goal search --say 'No action requested.'");
+        s.ahead(1620);
+        let a = timings(s)["action"].clone();
+        assert_eq!(a["superseded"], 1, "{a}");
+        assert_eq!(a["applied"]["operator"], 0);
+        assert_eq!(a["outstanding"]["start"]["count"], 0);
+    });
+}

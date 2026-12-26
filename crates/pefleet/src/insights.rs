@@ -439,6 +439,7 @@ fn cards(found: &Insights) -> Vec<String> {
         let answers = plural(cards.not_taken, "answer");
         lines.push(format!("{answers} not read by an agent at the end"));
     }
+    lines.extend(action_lines(&cards.action));
     if without.gates > 0 {
         let gates = plural(without.gates, "gate");
         let (secs, longest) = (fmt_secs(without.secs), fmt_secs(without.longest_secs));
@@ -616,7 +617,13 @@ pub fn compared_in_words(found: &Comparison, asked: [Period; 2], history: &Path)
         }
     }
     for (_, name, found, _) in sides {
-        if found.cards.is_none() {
+        if let Some(cards) = &found.cards {
+            lines.extend(
+                action_lines(&cards.action)
+                    .into_iter()
+                    .map(|s| format!("CARDS {name}  {s}")),
+            );
+        } else {
             let time = format!("the time {name}");
             lines.push(format!("Cards: {}", unknown_cards(&time)));
         }
@@ -794,4 +801,63 @@ pub fn with_clarifications(mut text: String, r: &serde_json::Value) -> String {
         ));
     }
     text
+}
+
+fn action_lines(a: &pefleet_kernel::card_times::action::Report) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (label, n) in [("saved", &a.saved), ("applied", &a.applied)] {
+        if n.operator + n.inbox > 0 {
+            lines.push(format!(
+                "Goal replies {label}: {} via operator, {} direct inbox",
+                n.operator, n.inbox
+            ));
+        }
+    }
+    for (label, v) in [
+        ("saved to applied", &a.saved_to_applied),
+        ("taken to applied", &a.taken_to_applied),
+        ("applied to worker start", &a.applied_to_start),
+        ("saved to worker start", &a.saved_to_start),
+    ] {
+        if let Some(s) = v.spread {
+            lines.push(format!(
+                "{label}: {}, median {}, longest {}",
+                v.count,
+                fmt_secs(s.median_secs),
+                fmt_secs(s.longest_secs)
+            ));
+        }
+        if v.unknown > 0 {
+            lines.push(format!("{label}: {} unknown", v.unknown))
+        }
+    }
+    let w = &a.outstanding;
+    for (label, wait) in [
+        ("take", &w.take),
+        ("operator judgment", &w.disposition),
+        ("application", &w.apply),
+        ("worker start", &w.start),
+    ] {
+        if let Some(t) = wait.oldest_secs {
+            lines.push(format!(
+                "Awaiting {label}: {}, oldest {}",
+                wait.count,
+                fmt_secs(t)
+            ));
+        }
+    }
+    for (label, n) in [
+        ("superseded", a.superseded),
+        ("without a worker step", a.without_start),
+        ("outcome unknown", a.unlinked),
+        ("stage unknown", w.unknown),
+    ] {
+        if n > 0 {
+            lines.push(format!("Goal replies: {n} {label}"))
+        }
+    }
+    if a.partial && !lines.is_empty() {
+        lines.push("Reply timing is incomplete.".into())
+    }
+    lines
 }

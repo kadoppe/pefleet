@@ -35,6 +35,8 @@ pub(crate) enum Action {
 #[derive(PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Offer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_at: Option<i64>,
     action: Action,
     goal: String,
     step: String,
@@ -188,6 +190,7 @@ fn offer(
     };
     let records: Vec<_> = history.iter().map(|r| json!([r.dir, r.record])).collect();
     Some(Offer {
+        saved_at: None,
         action,
         goal: g.id().into(),
         step,
@@ -241,7 +244,13 @@ pub(crate) fn show(s: &Settings, g: &Goal, card: &Card, tip: &str, files: &str, 
 }
 
 fn unchanged(s: &Settings, o: &Offer, g: &Goal) -> bool {
-    offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action).as_ref() == Some(o)
+    offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action)
+        .map(|mut current| {
+            current.saved_at = o.saved_at;
+            current
+        })
+        .as_ref()
+        == Some(o)
 }
 
 pub(crate) fn record(
@@ -254,7 +263,7 @@ pub(crate) fn record(
         Action::Land => "land",
         Action::Retry => "retry",
     };
-    let o: Offer =
+    let mut o: Offer =
         serde_json::from_value(entry[key].clone()).map_err(|_| "No such action here.")?;
     let changed = "The stop or evidence changed. Nothing recorded.";
     s.check_home()?;
@@ -279,6 +288,7 @@ pub(crate) fn record(
     {
         return Err("This action was already recorded.".into());
     }
+    o.saved_at = (action == Action::Land).then(now);
     save(&path, &json!(o)).map_err(|e| e.to_string())?;
     Ok(json!({"said":"Recorded for the next round. Write a correction before it runs to cancel."}))
 }
@@ -475,7 +485,7 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
                 whole_issue: None,
                 without_review: false,
             };
-            let result = engine.settle_in(&lock, &event, &mut |_| Ok(()));
+            let result = engine.settle_inbox_in(&lock, &event, o.saved_at);
             drop((held, lock, review_lock));
             match result {
                 Ok(settled) => {
@@ -527,4 +537,25 @@ fn unchanged_reviews(s: &Settings, o: &Offer) -> bool {
     let all = reviews::of_stop(s, o.at());
     let records: Vec<_> = all.iter().map(|r| json!([r.dir, r.record])).collect();
     !all.iter().any(|r| r.is_open) && json!(records) == o.reviews
+}
+
+pub(crate) fn waiting_time(
+    s: &Settings,
+    at: At<'_>,
+    record: &pefleet_kernel::card_times::Record,
+) -> Option<Option<i64>> {
+    let path = dir(s).join(format!("{}.json", name(at)));
+    if !path.is_file() {
+        return None;
+    }
+    let o: Offer = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    if o.action != Action::Land || o.pending(s) != path || o.result(s).exists() {
+        return None;
+    }
+    Some(o.saved_at.filter(|_| {
+        record
+            .cards
+            .iter()
+            .any(|c| c.closed_at.is_none() && c.card == o.card)
+    }))
 }

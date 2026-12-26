@@ -952,7 +952,40 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0)?;
     // After the queue too, for the same reason
-    let cards = card_record(engine, now);
+    let cards = card_record(engine, now).map(|mut record| {
+        let waiting = crate::verdicts::waiting_time(&settings.verdicts);
+        for goal in queue.goals() {
+            let Some(pefleet_kernel::cards::Stop {
+                gate: Some(gate),
+                since: Some(since),
+                ..
+            }) = pefleet_kernel::cards::Stop::of(goal)
+            else {
+                continue;
+            };
+            let at = facts::At {
+                goal: goal.id(),
+                gate: &gate,
+                since,
+            };
+            let verdict = waiting(at);
+            let land = crate::actions::waiting_time(settings, at, &record);
+            let saved_at = match (verdict, land) {
+                (None, None) => continue,
+                (Some(t), None) | (None, Some(t)) => t,
+                _ => None,
+            };
+            record
+                .pending
+                .push(pefleet_kernel::card_times::action::Pending {
+                    goal: goal.id().into(),
+                    gate,
+                    since,
+                    saved_at,
+                });
+        }
+        record
+    });
     let cards = cards.inspect_err(|why| complain(&format!("pefleet: {why}")));
     let cards = cards.ok();
     let look = |period| find(&past, &queue, cards.as_ref(), &settings.kernel, period, now);
@@ -1133,7 +1166,19 @@ fn more_to_tell<'a>(settings: &Settings, words: &[&'a str]) -> Result<Told<'a>, 
     })
 }
 
+fn from_answer<'a>(
+    words: &'a [&'a str],
+) -> (Option<crate::engine::AnswerSource<'a>>, &'a [&'a str]) {
+    match words {
+        ["--from-answer", reference, rest @ ..] => {
+            (Some(crate::engine::AnswerSource::Operator(reference)), rest)
+        }
+        _ => (None, words),
+    }
+}
+
 fn approve(engine: &Engine, words: &[&str]) -> Done {
+    let (source, words) = from_answer(words);
     need_queue(engine)?;
     let (more, options) = until_option(words.get(1..).unwrap_or_default());
     // With words that belong to no option, the answer repeats all of them.
@@ -1160,33 +1205,36 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     }
     let reviews = goal.and_then(|goal| reviews::needed(&engine.settings, goal));
     let left = comments_left(engine, &id);
-    change(
-        engine,
-        &Event::Approve {
-            seen: queue.stamp(&id),
-            goal: id.clone(),
-            by: by_cli(),
-            text,
-            stop: None,
-            commit,
-            reviews,
-            whole_issue: if told.whole {
-                if card::worker(engine).is_some() {
-                    return Err(Failure::Told(
-                        "only the owner can confirm the whole issue".into(),
-                    ));
-                }
-                Some(
-                    queue
-                        .issue_group(&id)
-                        .ok_or_else(|| String::from("--whole-issue needs --from"))?,
-                )
-            } else {
-                None
+    let settled = engine
+        .settle_answer(
+            &Event::Approve {
+                seen: queue.stamp(&id),
+                goal: id.clone(),
+                by: by_cli(),
+                text,
+                stop: None,
+                commit,
+                reviews,
+                whole_issue: if told.whole {
+                    if card::worker(engine).is_some() {
+                        return Err(Failure::Told(
+                            "only the owner can confirm the whole issue".into(),
+                        ));
+                    }
+                    Some(
+                        queue
+                            .issue_group(&id)
+                            .ok_or_else(|| String::from("--whole-issue needs --from"))?,
+                    )
+                } else {
+                    None
+                },
+                without_review: told.without_review,
             },
-            without_review: told.without_review,
-        },
-    )?;
+            source,
+        )
+        .map_err(failure)?;
+    finish(engine, engine.follow(settled))?;
     say_left(left);
     Ok(())
 }
@@ -1212,6 +1260,11 @@ fn say_left(left: Option<String>) {
 
 /// The working tree is left alone. The worker addresses the feedback on top of its earlier results.
 fn feedback(engine: &Engine, command: &str, words: &[&str]) -> Done {
+    let (source, words) = if command == "reject" {
+        from_answer(words)
+    } else {
+        (None, words)
+    };
     need_queue(engine)?;
     let usage = match command {
         "tell" => "usage: tell <id> <text>|--prompt-file FILE [--to STEP]",
@@ -1265,9 +1318,10 @@ fn feedback(engine: &Engine, command: &str, words: &[&str]) -> Done {
         );
     }
     let left = comments_left(engine, id);
-    change_and_warn(
+    change_and_warn_from(
         engine,
         id,
+        source,
         &Event::Reject {
             goal: id.to_string(),
             text: feedback,
@@ -1393,7 +1447,16 @@ const WARNING_LIMIT: Duration = Duration::from_secs(2);
 /// the end of a check that still runs. A busy worker does not keep them, because one that is stuck would block them
 /// for good.
 fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
-    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
+    change_and_warn_from(engine, id, None, event)
+}
+
+fn change_and_warn_from(
+    engine: &Engine,
+    id: &str,
+    source: Option<crate::engine::AnswerSource<'_>>,
+    event: &Event,
+) -> Done {
+    let settled = engine.settle_answer(event, source).map_err(failure)?;
     let park_holds = engine.settings.kernel.park_holds;
     // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
     // looking for its last work step could take for ever.
@@ -1554,6 +1617,7 @@ fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, 
 
 /// Resume a parked goal at the step where it stopped, with a new token.
 fn resume(engine: &Engine, words: &[&str]) -> Done {
+    let (source, words) = from_answer(words);
     need_queue(engine)?;
     let id = first(words, CONTINUE_USAGE)?;
     if id.starts_with('-') {
@@ -1600,12 +1664,16 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
             Presence::NoAnswer => return no_answer(),
         }
     }
-    let asked = engine.ask(Some(&id), &|known| Event::Continue {
-        goal: id.clone(),
-        text: text.clone(),
-        alive,
-        token: known.token.clone(),
-    });
+    let asked = engine.ask_answer(
+        Some(&id),
+        &|known| Event::Continue {
+            goal: id.clone(),
+            text: text.clone(),
+            alive,
+            token: known.token.clone(),
+        },
+        source,
+    );
     let Some(settled) = asked.map_err(failure)? else {
         return Ok(());
     };
@@ -1653,17 +1721,22 @@ fn back_to_gate(engine: &Engine, words: &[&str]) -> Done {
 /// Accept the current step of a parked goal as complete. The conditions are checked again, and the goal moves on
 /// only if they hold. The command `done` ignores them.
 fn accept(engine: &Engine, words: &[&str]) -> Done {
+    let (source, words) = from_answer(words);
     need_queue(engine)?;
     let id = only_id(engine, "accept", words, "usage: accept <id>")?;
     recover_check(engine, &id);
     let left = comments_left(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
-    let asked = engine.ask(Some(&id), &|known| Event::Accept {
-        goal: id.clone(),
-        seen: seen.clone(),
-        facts: known.facts.clone(),
-        checks: known.checks.clone(),
-    });
+    let asked = engine.ask_answer(
+        Some(&id),
+        &|known| Event::Accept {
+            goal: id.clone(),
+            seen: seen.clone(),
+            facts: known.facts.clone(),
+            checks: known.checks.clone(),
+        },
+        source,
+    );
     let done = match asked.map_err(failure)? {
         Some(settled) => finish(engine, engine.follow(settled)).map(drop),
         None => Ok(()),

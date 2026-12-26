@@ -840,6 +840,7 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 | `own` | Has this session written the card? |
 | `worker` | The goal whose worker has written it, or `null` |
 | `at`, `via` | When and where the person has answered |
+| `answer_ref` | Optional reference for a current goal reply. When that reply calls for a decision you have verified, pass it with [`--from-answer`](REFERENCE.md#commands). Keep all review and scope checks. A question alone calls for no approval |
 | `taken_at` | When this session has read it before, or `null`. Then it may have begun already |
 | `name`, `goal`, `card` | What the question was |
 | `with` | The goal with which the question ends, or `null` |
