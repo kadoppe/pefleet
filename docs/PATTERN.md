@@ -1270,6 +1270,8 @@ best place for the token, because the worker needs it last. What only a single c
 tested commit, is not in them but in the request of the step. Otherwise every worker would read about files that its
 pipeline does not have. The price is that whoever replaces such a request has to keep that part.
 
+The shipped implementation request chooses its last testing instruction when the request is assembled. A replacement worker cannot remember the plan, and a personal pipeline can rename a step or replace its whole request. Only the next effective shipped suite or landing request tells us which work we can leave to it. Preview and delivery use the same choice. At landing a plan proves nothing. The worker records the commit it tested, so the checks can compare the trees and allow a merge that changed no files. A tree ID alone would lose the link to the tested revision.
+
 Notes are in the ground rules too, because later steps, a new worker and the person need them in every project. The worker
 gets a permission for that one file, or the rule itself would stop goals at a dialog. The whole directory of the goal would be
 simpler, but checks and the merge trust other files in there. A link in that directory is not followed for the permission either: the worker

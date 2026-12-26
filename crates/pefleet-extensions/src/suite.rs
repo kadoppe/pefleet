@@ -24,12 +24,13 @@ pub fn ran(world: &World) -> Result<Answer, End> {
     // A file that nobody can read is no record either.
     let text = fs::read(&file).unwrap_or_default();
     if let Some(tested) = commit_in(&text)
+        && git.commit(tested)?.as_deref().map(OsStr::new) == Some(tested)
         && git.tree(tested)? == Some(now)
     {
         return Ok(Answer::Fine);
     }
     Ok(Answer::Fix(format!(
-        "There is no record that all tests passed on your last commit. Run all of them on it, until they pass. Then record it: git rev-parse HEAD > \"{}\"",
+        "There is no record that all tests passed on your last commit. Clear the old record and capture the clean branch tip before running all required checks. Respect retry limits and ask if blocked. Only after all pass, verify HEAD and the clean branch still match that commit, update the suite report and write the captured ID alone to \"{}\"",
         file.display()
     )))
 }

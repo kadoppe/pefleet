@@ -1,10 +1,7 @@
-Run all tests on the finished work. No other goal does this at the same time.
+Run all tests on the finished work.
 
-1. Find out what the repository asks for before a change goes in: its instructions for contributors and agents, its CI workflows, its build files. That includes builds, linters and formatters if it asks for them. Commit everything, then run all of it.
-2. Write each output to a file outside the repository and read the file, so that you never repeat a run only to see more of it.
-3. If something fails, look at all failures first. Fix them, repeat only what failed, and commit. Then run everything once more.
-4. Do not skip or weaken a test. If a failure has a cause outside of this goal, describe it in `{{state}}/suite.md` and ask for a human decision.
-5. Write `{{state}}/suite.md`: the commands, what passed, what you could not run and why, and how long it took. Somebody else has to be able to repeat it from there.
-6. When everything has passed on the last commit, record that commit: `git rev-parse HEAD > "{{state}}/tested"`. Only do this after the run.
-
-If the goal changed nothing but documents, or the repository has no tests, run what does apply, say so in `{{state}}/suite.md`, and record the commit all the same.
+1. Find the required checks in the repository's instructions for contributors and agents, CI workflows and build files. Include required builds, linters and formatters. Commit all changes.
+2. Clear `{{state}}/tested` before starting the full run. Capture the clean goal branch's commit with `git rev-parse HEAD`. Run every applicable check. Save each output to a file and read it there instead of repeating a run to see more.
+3. Look at all failures first. Fix them, repeat what failed, commit and start again at 2. Never skip or weaken a test. If a required check is blocked or a failure is outside this goal, report it in `{{state}}/suite.md` and ask for a human decision.
+4. Write `{{state}}/suite.md` with the full commit ID, reproducible commands, results, omissions and reasons, and duration. For documents alone or a repository without tests, explain what applies and run it all.
+5. Verify that the goal branch and HEAD still point to the same clean commit you captured, with no uncommitted changes. If the work changed, start over. Only after all required checks have passed and the report is saved, write the captured commit ID alone with a newline to `{{state}}/tested`.

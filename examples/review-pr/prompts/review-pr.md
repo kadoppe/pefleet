@@ -8,7 +8,7 @@ Review the pull request of somebody else that is named above. You only read. A p
 3. If `{{state}}/comments.json` is there already, you have reviewed the commit in its `commit_id`. Look at what is new since then, and bring both files up to date. If you are told that comments were posted, leave those out of `comments.json`.
    - Read what has been said on the pull request since, above all what the author has answered to the person who asked you. An answer can change what a finding or your verdict rests on: a direction that you agreed with may have been turned down. Check each earlier finding and the verdict against it, and change them where they no longer hold.
    - Say at the top of `review.md` what has changed because of an answer, and why, or that nothing has.
-4. Look for what is wrong, what is missing, and what breaks for others. Say nothing about taste. Try to refute each finding before you keep it.
+4. Look for what is wrong, what is missing, and what breaks for others. Where relevant, consider what happens after concurrent edits or interruption, or when a dependency is unavailable, times out or never answers. Say nothing about taste. Try to refute each finding before you keep it.
 5. Write `{{state}}/review.md`: what the change does, whether it should go in, and each finding with how sure you are and how much it matters, the most important first. Only the person who has asked you reads this file, so doubts belong here.
 6. Write `{{state}}/comments.json` with the findings that belong to lines, in the same order:
    `{"commit_id": "<git rev-parse worktree/theirs>", "body": "...", "comments": [{"path": "...", "line": 42, "side": "RIGHT", "body": "..."}]}`
