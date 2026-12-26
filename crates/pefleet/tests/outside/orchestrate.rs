@@ -132,7 +132,13 @@ fn the_queue_executable_survives_a_different_path() {
         let selected = s.dir().join("queue's program");
         std::os::unix::fs::symlink(crate::scene::under_test(), &selected).unwrap();
         s.call_by(&selected);
-        crate::common::script(&s.stage.stub.join("pefleet"), "exit 44");
+        crate::common::script(&s.stage.stub.join("pefleet"), "#!/bin/sh\nexit 44");
+        let path = format!(
+            "{}:{}",
+            s.stage.stub.display(),
+            s.stage.path().to_string_lossy()
+        );
+        s.set("PATH", &path);
         let expected = pefleet::drivers::program::quoted(&selected);
         assert_eq!(s.try_run("orchestrate"), Some(7));
         let started = read(&s.stage.stub.join("claude-started"));

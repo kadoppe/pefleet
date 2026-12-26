@@ -29,7 +29,7 @@ struct Support {
 fn support(home: &Path, pid: i32, announced: i64) -> Option<Support> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
-    let path = files::kept(home, pid).join("monitor-reader.json");
+    let path = files::kept(home, pid).join(files::MONITOR_READER);
     match std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -143,7 +143,7 @@ impl Reader {
         Ok(())
     }
 
-    pub(crate) fn check(&self, engine: &Engine, offer: &Offer) -> Result<(), String> {
+    fn check(&self, engine: &Engine, offer: &Offer) -> Result<(), String> {
         if self.missing(!offer.next.conditions.is_empty()).is_some() {
             return Err(format!("Batch not saved. {}", self.status(engine, None)));
         }

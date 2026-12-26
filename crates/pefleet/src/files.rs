@@ -53,6 +53,8 @@ pub fn go_with_daemon(command: Option<&str>) -> bool {
     !command.is_some_and(|command| ["run", "start", "allow", "extension"].contains(&command))
 }
 
+pub(crate) const MONITOR_READER: &str = "monitor-reader.json";
+
 /// Copy the shipped files for this process, because an upgrade may remove them while it runs, and those of the
 /// project, because the person may allow another version. The copy appears as a whole or not at all.
 pub fn keep(settings: &Settings, reader: &Value) -> Result<PathBuf, String> {
@@ -81,7 +83,7 @@ pub fn keep(settings: &Settings, reader: &Value) -> Result<PathBuf, String> {
             project::keep_repo(&unfinished, repo).map_err(|error| failed(&copies, error))?;
         }
     }
-    let path = unfinished.join("monitor-reader.json");
+    let path = unfinished.join(MONITOR_READER);
     fs::write(&path, reader.to_string()).map_err(|error| failed(&path, error))?;
     fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
     Ok(copy)
