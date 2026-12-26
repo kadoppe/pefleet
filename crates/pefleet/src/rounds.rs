@@ -79,6 +79,9 @@ impl Engine {
             return false;
         }
         self.write_sleep();
+        if let Checks::Wait = checks {
+            crate::actions::apply(self);
+        }
         verdicts::apply(self);
         self.each(Goal::errand_sending, "recovering the errand", |id| {
             self.recover(id, Goal::errand_sending)
@@ -642,7 +645,22 @@ impl Engine {
         // delay observation of a worker. Share the daemon anchor, sleep accounting and stop flag.
         std::thread::scope(|scope| {
             let listening = intake.is_some();
+            let mut actions: Option<std::thread::ScopedJoinHandle<'_, ()>> = None;
             let ended = self.rounds_beside(post, listening, || {
+                // At most one scan per queue. A slow test cannot hold up worker observation.
+                if actions.as_ref().is_none_or(|task| task.is_finished())
+                    && crate::actions::waiting(&self.settings)
+                {
+                    actions = Some(scope.spawn(|| {
+                        if panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                            crate::actions::apply(self)
+                        }))
+                        .is_err()
+                        {
+                            self.log("WARN could not process inbox actions");
+                        }
+                    }));
+                }
                 if let Some(mut scan) = intake.take() {
                     scope.spawn(move || {
                         while !self.is_over() {

@@ -306,6 +306,11 @@ impl Watcher {
         let closed = self.cards.closed_since(now - DONE).into_iter();
         let closed = closed.filter(|(_, card)| card.home.as_ref() == Some(&self.home));
         entries.extend(closed.map(|(at, card)| over(&card, at)));
+        entries.extend(
+            crate::actions::reports(settings, now - DONE)
+                .into_iter()
+                .map(|(at, card)| over(&card, at)),
+        );
         json!({
             "as_of": now,
             "queue": {"name": settings.project_name(), "home": self.home, "problem": problem},
@@ -546,6 +551,11 @@ fn of_queue(
             }
         } else if entry["needs_person"]["why"] == "park" && !settings.review_tool().is_empty() {
             add_parked(&mut entry, settings, goal, work, gates.home);
+        }
+        if let (Some(card), Some(work)) = (card, work)
+            && let Some(tip) = work.tip.as_deref()
+        {
+            crate::actions::show(settings, goal, card, tip, &work.files, &mut entry);
         }
         entries.push(entry);
     }

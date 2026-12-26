@@ -6,11 +6,21 @@ pefleet is a personal project with a single maintainer, and there is no promise 
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program. Its rule about layers is the most important one here.
 
+Please follow the [code of conduct](CODE_OF_CONDUCT.md). It also says how to report abuse.
+
+## Finding a first issue
+
+Look for [open issues labeled `good first issue`](https://github.com/kadoppe/pefleet/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22). Before adding the label, the maintainer checks that the task is small and has either steps to reproduce the problem or a way to check the result. The label gives agents no permission to work on the issue.
+
+If the list is empty, a correction to a page you found hard to follow is welcome too. Say where you got stuck and what would have helped.
+
 ## Reporting a problem or an idea
 
 [Open an issue](https://github.com/kadoppe/pefleet/issues/new/choose). There is a form for each of the two, and most of its fields are optional. Those at the end help whoever does the work: when it is done, what is out of scope, and what is already decided. Logs and queues can contain private things, so read what you paste. For a vulnerability, follow [SECURITY.md](SECURITY.md) instead.
 
 **The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works. pefleet can [check it](docs/ISSUES.md#whose-text-counts) for goals that are added with `--from`, if it is set up for that.
+
+**When to expect a reply.** The maintainer reads issues and reviews pull requests as time allows. There is no guarantee of a reply or a review, or of how long either will take. If a change would take a lot of work, ask about the approach in an issue and wait for feedback before starting.
 
 ## Watching a first quick start
 
@@ -413,6 +423,7 @@ docs/STABILITY.md            what people can rely on until 2.0
 docs/ARCHITECTURE.md         the layers of the program, and where something new goes
 docs/                        the other pages are for users. The table in README.md says what is where
 CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
+CODE_OF_CONDUCT.md           how to treat each other and report abuse
 SECURITY.md                  how to report a vulnerability, and what counts as one
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version

@@ -85,6 +85,8 @@ struct View {
     duty: BTreeMap<String, Value>,
     #[serde(default)]
     may_stray: BTreeMap<String, bool>,
+    #[serde(default)]
+    inbox_actions: BTreeMap<String, [bool; 2]>,
     watch_order: Option<Vec<String>>,
     /// `null` stands for none.
     #[serde(default, deserialize_with = "given")]
@@ -227,6 +229,14 @@ fn wrong_views(case: &View) -> Vec<String> {
         goal.unwrap_or_else(|| panic!("{}: there is no goal {id}", case.name))
     };
     let mut answers = Vec::new();
+    for (id, expected) in &case.inbox_actions {
+        let actual = [false, true].map(|opens| goal(id).allows_inbox_action(opens));
+        answers.push((
+            format!("inbox actions for {id}"),
+            json!(expected),
+            json!(actual),
+        ));
+    }
     for (id, duty) in &case.duty {
         answers.push((
             format!("duty of {id}"),

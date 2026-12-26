@@ -1067,3 +1067,156 @@ fn inbox_home_changes_when_accept_loads_the_settings_again() {
         assert_eq!(s.status("a"), "park");
     });
 }
+
+fn action_gate(s: &mut Scene) {
+    at_gate(s, &gate_with_review());
+    let mut steps = s.goal("a")["steps"].clone();
+    let shipped: Value =
+        serde_json::from_str(include_str!("../../../../pipelines/quick-trunk.json")).unwrap();
+    steps.as_array_mut().unwrap().push(shipped[3].clone());
+    s.edit("a", "steps", steps);
+    write_card(s, "Land locally?");
+    s.run(&format!("card --goal a --commit {} card.json", tip(s)));
+    finish(s, &tip(s), "0\n");
+    s.run("review a --wait");
+}
+
+fn choose_action(s: &mut Scene, key: &str, question: &str) {
+    s.set("PEFLEET_TICK_SECS", "60");
+    let _daemon = waiting_daemon(s);
+    let (mut view, _inbox) = s.view("inbox");
+    view.wait_until_it_shows("Land locally?");
+    press(&mut view, key);
+    view.wait_until_it_shows(question);
+    press(&mut view, "\r");
+    view.wait_until_it_shows("Recorded for the next round");
+}
+
+#[test]
+fn inbox_action_retries_once_even_if_a_round_lost_its_result() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        let mut steps = s.goal("a")["steps"].clone();
+        let shipped: Value =
+            serde_json::from_str(include_str!("../../../../pipelines/quick-trunk.json")).unwrap();
+        steps[1] = shipped[1].clone();
+        s.edit("a", "steps", steps);
+        write_card(s, "Land locally?");
+        s.run(&format!("card --goal a --commit {} card.json", tip(s)));
+        let test = s.stage.stub.join("failed-test");
+        script(&test, "#!/bin/sh\nexit 9");
+        s.set("PEFLEET_INBOX_TEST", test.to_str().unwrap());
+        choose_action(s, "T", "Retry once");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert!(s.run("inbox").contains("Test failed (exit 9)"));
+    });
+    play_on_one_terminal(|s| {
+        action_gate(s);
+        let test = s.stage.stub.join("one-test");
+        script(&test, "#!/bin/sh\necho \"$1\" >> \"$STUB/runs\"");
+        s.set("PEFLEET_INBOX_TEST", test.to_str().unwrap());
+        choose_action(s, "T", "Retry once");
+        let dir = s.home().join("inbox-actions");
+        let pending = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let original = read(&pending);
+        s.forget("PEFLEET_TICK_SECS");
+        {
+            let _daemon = s.daemon();
+            s.wait_until("retry reported", || {
+                pending.with_extension("test.result").exists() && !pending.exists()
+            });
+        }
+        assert!(s.run("inbox").contains("Test passed"));
+        // Recovery must acknowledge the reservation even if the test changed files.
+        write(&s.goal_dir("a").join("design.md"), "another plan");
+        fs::rename(
+            pending.with_extension("test.result"),
+            pending.with_extension("lost"),
+        )
+        .unwrap();
+        write(&pending, &original);
+        s.run("tick");
+        assert!(s.run("inbox").contains("Result unknown"));
+        assert_eq!(read(&s.stage.stub.join("runs")), format!("{}\n", tip(s)));
+        assert_eq!(s.status("a"), "gate");
+        assert!(
+            s.goal("a")["approvals"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+        );
+    });
+}
+
+#[test]
+fn inbox_action_applies_the_reviewed_gate_once_across_restart() {
+    play_on_one_terminal(|s| {
+        action_gate(s);
+        choose_action(s, "L", "Land locally on main");
+        let dir = s.home().join("inbox-actions");
+        let pending = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let original = read(&pending);
+        s.behave("a", "working");
+        s.forget("PEFLEET_TICK_SECS");
+        {
+            let _daemon = s.daemon();
+            s.wait_until("approval reported", || {
+                pending.with_extension("land.result").exists() && !pending.exists()
+            });
+        }
+        fs::rename(
+            pending.with_extension("land.result"),
+            pending.with_extension("lost"),
+        )
+        .unwrap();
+        write(&pending, &original);
+        s.run("tick");
+        let goal = s.goal("a");
+        assert_eq!(goal["approvals"].as_array().unwrap().len(), 1);
+        assert_eq!(goal["approvals"][0]["reviewed"]["commit"], tip(s));
+        assert!(s.run("inbox").contains("Local landing approved"));
+    });
+}
+
+#[test]
+fn inbox_action_refuses_a_correction_or_changed_scope() {
+    for changed in ["answer", "scope", "commit", "review", "test"] {
+        play_on_one_terminal(|s| {
+            action_gate(s);
+            let test = s.stage.stub.join("test");
+            if changed == "test" {
+                script(&test, "#!/bin/sh\nexit 0");
+                s.set("PEFLEET_INBOX_TEST", test.to_str().unwrap());
+                choose_action(s, "T", "Retry once");
+            } else {
+                choose_action(s, "L", "Land locally on main");
+            }
+            if changed == "answer" {
+                let (mut view, _inbox) = s.view("inbox");
+                view.wait_until_it_shows("Land locally?");
+                press(&mut view, "a");
+                view.wait_until_it_shows("To the agent");
+                press(&mut view, "Wait");
+                press(&mut view, "\r");
+                view.wait_until_it_shows("Not read yet.");
+            } else if changed == "commit" {
+                s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+            } else if changed == "review" {
+                s.run("review a --wait");
+            } else if changed == "test" {
+                script(&test, "#!/bin/sh\ntouch \"$STUB/unapproved\"");
+            } else {
+                let mut steps = s.goal("a")["steps"].clone();
+                steps[2]["push"] = true.into();
+                s.edit("a", "steps", steps);
+            }
+            s.run("tick");
+            assert_eq!(s.status("a"), "gate");
+            assert!(s.run("inbox").contains("Action refused"));
+            assert!(!s.stage.stub.join("unapproved").exists());
+            if changed == "answer" {
+                assert!(s.run("card --take --goal a").contains("Wait"));
+            }
+        });
+    }
+}

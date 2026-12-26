@@ -509,6 +509,8 @@ impl Reader {
         self.open = true;
         let is_for_pefleet = entry.is_for_pefleet();
         let say = match key {
+            'L' if entry.offers("land") && !self.has_changed => Say::Land,
+            'T' if entry.offers("retry") && !self.has_changed => Say::Retry,
             'f' if entry.value["selectable"] == true => return Act::Select,
             'r' if entry.can_be_reviewed() => return Act::Review(Order::default()),
             'y' if entry.opens_review_first() && !entry.offers("back") => {

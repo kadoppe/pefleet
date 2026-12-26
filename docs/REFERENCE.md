@@ -335,6 +335,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
 | `PEFLEET_CARD_CHECK` | empty | The extension that looks at [the text of a card](OPERATING.md#a-checker-for-the-text-of-cards) before it is stored, such as `card/english`. None comes with pefleet. Empty means that nobody looks. A project cannot set it |
 | `PEFLEET_NEEDS_REVIEW` | `0` | With `1`, only a [finished review](GATES.md#gates-that-need-a-review) opens the gates at which you look at a change. A gate can say otherwise for itself. A project cannot set it |
+| `PEFLEET_INBOX_TEST` | empty | Absolute path of one administrator-approved diagnostic test outside the repository and worktree. [Run it once from inbox](OPERATING.md#yes-and-no-at-a-gate). Empty disables it |
 | `PEFLEET_REVIEW_TOOL` | empty | The extension in which you [review a goal](GATES.md#reviewing-in-a-tool-of-your-own) at a gate, such as `review/crit`. Empty means that `inbox` offers none. A project cannot set it |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
 | `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
