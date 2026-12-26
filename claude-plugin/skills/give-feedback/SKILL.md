@@ -6,6 +6,8 @@ allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/sessions.sh" *), Bash("${CLAUDE
 
 # Give feedback about pefleet
 
+For a request only to compare local rules, go straight to [Local rules](#local-rules) before any command. Workers leave this to the person’s agent. Give advice from safe summaries only. Skip normal collection, notes and filing.
+
 You look for what pefleet could do better, and the person decides what its maintainer hears of it. What you read is private, and an issue is public. A few drafts with evidence help. "Nothing today" is a good result too.
 
 ## Before you begin
@@ -22,7 +24,7 @@ You look for what pefleet could do better, and the person decides what its maint
 ## For this skill
 
 - If the person wants only a local review of repeated trouble, suggest `retro` or `retro --follow` if `pefleet help` lists it. Let them run it privately. Do not collect its output or treat a suggestion as permission to file or change policy.
-- **Say first what you read:** the records of this queue, including available cards, questions, replies and outcomes, and, only in Claude Code, what the person has typed in the sessions of Claude Code in this repository, also in other sessions than this one. It stays on this machine, except that you send what you read to your model, as in every session. GitHub gets only a text that they have agreed to. If they did not ask for feedback about pefleet, ask before you read.
+- **Say first what you read:** the records of this queue, including available cards, questions, replies and outcomes, safe summaries of local rules and settings, and, only in Claude Code, what the person has typed in the sessions of Claude Code in this repository, also in other sessions than this one. It stays on this machine, except that you send what you read to your model, as in every session. GitHub gets only a text that they have agreed to. If they did not ask for feedback about pefleet, ask before you read.
 - **In Codex CLI**, report that session evidence is omitted. Skip `sessions.sh` and never read raw session files. For the required privacy check below, use `scripts/private.sh` beside the loaded `SKILL.md`, substituting that skill directory for `${CLAUDE_SKILL_DIR}`. Claude's `allowed-tools` gives no permission here. If you cannot run the check, do not file.
 - **`unattended`, if it was given as an argument,** means that nobody answers. Ask nothing, install nothing, update nothing, file nothing. Leave drafts, and end with the report. Do not fetch the documentation or the changelog then: that can wait until somebody is there, and is no failure. If you cannot go on, say why and stop. Without this word, somebody is there.
 - In point 4 above, do not offer to create a queue. Without one there is nothing to look at, so say that and stop.
@@ -88,6 +90,16 @@ Note the start time. If Claude Code sessions are allowed after the checks below,
 - It ends with who else has sent messages. If one of these could be a person, or a session has no message at all although it should, say so.
 - In `insights`, the minutes of all goals are added up, and time at gates is mostly a person who is away, or with a follower the reviewers and CI: `person.others_secs` and `person.worker_secs` are that part of `gate_secs`, if your version has them. So is the time in `cards`, if your version has that key: it is no fault of pefleet. If `why_not` is not `null`, conclude nothing from it.
 - **If you cannot read a source, go on with the others and remember it for the report.** "I could not look" must never look like "nothing happened".
+
+### Local rules
+
+On every collection, even without an update or recent incident, [compare local rules](../operate/update.md#compare-local-rules) in this queue. Look for repeated corrections in the evidence already allowed and for local instructions or settings that fill a gap. Use only redacted facts already available or supplied by the person. Never open raw inputs or start commands for this comparison. If the guidance or evidence is unavailable, report the gap. Unattended, use only what you have. Ask and fetch nothing.
+
+For sections 3 and 4, match the underlying problem and remedy against shared findings across hosts. A standing rule seen again is no new event. Count only independently dated incidents in the period. Reuse the original time and source across a rule, log, session and inbox about one incident. If unsure, do not increment or infer another project. A rule alone can explain a `seen` finding but supplies no timestamp or draft. Keep declined and filed findings closed. Without readable notes, skip new drafts from this comparison.
+
+Never copy local examples into names, notes, reports, cards, searches or drafts. Paraphrase the effect, evidence, suggested fix and verification without values, commands, paths, identifiers or recognizable details. Omit what cannot be generalized. Keep the privacy checks and exact chat approval below.
+
+For section 7, if nothing qualifies, create no finding and say "nothing today" when coverage is complete. Otherwise qualify the result and include missing source categories in `not-read`. This comparison alone never changes the cutoff rules.
 
 ### Read the inbox with the person present
 
