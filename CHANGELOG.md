@@ -4,6 +4,41 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-26
+
+### What you have to do
+
+- Replace calls to `pefleet top` and `pefleet state --html` before upgrading. Both commands are gone. Install and call a separate viewer directly, or read JSON with `pefleet state`. Inbox and workers need no viewer.
+
+### Added
+
+- `pefleet tell ID TEXT` sends extra instructions to a running worker and records them in the goal's notes. For a done goal, add `--to STEP` to reopen it there with the text as feedback.
+- After an upgrade the operator compares local rules, scripts and settings with new features and proposes simplifications on one card if any fit. You decide before files change.
+- `pefleet doctor` points out likely copies of shipped pipelines and the steps, checks and watchers they lack.
+- The operator can learn from explanations needed for inbox decisions. Later cards get writing checks in the same queue. `pefleet insights` shows the observed share and compares decisions around recorded use of a check. Update the shared skills for Codex CLI and Claude Code with pefleet.
+- The optional `changes/private-history` check looks for private text in every outgoing commit, even when a later commit removes it. It reports where to look without printing the text or path.
+- `pefleet state --stream` prints live JSON updates. Add `--all` for an initial queue list, independent updates and notices when queues become idle.
+- The contribution guide now points to the code of conduct and first issues, and explains when to expect a reply.
+- `pefleet issues --project-done` shows open Done issues, missing evidence and open children. Owners can report gaps in inbox and separately authorize closing one verified issue.
+- The installation guide shows how to pin an archive with mise and explains what still stands in the way of Cargo installs, notarized Mac downloads and Homebrew core.
+- In `pefleet inbox`, confirm `L` to approve a reviewed local landing or `T` to retry one administrator-configured test without opening the gate. The daemon checks the evidence again and reports the outcome in inbox.
+- Local Codex app-server clients that control the original chat can integrate an opt-in monitor watch and confirm receipt only during the same monitoring request. Ordinary Codex CLI users still need to return to the chat.
+
+### Changed
+
+- The shipped implementation request leaves the full run to a later shipped suite when there is one. Landing asks for a fresh run if the merged files changed or the evidence is incomplete.
+- When two goals change the same rule, the landing request asks the worker to check relevant local notes in the same queue and ask you if the intent remains unclear.
+- In Claude Code and Codex CLI, `give-feedback` compares safe summaries of local rules and settings with shipped behavior even between updates. `operate` recommends a lasting fix for recurring trouble and explains when a temporary workaround is needed.
+- Workers and the operate skill now ask card writers to keep commands, feature names and labels as displayed in every language and explain what each choice changes using the request or observed events.
+- When a goal comes back after rework, `review/crit` keeps your viewed marks on unchanged files and reports how many it kept.
+- The shipped `impl` prompt and `review/ran` reminder ask workers to pass on applicable limits without sharing private context or granting permissions. Reviewers are asked to consider concurrent edits, interruption and unavailable or silent dependencies where relevant.
+
+### Fixed
+
+- During a monitoring gap the daemon still warns once about untaken inbox replies when it cannot read `wait.json`. It leaves the file intact and says collection is unknown.
+- `suite/ran` and `trunk/land` reject a Git tree ID in place of the tested commit.
+- Queue listeners check that the running daemon can read a new batch with gate or card conditions before saving it. `pefleet monitor status` shows the client and running reader. Keep pending batches in place and use the same queue launcher for listening, receipts and the inbox.
+
 ## 0.23.0 - 2026-12-26
 
 ### Added
