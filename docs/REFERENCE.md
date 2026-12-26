@@ -292,6 +292,8 @@ Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That fil
 
 For the optional [review size check](PIPELINES.md#how-much-there-is-to-review), set `PEFLEET_PR_LINES` (default 500), `PEFLEET_PR_DELETED` (default 0 percent) and `PEFLEET_PR_IGNORE` (paths to skip).
 
+For [`changes/private-history`](EXTENSIONS.md#check-history-for-private-text), `PEFLEET_PRIVATE_HISTORY_FILE` is the absolute path to your private JSON file. It defaults to empty. The optional check requires it when run.
+
 A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` and `PEFLEET_SANDBOX` can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
 | Variable | Default | Meaning |

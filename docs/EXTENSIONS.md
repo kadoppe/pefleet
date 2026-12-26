@@ -239,6 +239,36 @@ echo "The tests fail:"; tail -30 <<<"$out"; exit 10
 
 This one gives every failure to the worker, also if `make` is missing. That is fine where the worker can see and repair the same thing.
 
+### Check history for private text
+
+If you commit a private name and delete it in the next commit, anyone who gets both commits can still read it. The optional `changes/private-history` check looks in each commit before you publish. It runs locally and never fetches, changes history or pushes. [Put it before the work that publishes](PIPELINES.md#before-publishing-a-branch). No shipped pipeline enables it.
+
+1. In a private directory outside the repository and shared state, create a regular file that only you can read or write (directory mode 700, file mode 600, no symlink, at most 1 MiB). Use a trusted account and machine. Another program running as you can read it too.
+2. Write a JSON object like the one below. In your local `pefleet.conf`, put only its absolute path, for example `PEFLEET_PRIVATE_HISTORY_FILE='/absolute/path/to/policy.json'`. Other extensions can see that path. Keep the words and exceptions out of shared settings, shell commands, logs and messages to agents.
+3. On a clean branch, try `pefleet extension run changes/private-history --base main` privately, replacing `main` with the intended base. Check the reported comparison first. The command can show branch and untracked file names. Comparing a branch with itself checks no commits.
+
+This example uses a made-up word:
+
+```json
+{"version":1,"patterns":["ORBIT"],"allow":[]}
+```
+
+List one or more distinct literal strings. Spaces count. Blank strings, NUL and line breaks are invalid. The check looks for the exact UTF-8 bytes, including case, anywhere in each message line (subject, body and trailers), changed path and added line. It checks both names of a rename and treats the destination as new. It checks deleted paths but skips removed lines. Text split over lines, encoded differently or absent from the list can escape detection.
+
+The range is everything reachable from the checked-out commit except the goal's starting commit and its ancestors. The start must be an ancestor, and the goal branch, if set, must point to the checked-out commit. A merge brings in side commits too. Comparing with each parent can flag text again at the merge. Check any unpublished work already in the base separately. Only Git objects count. This excludes working edits, author details, tags, LFS payloads and files inside submodules.
+
+**When it stops**, a match parks the goal (20). The message gives the commit ID, kind, pattern number and byte position, plus the line where applicable. Numbers start at 1. It omits the word, path and surrounding text. Inspect the commit privately. For a real leak, stop publication. A later deletion leaves the earlier commit readable. Invalid settings, missing history, shallow or partial clones and Git errors stop the check as broken (1). Use a complete local repository. A single Git answer over 64 MiB also fails. Long histories can hit the [extension timeout](#what-you-can-rely-on).
+
+**Allow one occurrence.** Suppose ORBIT is an internal name but you have verified that a heading in an astronomy lesson means the orbit of a planet. Add this entry to `allow` in the same local file, replacing the sample ID with the full lowercase commit ID:
+
+```json
+{"pattern":"ORBIT","commit":"0123456789abcdef0123456789abcdef01234567","kind":"added","path":"lesson.md","line":4,"byte":1}
+```
+
+Use the exact listed pattern. For `added`, use the file's line number in that commit. For `message`, omit `path` and count from the subject, including blank lines. For `path`, omit `line`. Paths are exact, relative to the repository root, with no wildcards. A path outside UTF-8 can be checked but cannot have an exception. Count bytes from the start of the line or path, excluding the diff marker. The exception applies on every retry of that commit. Other occurrences, even on the same line, still stop the check. An exception leaves the text visible in Git.
+
+After checking what the remaining checks may do, use `pefleet accept ID` to retry a parked goal. `pefleet done` skips checks.
+
 ### Exit codes
 
 | Exit code | Meaning | After a check | After a [watcher](#watching-goals-that-wait) |

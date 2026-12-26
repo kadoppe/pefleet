@@ -189,6 +189,23 @@ To change a pipeline, write only what differs into `$PEFLEET_HOME/pipelines/`, [
 
 The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
 
+### Before publishing a branch
+
+Checks run **after** the worker. A check on `pr` or `verify` comes too late for a push in that step. To [check for private text](EXTENSIONS.md#check-history-for-private-text), set up `PEFLEET_PRIVATE_HISTORY_FILE` locally and add this to a pipeline of your own:
+
+```json
+{
+  "base": "quick-pr",
+  "change": {
+    "impl": { "add_checks": ["changes/private-history"] }
+  }
+}
+```
+
+A match parks the goal for a person. For local landing add the check to `land` with `"checks_before": "trunk/land"`. Changing a step's checks can disable its `no_pr` offer. Check the order with `pefleet preview --pipeline NAME`.
+
+The result covers only the commits inspected. The check cannot prevent a push. If a worker adds commits later or splits work into several branches, check each final branch again before publishing, from a base already safe to share.
+
 ### How much there is to review
 
 A cleanup that adds 300 lines and deletes 560 counts as 300 by default. To hear when any one pull request exceeds 500 lines, put this in `$PEFLEET_HOME/pipelines/full-pr.json`:

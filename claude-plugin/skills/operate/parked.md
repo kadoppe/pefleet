@@ -2,6 +2,8 @@
 
 Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`.
 
+For `changes/private-history`, give only the redacted reason. Leave the settings, commit contents and any exception to the person. See “Check history for private text” in EXTENSIONS.md. Before `accept`, explain which checks would follow and wait for explicit permission. Never bypass the check with `done`.
+
 `pefleet list` has the reason. Look also at the worker's files and at what its terminal shows, then choose:
 
 | What you find | What to do |
