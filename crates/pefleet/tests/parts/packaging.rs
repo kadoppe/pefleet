@@ -259,7 +259,7 @@ fn packed(script: &str, version: &str, target: &str, dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn the_mise_example_downloads_the_archives_of_a_release() {
+fn the_mise_example_names_the_archives_of_a_release() {
     let guide = common::read(&repository().join("docs/INSTALL.md"));
     let (_, example) = guide
         .split_once("[tools.\"http:pefleet\".platforms]")
