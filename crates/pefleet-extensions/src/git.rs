@@ -58,6 +58,33 @@ impl Git {
         said.map_err(|error| End::Broken(format!("cannot ask git: {error}")))
     }
 
+    /// An optional comparison should not hold up a review.
+    pub fn changes_within(
+        &self,
+        from: &str,
+        to: &str,
+        limit: std::time::Duration,
+    ) -> Option<Vec<u8>> {
+        let args = [
+            "diff-tree",
+            "-r",
+            "-M",
+            "--raw",
+            "--no-abbrev",
+            "-z",
+            from,
+            to,
+        ];
+        let args: Vec<_> = self
+            .before
+            .iter()
+            .cloned()
+            .chain(args.map(OsString::from))
+            .collect();
+        let said = run::output_within(OsStr::new("git"), &args, &self.set, limit).ok()?;
+        said.succeeded().then_some(said.out)
+    }
+
     /// The ID that git gives these bytes as a file, as `git hash-object --stdin` does
     pub fn hash(&self, input: &[u8]) -> Result<String, End> {
         let args = ["hash-object", "--stdin"].map(OsString::from);

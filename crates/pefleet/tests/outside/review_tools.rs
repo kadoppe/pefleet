@@ -562,6 +562,7 @@ echo finish
             &stub.join("crit-person"),
             r#"
 key=$(printf '%s\0\0range:%s..%s' "$(pwd -P)" "$PEFLEET_SHOW_FROM" "$PEFLEET_SHOW_TO" | shasum -a 256)
+echo "${key:0:12}" > "$STUB/key"
 cat "$STUB/reviews/${key:0:12}/review.json" > "$STUB/shown"
 echo finish
 "#,
@@ -576,6 +577,14 @@ echo finish
         let last = records(s).pop().unwrap();
         let log = s.home().join(format!("reviews/a/{}-2/err", last["since"]));
         assert!(read(&log).contains("Carried over 1 viewed mark"));
+
+        // Another writer has begun a fresh review and holds crit's lock before its first save.
+        let dir = stub.join("reviews").join(read(&stub.join("key")).trim());
+        fs::remove_file(dir.join("review.json")).unwrap();
+        write(&dir.join("review.lock"), "");
+        script(&stub.join("crit-person"), "echo finish");
+        s.run("review a --wait");
+        assert!(!dir.join("review.json").exists());
     });
 }
 

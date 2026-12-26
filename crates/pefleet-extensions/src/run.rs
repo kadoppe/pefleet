@@ -359,6 +359,21 @@ struct Running {
     ended: Option<ExitStatus>,
 }
 
+/// A single program without input, with its own environment and a deadline.
+pub fn output_within(
+    program: &OsStr,
+    args: &[OsString],
+    set: &[(&str, OsString)],
+    limit: Duration,
+) -> io::Result<Output> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(set.iter().cloned())
+        .stdin(Stdio::null());
+    Running::spawn(command)?.wait_within(limit)
+}
+
 /// A manual invocation has no orchestrator to bound its wait. Pipe the input
 /// separately so a child which never reads cannot keep the caller under a lock.
 pub fn request_within(
@@ -375,16 +390,20 @@ pub fn request_within(
     thread::spawn(move || {
         let _ = send.send(stdin.write_all(&input).is_ok());
     });
-    let end = Instant::now() + limit;
-    while !running.has_ended() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let mut output = running.finish()?;
+    let mut output = running.wait_within(limit)?;
     output.has_read_all = done.recv_timeout(LAST_WORDS).unwrap_or(false);
     Ok(output)
 }
 
 impl Running {
+    fn wait_within(mut self, limit: Duration) -> io::Result<Output> {
+        let end = Instant::now() + limit;
+        while !self.has_ended() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.finish()
+    }
+
     fn start(program: &OsStr, args: &[String]) -> io::Result<Self> {
         let mut command = Command::new(program);
         command.args(args).stdin(Stdio::null());

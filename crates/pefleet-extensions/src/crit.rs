@@ -247,18 +247,7 @@ type Changes = std::collections::HashMap<Vec<u8>, (Vec<u8>, Vec<u8>)>;
 /// Compare both sides of each change, including modes and the source path of a rename.
 /// A new base can change what the reviewer sees even when the tip is the same.
 fn changes(from: &str, to: &str) -> Option<Changes> {
-    let raw = Git::of(".")
-        .read(&[
-            "diff-tree",
-            "-r",
-            "-M",
-            "--raw",
-            "--no-abbrev",
-            "-z",
-            from,
-            to,
-        ])
-        .ok()?;
+    let raw = Git::of(".").changes_within(from, to, Duration::from_secs(1))?;
     let mut fields = raw.split(|b| *b == 0);
     let mut changes = Changes::new();
     while let Some(header) = fields.next().filter(|h| !h.is_empty()) {
@@ -303,6 +292,10 @@ fn carry_marks(
     {
         return None;
     }
+    // crit omits the field when the reviewer has marked nothing.
+    if old.get("viewed_files").is_none() {
+        return Some(0);
+    }
     let before = changes(base, tip)?;
     let now = changes(from, to)?;
     let marks = old["viewed_files"].as_object_mut()?;
@@ -324,23 +317,24 @@ fn carry_marks(
     Some(marks.len())
 }
 
-/// Publish a complete file only if crit has not written one, even if another review starts meanwhile.
+/// Publish the whole folder at once. A rename cannot replace a nonempty directory, so even a writer
+/// that has only created crit's review.lock wins. The parent already holds the previous review.
 fn seed(dir: &Path, review: &Value) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(dir)?;
-    let temp = dir.join(format!("viewed.{}", run::me()));
-    let mut file = fs::OpenOptions::new()
+    let temp = dir.with_file_name(format!(".viewed.{}", run::me()));
+    fs::DirBuilder::new().mode(0o700).create(&temp)?;
+    let path = temp.join("review.json");
+    let result = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&temp)?;
-    let result = file
-        .write_all(review.to_string().as_bytes())
-        .and_then(|_| fs::hard_link(&temp, dir.join("review.json")));
-    let _ = fs::remove_file(temp);
+        .open(&path)
+        .and_then(|mut file| file.write_all(review.to_string().as_bytes()))
+        .and_then(|_| fs::rename(&temp, dir));
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir(temp);
+    }
     result
 }
 
