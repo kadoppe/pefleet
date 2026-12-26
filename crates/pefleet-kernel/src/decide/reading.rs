@@ -106,7 +106,10 @@ impl Work<'_> {
                 "the worker of {id} has another question to answer first, so nothing was asked"
             )));
         }
-        let wish = json!({"text": text, "at": self.now});
+        let mut wish = json!({"text": text, "at": self.now});
+        if by.is_inbox() {
+            wish["inbox_question"] = true.into();
+        }
         self.update(id, |g| {
             g.set("question_wish", wish.clone());
             g.del(&["question_failed"]);
@@ -244,6 +247,9 @@ impl Work<'_> {
         .into_iter()
         .map(|(k, v): (&str, Value)| (k.to_string(), v))
         .collect();
+        if kind == "question" && self.goal(id).get("question_wish")["inbox_question"] == true {
+            errand.insert("inbox_question".into(), true.into());
+        }
         if parked {
             errand.insert("step_token".into(), step_token);
         }

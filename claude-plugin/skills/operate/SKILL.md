@@ -23,6 +23,8 @@ The person decides. Check gates and parked goals first. For repeated review over
 
 ## For this skill
 
+Use the same trusted queue launcher for waits, receipts, inbox and cards.
+
 On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until TIME]`.
 
 **If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.
@@ -38,7 +40,7 @@ On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until 
 | [withdraw.md](withdraw.md) | Before acting on a refusal, deferral, withdrawal or request to close an issue |
 | [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, when the person remarks on one, asks about it or reviews it, before you judge a design, and when reviewers may have to be asked again |
 | [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
-| [cards.md](cards.md) | Before decisions, on replies, takeover or compaction |
+| [cards.md](cards.md) | Before decisions, on replies, follow-ups, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
@@ -65,7 +67,7 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
-For continuous monitoring, follow [events.md](events.md) on every return, after a wait ends and before yielding. In Codex check this conversation’s wake support. Reconcile batches and cards even after daemon exit. The ordinary wait rules below apply outside continuous monitoring.
+For continuous monitoring, follow [events.md](events.md) on every return, after a wait ends and before yielding. In Codex verify this chat’s idle wake tools. Reconcile batches and cards even after daemon exit. The ordinary wait rules below apply outside continuous monitoring.
 
 Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 

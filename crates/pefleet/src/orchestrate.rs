@@ -41,7 +41,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 /// How to look after a queue is not part of it.
 fn briefing(settings: &Settings) -> String {
     format!(
-        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands. If the person asks what slows them down, run `{}`. \
+        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands. Use this same program and queue for listening, pending batches, acknowledgements and inbox --here. If the person asks what slows them down, run `{}`. \
          You may inspect the repository, manage the queue, prepare issues and cards and review worker results within your authority. \
          Leave implementation and tests to queue workers. \
          Never draft patches, change scripts or workflows, write automatic approval conditions or run implementation tests here, even in private scratch space or while waiting. \
@@ -57,12 +57,12 @@ fn briefing(settings: &Settings) -> String {
          For an existing goal, give its ID and observed state or say if unknown. \
          Only report a running worker when confirmed.",
         settings.home.display(),
-        settings.command("help"),
-        settings.command("insights --json"),
-        settings.command("list"),
-        settings.command("add"),
-        settings.command("check"),
-        settings.command("list"),
+        settings.queue_command("help"),
+        settings.queue_command("insights --json"),
+        settings.queue_command("list"),
+        settings.queue_command("add"),
+        settings.queue_command("check"),
+        settings.queue_command("list"),
     )
 }
 

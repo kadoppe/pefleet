@@ -1,0 +1,6 @@
+#!/bin/sh
+# Check: inspect each outgoing commit for locally configured private strings.
+# pefleet-needs: git
+#   PEFLEET_PRIVATE_HISTORY_FILE   absolute path to a private JSON file
+# It is written in Rust: crates/pefleet-extensions/src/private_history.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" changes/private-history "$@"

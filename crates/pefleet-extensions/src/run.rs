@@ -32,6 +32,36 @@ impl Output {
     }
 }
 
+/// Private inspections need a complete answer within the limit. Even a warning
+/// invalidates the result. Drain stderr without retaining any of its contents.
+pub fn quiet_output(
+    program: &str,
+    args: &[OsString],
+    set: &[(&str, OsString)],
+    limit: u64,
+) -> Option<Vec<u8>> {
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(set.iter().cloned())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut err = child.stderr.take().expect("piped stderr");
+    let warnings = thread::spawn(move || io::copy(&mut err, &mut io::sink()));
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(limit + 1)
+        .read_to_end(&mut bytes);
+    let status = child.wait();
+    let silent = matches!(warnings.join(), Ok(Ok(0)));
+    (silent && status.ok()?.success() && read.ok()? as u64 <= limit).then_some(bytes)
+}
+
 /// Run a program to its end, without any input. It fails only if the program cannot be started or read.
 pub fn output(program: &OsStr, args: &[&str]) -> io::Result<Output> {
     output_of(program, args, &[], b"")

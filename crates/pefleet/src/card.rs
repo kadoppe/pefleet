@@ -2,6 +2,7 @@
 //! what came of it. It changes nothing in the queue, unless somebody asks for the card that a goal at a gate does not have:
 //! then its worker writes one. With `--answer`, a worker says what it was asked about its work, which is no card.
 
+pub(crate) mod clarification;
 use std::io::{IsTerminal, Write};
 
 use pefleet_kernel::cards::{
@@ -29,6 +30,8 @@ const REPORT: usize = 500;
 
 #[derive(Default)]
 struct Wish<'a> {
+    used: Option<&'a str>,
+    revision: Option<&'a str>,
     goal: Option<&'a str>,
     park: Option<&'a str>,
     no_pr: Option<&'a str>,
@@ -63,6 +66,8 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     let mut options = Options::of(words, USAGE);
     while let Some(word) = options.pop() {
         match word {
+            "--guidance-used" => wish.used = Some(options.value_of(word)?),
+            "--revision" => wish.revision = Some(options.value_of(word)?),
             "--until" => wish.until = Some(options.value_of(word)?),
             "--goal" => wish.goal = Some(options.value_of(word)?),
             "--park" => wish.park = Some(options.value_of(word)?),
@@ -91,6 +96,9 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 }
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
+    if let ["--guidance", role] = words {
+        return clarification::guidance(engine, role);
+    }
     let wish = wish(words)?;
     if wish.no_pr.is_some()
         && (words.len() != 7
@@ -140,6 +148,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         _ => return told(USAGE),
     };
     if (wish.report.is_some() && !wish.close)
+        || ((wish.used.is_some() || wish.revision.is_some()) && (is_old || wish.to.is_some()))
         || (wish.again && !wish.take)
         || ((wish.from.is_some() || wish.as_is) && is_old)
         || (wish.to.is_some() && (wish.goal.is_some() || wish.close || wish.state || wish.again))
@@ -265,6 +274,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         ..place.card(name, wish.goal.is_some(), now())
     };
 
+    let exposure = clarification::exposure(&cards, &card, &wish);
     let locked = lock(engine, &cards)?;
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
@@ -291,7 +301,13 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         .as_ref()
         .is_some_and(|before| before.waiting_answer().is_some());
     let writing = |mut card: Card| {
-        for key in ["wait_history", "observation", "wait_scan", "wait_park"] {
+        for key in [
+            "wait_history",
+            "observation",
+            "wait_scan",
+            "wait_park",
+            "clarification_v1",
+        ] {
             card.rest.shift_remove(key);
         }
         card
@@ -301,6 +317,13 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return told(format!(
             "the card {name} has changed while its new text was checked, so nothing was stored. See what is open with `pefleet inbox`, and then try again if this is still needed"
         ));
+    }
+    if wish.revision.is_some()
+        && before
+            .as_ref()
+            .is_some_and(|b| b.to.is_some() || b.with.is_some())
+    {
+        return told("a managed card cannot be revised this way");
     }
     if let Some(other) =
         before.take_if(|before| (&before.to, &before.with) != (&card.to, &card.with))
@@ -312,6 +335,26 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let is_first = before
         .as_ref()
         .is_none_or(|before| !before.answers.is_empty());
+    let archived = if before.is_none()
+        && (card.goal.is_some() || wish.revision.is_some())
+        && card.to.is_none()
+    {
+        cards
+            .last_closed(&card)
+            .ok()
+            .flatten()
+            .filter(|c| c.to.is_none() && c.home == card.home)
+    } else {
+        None
+    };
+    let previous = before.as_ref().or(archived.as_ref()).filter(|b| {
+        if b.goal.is_some() {
+            b.stop == card.stop || is_at_stop_of(b, queue.as_ref())
+        } else {
+            b.answers.is_empty() || wish.revision.is_some()
+        }
+    });
+    clarification::issue(engine, exposure, &mut card, previous, &wish)?;
     if let Some(before) = before {
         // Whoever has written that one has looked at the work for the person. This one is only the word of its author.
         let is_of_other = before.worker != card.worker || before.by != card.by;

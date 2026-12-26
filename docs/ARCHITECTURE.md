@@ -86,7 +86,7 @@ This is what keeps it free of input and output:
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `follow.rs` | Asking the follower who has the next move at the gates, and whether the workers of those goals are gone. When it is due, and what its answer means, is in `follow.rs` and `decide/follow.rs` of the kernel. `extension.rs` runs it, as it runs a tracker |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
-| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. This is only the file. What its lines say about the past is in `past.rs` of the kernel. Nothing is decided by it |
+| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. What its lines say about the past is in `past.rs` of the kernel. No goal decision depends on it. A recent run record can corroborate the version of an older daemon already identified by its lock and announcement for the monitor reader check |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
 | `conf.rs` | A hint for a line of `pefleet.conf` without quotes, which runs a command and sets nothing. It looks at single lines, and never runs the file |
 | `cards.rs` | The cards of a user, with what a person has to decide: their files, who may change them, and where a name is looked up. Also the statement of a worker that nothing is open, which takes the place of a card, and what the worker of a goal at a gate was asked and has answered. The kernel's `talks.rs` says to which stop that belongs, and `decide/reading.rs` what happens in the queue for both errands that only read. The kernel's `cards.rs` says what belongs in one, whether it is still about its goal or has ended with it, and which answers fit it. `answer.rs`, a command, puts an answer into one, and `card.rs` reads it. A yes or no at a gate is none of these: `answer.rs` makes a verdict of it |
@@ -144,7 +144,8 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
 | `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form. Also the files in `proposals/` and their lock, which stay values of JSON, because copies of the old scripts change them as well | `answer`, `json`, `run`, `world` |
-| `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
+| `changes.rs` | What a goal changes, and which paths are protected: `changes/list`, `changes/protected` | `answer`, `git`, `grep`, `world` |
+| `private_history.rs`, `private_history/patch.rs` | `changes/private-history` checks each commit against a local file and reports only positions | `answer`, `git`, `world` |
 | `gate.rs` | The conditions for gates: `gate/*` | The same, and `changes` |
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
 | `land.rs`, `land/conflicts.rs`, `land/history.rs`, `land/checkout.rs` | `trunk/land` checks the tested tree, approval, conflict resolutions and other goals’ commits before a local fast-forward. It updates the main checkout with Git when necessary | `answer`, `git`, `state`, `world` |
@@ -256,5 +257,7 @@ Do not take these as examples.
   writes the empty queue.
 
 ### Conditions on cards
+
+For explanations, the command in `card/clarification.rs` accepts operator labels and selects fixed writing checks. The orchestrator in `cards.rs` associates applied inbox verdicts and worker replies with the card. Kernel `card_times/clarification.rs` validates categories and groups decision observations for insights. None of these observations are queue events.
 
 Kernel `cards/until.rs` parses the condition, binds the target and classifies observed facts. Orchestrator `cards.rs` supplies snapshots, `facts.rs` checks work and `follow.rs` polls outside locks. The extension owns repository validation, PR queries and private review metadata. Commands consume the classification. The wait cursor remembers which transition was announced. Kernel `card_times.rs` intersects samples with the report period and supplies park intervals to insights.

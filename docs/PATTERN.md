@@ -1270,6 +1270,8 @@ best place for the token, because the worker needs it last. What only a single c
 tested commit, is not in them but in the request of the step. Otherwise every worker would read about files that its
 pipeline does not have. The price is that whoever replaces such a request has to keep that part.
 
+The shipped implementation request chooses its last testing instruction when the request is assembled. A replacement worker cannot remember the plan, and a personal pipeline can rename a step or replace its whole request. Only the next effective shipped suite or landing request tells us which work we can leave to it. Preview and delivery use the same choice. At landing a plan proves nothing. The worker records the commit it tested, so the checks can compare the trees and allow a merge that changed no files. A tree ID alone would lose the link to the tested revision.
+
 Notes are in the ground rules too, because later steps, a new worker and the person need them in every project. The worker
 gets a permission for that one file, or the rule itself would stop goals at a dialog. The whole directory of the goal would be
 simpler, but checks and the merge trust other files in there. A link in that directory is not followed for the permission either: the worker
@@ -1806,6 +1808,8 @@ the worker, about its own work. So the checks and the diff are still needed. An 
 either. The next section says why, and has the other details.
 
 ### Saying what a person has to decide
+
+When a person needs an explanation the operator can compare the card and the exchange while both are visible. A question alone tells us little. Keep the classification on the private card so it follows the same lock, replacement and deletion rules. Only a fixed writing check can reach another writer. This lets a queue learn without turning somebody's words into instructions. A draft may never be applied, so comparisons start from the checks that writers report using.
 
 A person who looks after several projects does not read along. When a goal reaches a gate, they have forgotten
 why it exists, and the chat in which an agent explained it has scrolled away. So what they have to decide is
@@ -2357,6 +2361,12 @@ nothing, so it does not know what was there before.
 A queue can also ask its daemon to notice when nobody waits. Only the person knows whether a queue needs that. One call of `wait` could just be a look at what happened. So the request is explicit, survives a change of session and stays in place between batches of work.
 
 A command ending helps only if the host can wake its operator. A successful write may still be sitting in a pipe when the host disappears. So a host that subscribes gets an exclusive lock on the same file and one batch at a time. Before writing, the listener saves the exact batch and its proposed position alongside the old position. Only an explicit receipt can replace that position. One atomic replacement keeps a crash from separating the two. An uncollected batch excludes ordinary readers even after the lock is gone. Later news waits in the log and cards. A replay has the same ID so the owner can check what it already handled.
+
+An operator's local client can tie collection to a particular turn. It must serialize input with the person and bind the queue before that turn. A later on can look just like an earlier on. So a host can also ask for an epoch. It lives apart from monitor.json because gap reports replace that file. Off invalidates it under the lock that commits a guarded receipt. This prevents an old reader confirming work after a restart of monitoring. Trusted clients still have to verify the recipient. A receipt cannot undo an effect that happened before a disconnect.
+
+The daemon must be able to read an offer while it waits for a receipt. Delivery version 1 checks that reading and writing the offer again preserves every field. This includes condition revisions in the proposed position. A 0.22.0 reader would drop them and therefore refuses the offer. Before publishing, the listener checks the features the offer needs against the running daemon's private copy of the shipped files. The daemon puts its reader description there before announcing itself. The listener checks the instance again just before the rename. No check can stop a person starting an older daemon afterwards.
+
+For older releases without a description, a recent start in the history can identify a known format only when the local lock owner, announced PID, startup time and snapshot agree. Missing evidence leaves support for conditions unknown. This can interrupt a listener even with a compatible old daemon. Ordinary batches still work. An absent daemon does not prevent collection. No check of a new offer changes an existing one, and the reader still validates the entire delivery.
 
 An uncollected offer or a stalled scan counts as a gap even while the subscriber holds the lock. A new subscriber replaying the same offer has made no progress. The daemon can see a receipt followed by another offer between samples. The receipt says only that the owner claimed collection. A host must arrange the actual handoff.
 

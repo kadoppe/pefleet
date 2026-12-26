@@ -18,6 +18,7 @@ mod linear;
 mod merge;
 mod open_comments;
 mod pr;
+mod private_history;
 mod release_receipt;
 mod review;
 mod scene;

@@ -37,12 +37,21 @@ fn write(goal: &Goal, transcript: &[Value]) {
     fs::write(goal.state("session.jsonl"), lines).unwrap();
 }
 
+fn retry(who: &str, tool: &str) -> String {
+    format!(
+        "Only if delegation is allowed, start {who} with {tool} in a fresh context. Ask for independent findings only. Give the purpose, diff range and applicable limits from the original request and repository on sandbox use, protected resources, approvals and tests. Tell it to stop only a process it started by its recorded PID and never use broad kills. Grant no new permissions. Share no private history, credentials or raw queue records. Where relevant, ask about concurrent edits, interruption and dependencies that are unavailable, time out or never answer. If you cannot get this review safely, ask for a human decision. Address the findings yourself and commit.\n"
+    )
+}
+
 #[track_caller]
 fn none(goal: &Goal) {
     let said = goal.run(RAN).answers(10, "");
     assert_eq!(
         said.out,
-        "No agent has reviewed your changes in this step. Start a fresh agent with the Agent tool to review them, address its findings, and commit.\n"
+        format!(
+            "No agent has reviewed your changes in this step. {}",
+            retry("a fresh agent", "the Agent tool")
+        )
     );
 }
 
@@ -78,7 +87,10 @@ fn review_ran_check() {
     let said = goal.run(RAN).answers(10, "");
     assert_eq!(
         said.out,
-        "No other agent has reviewed your changes in this step. Start other with the Agent tool to review them, address its findings, and commit.\n"
+        format!(
+            "No other agent has reviewed your changes in this step. {}",
+            retry("other", "the Agent tool")
+        )
     );
     goal.set.push(("PEFLEET_REVIEW_AGENT", String::new()));
 
@@ -195,7 +207,10 @@ fn review_ran_reads_the_transcript_of_codex() {
     let said = goal.run(RAN).answers(10, "");
     assert_eq!(
         said.out,
-        "No agent has reviewed your changes in this step. Start a fresh agent with spawn_agent to review them, address its findings, and commit.\n"
+        format!(
+            "No agent has reviewed your changes in this step. {}",
+            retry("a fresh agent", "spawn_agent")
+        )
     );
     goal.set.pop();
     // It could not be started.
@@ -218,7 +233,7 @@ fn review_ran_reads_the_transcript_of_codex() {
     one(&goal);
     goal.set.push(("PEFLEET_REVIEW_AGENT", "other".into()));
     let said = goal.run(RAN).answers(10, "").out;
-    assert!(said.contains("Start other with spawn_agent"), "{said}");
+    assert!(said.ends_with(&retry("other", "spawn_agent")), "{said}");
 }
 
 #[track_caller]

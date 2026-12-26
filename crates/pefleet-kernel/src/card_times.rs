@@ -5,6 +5,7 @@
 //! also answered by what the person does to the goal. The history knows that, and when it was. The time at which a card was
 //! closed says little about it: an old card is only closed when somebody runs `pefleet card` the next time.
 
+pub mod clarification;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 

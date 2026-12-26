@@ -108,7 +108,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
     }
     if !land.tested()? {
         return Ok(Answer::FixBytes(message!(
-            "There is no record that all tests passed on your last commit. Run all of them on it, then record it: git rev-parse HEAD > \"",
+            "There is no record that all tests passed on your last commit. Clear the old record and capture the clean branch tip before running all required checks. Respect retry limits and ask if blocked. Only after all pass, verify HEAD and the clean branch still match that commit, update the suite report and write the captured ID alone to \"",
             land.files.0.join("tested"),
             "\""
         )));
@@ -134,6 +134,16 @@ impl Land {
         let Some(id) = self.files.tested() else {
             return Ok(false);
         };
+        // A tree or tag can also resolve to the right tree, but names no tested commit directly.
+        let commit = self.git.quiet(args![
+            "rev-parse",
+            "-q",
+            "--verify",
+            format!("{id}^{{commit}}")
+        ])?;
+        if !commit.succeeded() || trim(&commit.out) != id.as_bytes() {
+            return Ok(false);
+        }
         let tested = self.git.ask(args![
             "rev-parse",
             "-q",
