@@ -377,6 +377,21 @@ fn what_agents_read_first_only_points_to_the_details() {
     }
 }
 
+#[test]
+fn contributors_can_find_starter_issues_and_both_reporting_routes() {
+    let guide = Page::new(&read(&root().join("CONTRIBUTING.md")));
+    for link in [
+        "CODE_OF_CONDUCT.md",
+        "SECURITY.md",
+        "https://github.com/kadoppe/pefleet/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22",
+    ] {
+        assert!(guide.links.iter().any(|to| to == link), "missing {link}");
+    }
+    let conduct = Page::new(&read(&root().join("CODE_OF_CONDUCT.md")));
+    let report = "https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam";
+    assert!(conduct.links.iter().any(|to| to == report));
+}
+
 /// The table in the README is the only list of the pages.
 #[test]
 fn the_readme_leads_to_every_page_in_docs() {
