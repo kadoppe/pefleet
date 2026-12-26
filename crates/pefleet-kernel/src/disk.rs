@@ -82,18 +82,33 @@ impl Queue {
         queue
     }
 
-    /// What a person can do about it
-    pub fn how_to_make_room(&self) -> String {
-        let is_left = |goal: &&Goal| {
+    /// A recorded path says nothing about whether the worktree can go.
+    pub fn done_worktrees(&self) -> impl Iterator<Item = &Goal> {
+        self.goals().iter().filter(|goal| {
             matches!(goal.status(), Status::Done { .. }) && goal.text("worktree").is_some()
-        };
-        let clean = match self.goals().iter().filter(is_left).count() {
-            0 => String::new(),
-            1 => "`pefleet clean` removes the worktree of 1 done goal. ".into(),
-            n => format!("`pefleet clean` removes the worktrees of {n} done goals. "),
-        };
-        format!("{clean}PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off")
+        })
     }
+
+    pub fn worktree_hint(&self) -> Option<String> {
+        let count = match self.done_worktrees().count() {
+            0 => return None,
+            1 => "1 done goal has a worktree recorded".into(),
+            n => format!("{n} done goals have worktrees recorded"),
+        };
+        Some(format!(
+            "{count}. See `pefleet list` for cleanup candidates and reasons to keep worktrees"
+        ))
+    }
+
+    pub fn how_to_make_room(&self) -> String {
+        let hint = self
+            .worktree_hint()
+            .map_or(String::new(), |text| format!("{text}. "));
+        format!("{hint}{}", Self::DISK_LIMIT_HINT)
+    }
+
+    pub const DISK_LIMIT_HINT: &str =
+        "PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off";
 }
 
 /// The key of the queue, if it has one

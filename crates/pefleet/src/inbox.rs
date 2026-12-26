@@ -22,7 +22,7 @@ use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, OnErrand, Queue, Status, Time};
 use serde_json::{Value, json};
 
-use crate::cards::{Cards, counts, id};
+use crate::cards::{Cards, counts, id, unresolved};
 use crate::engine::now;
 use crate::facts::At;
 use crate::reviews::{self, How, Outlook, Review};
@@ -202,7 +202,8 @@ impl Watcher {
         };
         // The questions whose goal is over, and whether it has left the queue. Without the queue, nobody knows.
         let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
-        let (problem, is_open, follower, mut entries) = match self.queue.read() {
+        let read = self.queue.read();
+        let (problem, is_open, follower, mut entries) = match read {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
                 (
@@ -221,13 +222,21 @@ impl Watcher {
                 let cards: BTreeMap<&str, &Card> = cards.collect();
                 let mut entries = of_queue(settings, queue, &cards, &mut self.works, &gates, now);
                 let left = cards.into_values().filter(|card| {
-                    card.answers.last().is_some_and(|last| counts(last, now))
+                    (card.answers.last().is_some_and(|last| counts(last, now))
+                        || unresolved(card, Some(queue)))
                         && !entries
                             .iter()
                             .any(|entry| entry["card"]["name"] == *card.name)
                 });
                 let left = left.map(|card| {
                     let mut entry = alone(card, now);
+                    entry["operator_reply"] = unresolved(card, Some(queue)).into();
+                    // An older reply kept for recovery must not reopen
+                    // an earlier stop for new decisions.
+                    if card.answers.last().is_some_and(|last| !counts(last, now)) {
+                        entry["rank"] = ANSWERED.into();
+                        entry["keys"] = Value::Null;
+                    }
                     let goal = queue.goal(&card.name);
                     // Also if this is false, the key says that it is not the entry of the goal itself.
                     entry["moved_on"] = (card.fit(goal, None, None) == Fit::Over).into();
@@ -268,6 +277,32 @@ impl Watcher {
             }
             Some(entry)
         }));
+        for entry in &mut entries {
+            if let Some(card) = own.iter().find(|c| {
+                c.until().is_some()
+                    && entry["name"] == c.name
+                    && entry["goal"] == json!(c.goal)
+                    && entry["card"].is_object()
+            }) && entry["fit"] != "changed"
+                && card.goal.as_deref().is_none_or(|id| {
+                    read.ok().and_then(|q| q.goal(id)).is_some_and(|g| {
+                        matches!(
+                            facts::fit_of(settings, g, Some(card.clone())),
+                            Ok(facts::FoundCard::Fits)
+                        )
+                    })
+                })
+                && let Some(view) = card.view(
+                    read.ok(),
+                    &own,
+                    now,
+                    &settings.follow,
+                    settings.kernel.watch_secs,
+                )
+            {
+                show_wait(entry, view);
+            }
+        }
         let closed = self.cards.closed_since(now - DONE).into_iter();
         let closed = closed.filter(|(_, card)| card.home.as_ref() == Some(&self.home));
         entries.extend(closed.map(|(at, card)| over(&card, at)));
@@ -334,14 +369,14 @@ fn why_doubtful(
 ) -> Option<String> {
     let others = entries.iter().filter(|entry| {
         let rank = entry["rank"].as_u64().unwrap_or_default();
-        rank >= FOR_OTHERS.into()
+        rank >= FOR_OTHERS.into() || entry["next"]["next"] == "others"
     });
     // An errand is no word of the follower, and has no time here.
     let oldest = others.filter_map(|entry| entry["next"]["at"].as_i64());
-    let age = now - oldest.min()?;
     if let Some(why) = queue.follow_record().1 {
         return Some(format!("the follower is broken: {why}"));
     }
+    let age = now.saturating_sub(oldest.min()?);
     (age > 3 * settings.kernel.watch_secs)
         .then(|| format!("who has the next move is as of {} ago", fmt_secs(age)))
 }
@@ -452,6 +487,49 @@ fn of_queue(
         });
         // Where it is as long as nothing was answered. That can be among those that wait for somebody else.
         let rank = entry["rank"].clone();
+        if goal.at_no_pr() {
+            let request = goal.get("no_pr_request");
+            let plan = &request["plan"];
+            let work = plan["work"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|pair| {
+                    let checks = pair[1]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|c| c.as_str().or_else(|| c["run"].as_str()).unwrap_or("?"))
+                        .collect::<Vec<_>>();
+                    format!("{} ({})", text(&pair[0]), checks.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut card = Value::Object(request["card"].as_object().cloned().unwrap_or_default());
+            card["home"] = json!(gates.home);
+            card["name"] = json!(id);
+            card["goal"] = json!(id);
+            card["from"] = json!(format!("worker of {id}"));
+            let branch = text(&request["context"]["branch"]);
+            let back = goal.step(goal.step_idx()).map(|step| step.name());
+            card["title"] = json!("Finish without a PR?");
+            card["decide"] = json!(format!(
+                "Yes ends {id} on {branch} without a PR. Skip remaining work: {work}, {}. No sends it back. Check remote results yourself.\n{}",
+                text(&plan["gate"]),
+                text(&card["decide"])
+            ));
+            entry["card"] = card;
+            entry["unchecked"] = false.into();
+            entry["no_pr"] = request.clone();
+            entry["files"] = request["revision"].clone();
+            entry["fit"] = Value::Null;
+            entry["can_have_card"] = false.into();
+            entry["commit"] = request["evidence"]["commit"].clone();
+            entry["keys"] = json!({"yes":true,"no":true});
+            entry["verdict"] = json!({"home":gates.home,"gate":goal.step_name(),"since":goal.get("gate_since"),"back_to":back});
+            entries.push(entry);
+            continue;
+        }
         if let Some(card) = card {
             add_answer(&mut entry, card, now);
         }
@@ -575,13 +653,19 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
         "back": is_waiting,
     });
     let Some(last) = last else { return };
+    entry["operator_reply"] = unresolved(card, None).into();
     let state = match last.taken_at {
         None => "waiting",
         Some(_) if is_open => "forgotten",
         Some(_) => "taken",
     };
     entry["answered"] = json!({"state": state, "given": given(last), "taken_at": last.taken_at});
-    if !is_open {
+    if !is_open
+        || (entry["operator_reply"] == true
+            && entry["rank"]
+                .as_u64()
+                .is_some_and(|rank| rank >= FOR_OTHERS.into()))
+    {
         entry["rank"] = ANSWERED.into();
         entry["since"] = last.at.into();
     }
@@ -876,6 +960,7 @@ pub fn given(answer: &Answer) -> Value {
 /// A card that was closed with a report
 fn over(card: &Card, at: Time) -> Value {
     let mut entry = alone(card, at);
+    entry["operator_reply"] = false.into();
     entry["rank"] = CLOSED.into();
     entry["since"] = at.into();
     entry["closed_at"] = at.into();
@@ -893,6 +978,11 @@ pub fn others(cards: &Cards, homes: &[String]) -> Value {
     all.retain(|card| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
     let now = now();
     let mut entries: Vec<Value> = all.iter().map(|card| alone(card, now)).collect();
+    for (entry, card) in entries.iter_mut().zip(&all) {
+        if let Some(view) = card.view(None, &all, now, "", 0) {
+            show_wait(entry, view);
+        }
+    }
     let mut closed = cards.closed_since(now - DONE);
     closed.retain(|(_, card)| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
     entries.extend(closed.iter().map(|(at, card)| over(card, *at)));
@@ -906,4 +996,13 @@ pub fn selectable(card: &Card) -> bool {
         && card.goal.is_none()
         && card.answers.is_empty()
         && card.report.is_none()
+}
+
+fn show_wait(entry: &mut Value, view: pefleet_kernel::cards::until::View) {
+    use pefleet_kernel::cards::until::Move;
+    if view.disposition == Move::Deferred {
+        entry["rank"] = json!(FOR_OTHERS);
+        entry["next"] = json!({"text":view.reason,"next":"others"});
+    }
+    entry["condition"] = json!(view);
 }

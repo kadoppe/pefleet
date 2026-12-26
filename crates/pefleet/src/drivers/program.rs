@@ -9,9 +9,9 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{env, fs, process};
@@ -31,11 +31,53 @@ pub struct Program {
 
 #[derive(Clone, Debug)]
 pub struct Patience {
+    calls: Option<Arc<Calls>>,
     /// A directory for what the calls print
     scratch: PathBuf,
     limit: Duration,
     /// Has a call given no answer? Copies of the program share this.
     over: Arc<AtomicBool>,
+}
+
+/// A view may finish before the threads asking questions for it. Wait only for
+/// their programs, even if a thread is stuck reading a file or has yet to start.
+#[derive(Debug)]
+pub(crate) struct Calls {
+    stop: AtomicBool,
+    // Each call keeps one sender until its leader has been reaped. Nobody sends.
+    open: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+pub(crate) struct Owner {
+    pub calls: Arc<Calls>,
+    ended: Receiver<()>,
+}
+
+impl Owner {
+    pub fn new() -> Self {
+        let (open, ended) = mpsc::channel();
+        Self {
+            calls: Arc::new(Calls {
+                stop: AtomicBool::new(false),
+                open: Mutex::new(Some(open)),
+            }),
+            ended,
+        }
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        // Taking the last available sender excludes a late spawn. Calls already
+        // admitted see the flag even if they have not reached watch yet.
+        self.calls.open.lock().expect("lock on calls").take();
+        self.calls.stop.store(true, Ordering::Relaxed);
+        if self.ended.recv_timeout(GRACE + Duration::from_secs(2))
+            == Err(mpsc::RecvTimeoutError::Timeout)
+        {
+            eprintln!("pefleet: a program did not end after it was told to stop");
+        }
+    }
 }
 
 /// How long a short call has to end by itself, once its time is over
@@ -57,12 +99,18 @@ impl Program {
     pub fn within(&self, limit: Duration, scratch: &Path) -> Self {
         Program {
             patience: Some(Patience {
+                calls: None,
                 scratch: scratch.into(),
                 limit,
                 over: Arc::default(),
             }),
             ..self.clone()
         }
+    }
+
+    pub(crate) fn during(mut self, calls: Option<Arc<Calls>>) -> Self {
+        self.patience.as_mut().expect("a bounded call").calls = calls;
+        self
     }
 
     /// Has a call reached the limit of [`Program::within`] since then, or was there no place for its answer? Whoever takes a missing answer for a no has to
@@ -73,7 +121,7 @@ impl Program {
     }
 
     fn note(&self, end: End) {
-        if matches!(end, End::TimedOut | End::NoDirectory)
+        if matches!(end, End::TimedOut | End::Stopped | End::NoDirectory)
             && let Some(patience) = &self.patience
         {
             patience.over.store(true, Ordering::Relaxed);
@@ -650,6 +698,21 @@ impl<'a> Run<'a> {
         let Ok((out, mut err)) = self.files() else {
             return End::Exited(1);
         };
+        // Opening the files can take time. Check admission only now, just
+        // before spawning, and keep the sender until after the wait.
+        let calls = self
+            .program
+            .patience
+            .as_ref()
+            .and_then(|p| p.calls.as_ref());
+        let _active = if let Some(calls) = calls {
+            let Some(sender) = calls.open.lock().expect("lock on calls").clone() else {
+                return End::Stopped;
+            };
+            Some(sender)
+        } else {
+            None
+        };
         let mut child = match self.spawn(&out, &err) {
             Ok(child) => child,
             Err(error) => {
@@ -669,7 +732,7 @@ impl<'a> Run<'a> {
         if let Some(started) = self.started {
             started(group.leader.id());
         }
-        let (ended_early, stopped_by) = self.watch(&group);
+        let (ended_early, stopped_by) = self.watch(&group, calls.map(|calls| &calls.stop));
         if ended_early.is_some() || stopped_by.is_some() || !self.keep_children {
             group.signal(libc::SIGKILL);
         }
@@ -728,7 +791,7 @@ impl<'a> Run<'a> {
 
     /// Wait until the leader of the group has ended, and make it end when its time is over. Tells
     /// why the run was cut short, if it was, and the signal that stopped (not ended) the leader.
-    fn watch(&self, group: &Group) -> (Option<End>, Option<i32>) {
+    fn watch(&self, group: &Group, cancelled: Option<&AtomicBool>) -> (Option<End>, Option<i32>) {
         let started = Instant::now();
         let mut pause = Duration::from_millis(1);
         let mut asked: Option<(End, Instant)> = None;
@@ -742,7 +805,8 @@ impl<'a> Run<'a> {
             }
             match asked {
                 None => {
-                    let end = if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+                    let stopped = |flag: &AtomicBool| flag.load(Ordering::Relaxed);
+                    let end = if self.stop.is_some_and(stopped) || cancelled.is_some_and(stopped) {
                         Some(End::Stopped)
                     } else if !self.limit.is_zero() && started.elapsed() >= self.limit {
                         Some(End::TimedOut)

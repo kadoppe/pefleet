@@ -12,6 +12,8 @@ For a past shift try `pefleet recap --since "2026-12-13 08:00" --until "2026-12-
 
 ## Where the time goes
 
+For a [proposal to finish without a PR](GATES.md#finishing-without-a-pull-request), look in the goal's `no_pr_decisions` in `queue.json` or its saved `goal.json`. Each decision keeps the reason and links. The shared history adds only `no_pr.revision` and `no_pr.decision` to the move. After deletion of both goal records, that history cannot recover the details.
+
 `times` shows how long each goal has spent working and waiting. With an ID, it shows the steps of that goal:
 
 ```text
@@ -676,3 +678,9 @@ where repetition occurred without quoting text. The counters cannot attribute
 tokens to specific phrases. Cache warming in the second batch, different
 session contexts and unrecorded calls limit even a complete pair. One pair
 cannot establish a general saving.
+
+### Time spent waiting for conditions
+
+For park cards, `state` can include `condition` with disposition, reason and expiry. A deferred park shows `others` in `waits_elsewhere` and retains its status and `needs_person`. In insights, subtract `person.parked_condition_secs` from total parked seconds for the person's share. The condition time at gates, including drafts, already counts in `others_secs`. The longest personal waits, idle time and themes exclude deferred park time.
+
+Within `cards`, independent named waits with a history contribute `condition_secs`, `person_secs`, `unknown_secs` and `proposal_secs`. Zero counters can be absent. Intervals end at the first answer or closure and are clipped to the report period. Elapsed answer latency still includes deferred time. A park card contributes no separate named seconds. These observations are limited to the queue and retained records. Dates have exact boundaries. Other changes count when observed. Old waits have no reconstructed condition history.

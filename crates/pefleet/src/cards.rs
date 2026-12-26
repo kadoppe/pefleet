@@ -18,7 +18,7 @@ use pefleet_kernel::card_times::{Kept, Record};
 use pefleet_kernel::cards::{Answer, Card, End, Fit, Nothing, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::talks::{Said, Talk};
-use pefleet_kernel::{Goal, Queue, Time};
+use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::Value;
 
 use crate::flock::{self, flock};
@@ -44,7 +44,16 @@ pub struct Cards {
 pub fn id(card: &Card) -> String {
     let mut card = serde_json::to_value(card).unwrap_or_default();
     if let Some(card) = card.as_object_mut() {
-        for key in ["answers", "report", "from", "by"] {
+        for key in [
+            "answers",
+            "report",
+            "from",
+            "by",
+            "observation",
+            "wait_scan",
+            "wait_park",
+            "wait_history",
+        ] {
             card.shift_remove(key);
         }
     }
@@ -60,6 +69,35 @@ pub fn reads_itself(program: &str, name: &str) -> String {
 /// Is this answer still what a card is about? If not, the person is asked again.
 pub fn counts(answer: &Answer, now: Time) -> bool {
     answer.taken_at.is_none_or(|at| now - at < TAKEN)
+}
+
+/// For an open card in this queue. A receipt, a read and the age of
+/// the answer say nothing about what the operator did. A taken reply
+/// belongs to its original stop, never to the next one. Keep an unread
+/// correction for judgment even if the goal moved in the meantime.
+pub fn unresolved(card: &Card, queue: Option<&Queue>) -> bool {
+    let Some(last) = card.answers.last() else {
+        return false;
+    };
+    if card.to.is_some() {
+        return false;
+    }
+    let Some(queue) = queue else { return true };
+    let goal = card.about().and_then(|id| queue.goal(id));
+    if card.end(goal).is_some() {
+        return false;
+    }
+    if last.taken_at.is_none() || card.fit(goal, None, None) != Fit::Over {
+        return true;
+    }
+    // A continuation changes the token before delivery. A failed or
+    // interrupted send can park the goal again without a new start.
+    // Equal timestamps cannot establish which came first.
+    card.stop.as_ref().is_some_and(|stop| stop.why == "park")
+        && goal.is_some_and(|goal| {
+            matches!(goal.status(), Status::Launching | Status::Park { .. })
+                && goal.int("started_at") <= last.at
+        })
 }
 
 /// The name of the file of a card without its ending. Two projects can have the same names in them.
@@ -447,7 +485,12 @@ impl Locked<'_> {
         for card in self.cards.all() {
             let is_old = now - card.asked_at > KEPT;
             let answer = card.answers.last();
-            let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT);
+            // Keep a failed handoff after a take. Unread replies at a
+            // previous stop still expire after the usual retention period.
+            let is_needed = answer.is_some_and(|last| {
+                (counts(last, now) && now - last.at <= KEPT)
+                    || (last.taken_at.is_some() && place.has(&card) && unresolved(&card, queue))
+            });
             if (place.is_over(&card, queue) && !is_needed && !place.is_asked(&card, queue))
                 || (is_old && place_is_gone(&card))
             {
@@ -642,4 +685,29 @@ impl Place {
             None => "in this directory",
         }
     }
+}
+
+/// One snapshot of recorded conditions. Do not mix questions from different homes.
+pub fn waiting(
+    settings: &Settings,
+    queue: &Queue,
+    now: Time,
+) -> Vec<(Card, pefleet_kernel::cards::until::View)> {
+    let (Ok(cards), Ok(place)) = (Cards::of(settings.given.as_ref()), Place::of(settings)) else {
+        return vec![];
+    };
+    let all = cards.all();
+    all.iter()
+        .filter(|c| place.has(c))
+        .filter_map(|c| {
+            let view = c.view(
+                Some(queue),
+                &all,
+                now,
+                &settings.follow,
+                settings.kernel.watch_secs,
+            )?;
+            Some((c.clone(), view))
+        })
+        .collect()
 }

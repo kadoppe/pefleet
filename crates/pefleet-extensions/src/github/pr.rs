@@ -18,8 +18,12 @@ use crate::state::{self, Base, NewPullRequest, PullRequest, Split};
 use crate::world::{Setting, World};
 
 const CLOSE_STALE: &str = "PEFLEET_GITHUB_CLOSE_STALE";
-pub const SETTINGS: &[Setting] = &[(CLOSE_STALE, "0")];
-pub const CHANGES: &str = "closes old draft pull requests if PEFLEET_GITHUB_CLOSE_STALE is 1";
+pub const SETTINGS: &[Setting] = &[
+    (CLOSE_STALE, "0"),
+    (super::ci::IGNORE, ""),
+    (super::ci::RETRY, ""),
+];
+pub const CHANGES: &str = "closes old draft pull requests if PEFLEET_GITHUB_CLOSE_STALE is 1 and retries explicitly allowed CI jobs";
 
 /// A pull request as `gh pr list` describes it
 #[derive(Deserialize)]
@@ -72,6 +76,14 @@ const NAMED: &str = "query pull($url: URI!) { resource(url: $url) { ... on PullR
   url state isDraft headRefOid headRefName baseRefName isCrossRepository headRepositoryOwner { login } } } }";
 
 pub fn run(world: &World) -> Result<Answer, End> {
+    let result = check(world)?;
+    if result == Answer::Fine && world.errand_key().starts_with("ci:") {
+        return super::ci::retry::dispatch(world);
+    }
+    Ok(result)
+}
+
+fn check(world: &World) -> Result<Answer, End> {
     if let Some(url) = world.pull_request() {
         return named(world, &url);
     }

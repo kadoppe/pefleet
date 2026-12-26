@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
-use crate::drivers::program::quoted;
+use crate::drivers::program::{Owner, quoted};
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, complain, local_time, now, say};
 use crate::options::{
@@ -427,6 +427,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             others,
         )
     };
+    // A watcher may still be on its first look when even the printed view ends.
+    let questions = Owner::new();
     let (mut eyes, mut queues_here) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
         // So that a signal also ends what is asked about another queue
@@ -449,6 +451,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 continue;
             }
         };
+        settings.git_calls = Some(questions.calls.clone());
         let settings = Arc::new(settings);
         queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
@@ -565,6 +568,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         ));
     }
     let text = top::inbox::text(eyes)?;
+    drop(questions);
     if let Some(sandbox) = sandbox {
         say(&format!(
             "SANDBOX {}: queues outside of it are not shown",
@@ -672,6 +676,11 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    for (card, view) in crate::cards::waiting(&engine.settings, &queue, now()) {
+        if card.goal.is_none() {
+            complain(&format!("card {}: {}", card.name, view.reason));
+        }
+    }
     // Programs read the table, so none of this goes with it.
     if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
         complain(&quick);
@@ -1935,8 +1944,21 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         ));
     }
     let (_, delivery) = monitor::delivery::load(home)?;
+    // As in inbox, read cards first. An older queue could make a new
+    // reply at the next gate look like one whose stop is already over.
+    let open = cards::Cards::of(engine.settings.given.as_ref()).and_then(|cards| {
+        let place = cards::Place::of(&engine.settings)?;
+        let mut open = cards.all();
+        open.retain(|card| place.has(card) && card.to.is_none());
+        Ok(open)
+    });
+    let queue = engine.store.read();
     if let Some(at) = delivery.scan {
-        let fresh = pefleet_kernel::monitor::fresh(&engine.store.read()?, at, crate::engine::now());
+        let fresh = pefleet_kernel::monitor::fresh(
+            queue.as_ref().map_err(Clone::clone)?,
+            at,
+            crate::engine::now(),
+        );
         say(&format!(
             "Last follow scan: {} ({})",
             local_time(at),
@@ -1954,20 +1976,25 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     }
     // A reply between scans need not belong to an offer yet. A receipt
     // can also precede the operator taking a reply.
-    if let (Ok(cards), Ok(place)) = (
-        cards::Cards::of(engine.settings.given.as_ref()),
-        cards::Place::of(&engine.settings),
-    ) {
-        let count = cards
-            .all()
+    if let Ok(open) = open {
+        let count = open
             .iter()
-            .filter(|card| place.has(card) && card.to.is_none() && card.waiting_answer().is_some())
+            .filter(|card| card.waiting_answer().is_some())
             .count();
         say(&format!(
             "Untaken card replies: {count} visible in this queue"
         ));
+        let queue = queue.as_ref().ok().filter(|q| q.check_usable().is_ok());
+        let unresolved = open
+            .iter()
+            .filter(|card| cards::unresolved(card, queue))
+            .count();
+        say(&format!(
+            "Unresolved operator replies: {unresolved} visible in this queue. Check pefleet inbox --here before acting."
+        ));
     } else {
         say("Untaken card replies: unknown");
+        say("Unresolved operator replies: unknown");
     }
     if let Some(offer) = delivery.pending {
         say(&format!(

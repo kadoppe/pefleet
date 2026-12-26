@@ -45,7 +45,7 @@ fn moment(typed: &str, now: Time) -> Option<Time> {
 /// `asked` is the period as it was typed. The history can begin later.
 pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     let length = fmt_secs(found.to - found.from);
-    if found.why_not == Some(WhyNot::NoHistory) {
+    if found.why_not == Some(WhyNot::NoHistory) && found.cards.is_none() {
         return format!(
             "Cannot tell: nothing is recorded for this time. What goals do is written to {}\n",
             history.display()
@@ -255,8 +255,14 @@ fn person(found: &Insights) -> String {
     let mut line = format!(
         "PERSON  {} at gates, {} parked. {because}",
         fmt_secs(person.own_gate_secs()),
-        fmt_secs(person.parked_secs)
+        fmt_secs(person.parked_secs - person.parked_condition_secs)
     );
+    if person.parked_condition_secs > 0 {
+        line += &format!(
+            ". Parked waiting for a condition: {}",
+            fmt_secs(person.parked_condition_secs)
+        );
+    }
     if person.alone_secs >= CAUSE_SECS {
         line += &format!(
             ". For {}, nobody worked while goals were there",
@@ -387,6 +393,9 @@ fn cards(found: &Insights) -> Vec<String> {
     };
     let without = &cards.without_card;
     let mut lines = Vec::new();
+    if cards.condition_secs + cards.person_secs + cards.proposal_secs + cards.unknown_secs > 0 {
+        lines.push(format!("CARDS   Named waits: {} for a condition, {} for a person, {} proposed for closure, {} unknown",fmt_secs(cards.condition_secs),fmt_secs(cards.person_secs),fmt_secs(cards.proposal_secs),fmt_secs(cards.unknown_secs)));
+    }
     if cards.written + cards.answered > 0 {
         let (written, answered) = (cards.written, cards.answered);
         let after = after(answered, cards.to_answer);

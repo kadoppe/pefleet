@@ -152,6 +152,9 @@ fn to_approve(entry: &Entry) -> String {
         "" => String::new(),
         commit => format!(" at {commit}"),
     };
+    if entry.value["no_pr"].is_object() {
+        return format!("Finish {name} without a PR{commit} and skip the listed work?");
+    }
     let next = match text_of(&entry.value["verdict"], "next") {
         "" => "Then it is done.".into(),
         next => format!("Next: {next}."),

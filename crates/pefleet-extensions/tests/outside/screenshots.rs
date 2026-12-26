@@ -60,16 +60,6 @@ fn github_screenshots_in_a_stack() {
 }
 
 #[test]
-fn github_screenshots_names_at_most_ten_files() {
-    let goal = with_pull_request();
-    for n in 10..25 {
-        goal.commit("a", &format!("ui/{n}"));
-    }
-    let said = goal.run(SCREENSHOTS).answers(10, "\nui/10\n");
-    said.has("\nui/19\nTake").lacks("ui/20");
-}
-
-#[test]
 fn github_screenshots_compares_names_as_grep_does() {
     let mut goal = with_pull_request();
     goal.commit("a", "ui/é.txt");

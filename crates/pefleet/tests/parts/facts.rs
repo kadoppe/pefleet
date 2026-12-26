@@ -198,6 +198,9 @@ fn a_worker_has_to_say_whether_it_asks_something() {
 
 #[test]
 fn git_that_does_not_answer_does_not_say_that_the_work_is_finished() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let mut s = Scene::new();
     s.settings.git_limit = Duration::from_millis(300);
     let queue = s.queue();

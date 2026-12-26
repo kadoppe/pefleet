@@ -56,6 +56,9 @@ impl Opening<'_> {
 
 impl Goal {
     pub fn step_label(&self) -> String {
+        if self.at_no_pr() {
+            return self.step_name();
+        }
         self.label_of(self.step_idx())
     }
 
@@ -828,14 +831,14 @@ impl Goal {
     /// Stop at a gate. `taken` is what the goal cannot have because others hold it. If a gate with hold would keep
     /// any of that, the goal has lost its resources before, and stops there with empty hands. `released` says so,
     /// and is absent otherwise.
-    fn enter_gate(&mut self, now: Time, taken: &[String]) {
+    pub(crate) fn enter_gate(&mut self, now: Time, taken: &[String]) {
         self.set("status", "gate");
         self.set("gate_since", now);
         if self.holds(false).iter().any(|r| taken.contains(r)) {
             self.set("released", true);
         }
     }
-    fn enter_done(&mut self, now: Time) {
+    pub(crate) fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
         self.del(&["urgent_at", "paused"]);

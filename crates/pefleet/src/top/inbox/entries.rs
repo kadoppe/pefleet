@@ -74,6 +74,9 @@ impl Entry<'_> {
 
     /// One word for the list
     pub fn kind(&self) -> &str {
+        if self.value["condition"]["disposition"] == "propose_close" {
+            return "close?";
+        }
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
@@ -104,7 +107,7 @@ impl Entry<'_> {
 
     /// Does it still wait for the person, and is neither answered nor with somebody else?
     pub fn needs_person(&self) -> bool {
-        self.rank < ANSWERED
+        self.rank < ANSWERED && self.value["condition"]["disposition"] != "propose_close"
     }
 
     /// Is it in the list because of its answer?
@@ -376,6 +379,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         },
     };
     pages.put(0, &title, Style::bold(INK));
+    if let Some(reason) = value["condition"]["reason"].as_str() {
+        pages.put(0, reason, Style::bold(INK));
+    }
     pages.put(0, &where_it_is(entry, now), MID);
     if let Some(note) = value["action_note"].as_str() {
         pages.warn(0, note);
@@ -406,6 +412,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     let is_goal = entry.why() != "card";
     if card.is_object() && is_goal {
         let doubt = match text_of(value, "fit") {
+            _ if value["no_pr"].is_object() => {
+                "Local evidence will be checked again when you answer."
+            }
             "now" if value["unchecked"] == true => {
                 "git has not answered, so nobody knows whether the work has changed since."
             }
@@ -455,6 +464,25 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     }
     if value["answered"].is_object() {
         put_answer(&mut pages, entry, now, reading);
+    }
+    if value["operator_reply"] == true
+        && let Some(reply) = card["answers"]
+            .as_array()
+            .and_then(|answers| answers.last())
+    {
+        // A gate verdict may occupy YOUR ANSWER while a separate text still waits.
+        if matches!(
+            text_of(&value["answered"], "state"),
+            "to_apply" | "applying"
+        ) {
+            pages.part("REPLY TO THE OPERATOR", &in_short(reply), INK);
+        }
+        let next = if reply["taken_at"].is_number() {
+            "Operator: check what happened before acting again. The reply was read but the card is still open."
+        } else {
+            "Operator: read the latest reply. It has not been taken yet."
+        };
+        pages.put(2, next, MID);
     }
     pages.part("NEXT MOVE", &next_move(value, now), INK);
     if card.is_object() {
@@ -880,6 +908,9 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     }
     pages.rows.push(Vec::new());
     let text = match reading {
+        _ if entry.value["no_pr"].is_object() => {
+            "Only a person in pefleet inbox can answer this proposal.".into()
+        }
         _ if entry.program().is_some() => {
             let program = entry.program().unwrap_or_default();
             let acts = format!("{program} acts on your answer. No agent reads it before.");
@@ -1052,7 +1083,7 @@ pub fn how_many(
 fn how_many_need(entries: &[Entry], problems: &[(String, bool)]) -> String {
     let of_rank = |rank| entries.iter().filter(|entry| entry.rank == rank).count();
     // What was answered does not need the person any more.
-    let all = entries.iter().filter(|entry| entry.rank <= 2).count();
+    let all = entries.iter().filter(|entry| entry.needs_person()).count();
     match (all, of_rank(0), of_rank(1)) {
         (0, ..) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
         (0, ..) => "nothing needs you".into(),

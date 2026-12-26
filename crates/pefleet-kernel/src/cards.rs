@@ -4,6 +4,7 @@
 //! No decision about the queue depends on what a card says. A goal that needs a person does so with or without one. Only at
 //! a gate with `only_if_asked`, it matters whether the worker has written one, or has said that nothing is open.
 
+pub mod until;
 use crate::json::Map;
 use crate::problems::is_id;
 use crate::queue::Goal;
@@ -76,7 +77,9 @@ pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
     let keys = REQUIRED.map(|(key, _)| key);
     let key_of = |line: &str| {
         let (key, rest) = line.split_once(':')?;
-        let mut known = keys.into_iter().chain(["blocks", "more", "options", "yes"]);
+        let mut known = keys
+            .into_iter()
+            .chain(["blocks", "more", "options", "yes", "until"]);
         Some((known.find(|known| *known == key)?, rest.trim().to_string()))
     };
     let mut texts: Vec<(&str, String)> = Vec::new();

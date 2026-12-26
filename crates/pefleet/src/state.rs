@@ -242,11 +242,21 @@ pub fn object(
     }
     let work: Vec<&Work> = all.iter().map(|goal| &sessions.0[goal.id()]).collect();
     let waits = queue.waits(&config);
+    let conditions = crate::facts::waits(settings, queue, now);
     let goals: Vec<Value> = waits
         .all()
         .zip(&work)
         .map(|((goal, on), work)| {
             let mut value = about(settings, queue, goal, work, &config, now);
+            if let Some((_, view)) = conditions
+                .iter()
+                .find(|(c, _)| c.goal.as_deref() == Some(goal.id()))
+            {
+                value["condition"] = json!(view);
+                if view.disposition == pefleet_kernel::cards::until::Move::Deferred {
+                    value["waits_elsewhere"] = "others".into()
+                }
+            }
             value["waits_for"] = json!(on);
             value["holds_up"] = json!(waits.holds_up(goal.id()));
             value
@@ -453,6 +463,9 @@ pub fn next_move(goal: &Goal, config: &Config) -> Value {
 /// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
 pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
     let id = goal.id();
+    if goal.at_no_pr() {
+        return vec![settings.command("inbox")];
+    }
     // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
     let needs = goal.for_person().filter(|needs| needs.errand.is_none());
     let words = match needs.map(|needs| needs.why) {

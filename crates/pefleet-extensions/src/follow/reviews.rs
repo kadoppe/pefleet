@@ -11,7 +11,7 @@ use crate::json::{Object, given};
 use crate::time;
 
 /// GitHub can leave thread replies out of the timeline, but lists them as reviews.
-const FIELDS: &str = "fragment answered on PullRequest { number state author { login }
+const FIELDS: &str = "fragment answered on PullRequest { number state isDraft author { login }
   commits(last: 1) { nodes { commit { committedDate author { user { login } } } } }
   reviews(last: 50) { nodes { __typename state submittedAt author { login } } }
   timelineItems(last: 50, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes { __typename
@@ -36,6 +36,7 @@ pub struct Described {
 #[serde(rename_all = "camelCase")]
 struct Pull {
     number: u64,
+    is_draft: bool,
     state: State,
     /// Nobody if the account is gone
     #[serde(deserialize_with = "given")]
@@ -129,6 +130,9 @@ pub fn pulls_in(answer: &Value, urls: &[&str]) -> Option<Vec<Described>> {
             return None;
         }
         let pull = serde_json::from_value::<Object<Pull>>(data.get(&alias)?.clone()).ok()?;
+        if url.rsplit('/').next()?.parse::<u64>().ok()? != pull.0.number {
+            return None;
+        }
         Some(Described {
             url: url.to_string(),
             viewer: viewer.into(),
@@ -196,6 +200,19 @@ fn judged(since: i64, viewer: &str, pull: &Pull) -> Result<Move, String> {
         ));
     }
 
+    if pull.is_draft {
+        return Ok(moved(Next::Others, None, format!("#{number} is a draft")));
+    }
+    activity(since, viewer, pull, author)
+}
+
+fn activity(since: i64, viewer: &str, pull: &Pull, author: &str) -> Result<Move, String> {
+    let number = pull.number;
+    let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    // A truncated timeline can omit an author's reply.
+    if pull.timeline_items.nodes.len() >= 50 || pull.reviews.nodes.len() >= 50 {
+        return Err("because the review history may be incomplete".into());
+    }
     // Who has written when. A review that is not submitted is seen by nobody else.
     let mut items = Vec::new();
     // A review in both lists counts just once when we take the latest time below.
@@ -263,6 +280,29 @@ fn judged(since: i64, viewer: &str, pull: &Pull) -> Result<Move, String> {
     ))
 }
 
+/// Only facts about a PR. No commit here can be used to approve a gate.
+pub(super) fn facts(url: &str, described: &[Described]) -> Option<Value> {
+    let one = described.iter().find(|one| one.url == url)?;
+    let pull = &one.pull;
+    let state = match pull.state {
+        State::Open => "open",
+        State::Merged => "merged",
+        State::Closed => "closed",
+    };
+    let answered = pull.author.as_ref().and_then(|a| {
+        if a.login.eq_ignore_ascii_case(&one.viewer) {
+            return None;
+        }
+        let seen = activity(0, &one.viewer, pull, &a.login).ok()?;
+        match seen.next {
+            Next::Others => Some(false),
+            Next::You if seen.news.is_some() => Some(true),
+            _ => None,
+        }
+    });
+    Some(serde_json::json!({"url":url,"state":state,"draft":pull.is_draft,"answered":answered}))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -287,7 +327,7 @@ mod tests {
             }
             None => json!([]),
         };
-        let value = json!({"number": 7, "state": state, "author": {"login": "bob"},
+        let value = json!({"number": 7, "isDraft":false,"state": state, "author": {"login": "bob"},
             "commits": {"nodes": commits}, "timelineItems": {"nodes": items}, "reviews": {"nodes": []}});
         serde_json::from_value::<Object<Pull>>(value)
             .expect("a pull request")
@@ -404,7 +444,7 @@ mod tests {
         ] {
             let commit =
                 json!([{"commit": {"committedDate": "2026-12-14T10:45:00Z", "author": by}}]);
-            let value = json!({"number": 7, "state": "OPEN", "author": {"login": "bob"}, "commits": {"nodes": commit},
+            let value = json!({"number": 7,"isDraft":false, "state": "OPEN", "author": {"login": "bob"}, "commits": {"nodes": commit},
                 "timelineItems": {"nodes": [comment("ada", "2026-12-14T10:30:00Z")]}, "reviews": {"nodes": []}});
             let pushed = serde_json::from_value::<Object<Pull>>(value)
                 .expect("a pull request")
@@ -415,11 +455,13 @@ mod tests {
 
     #[test]
     fn an_answer_with_errors_counts_without_what_they_name() {
-        let pull = json!({"number": 7, "state": "MERGED", "author": null, "commits": {"nodes": []},
+        let pull = json!({"number": 7,"isDraft":false, "state": "MERGED", "author": null, "commits": {"nodes": []},
             "timelineItems": {"nodes": []}, "reviews": {"nodes": []}});
         let urls = ["https://h/o/r/pull/7", "https://h/o/r/pull/8"];
         let answer = |errors: Value| {
-            let answer = json!({"data": {"viewer": {"login": "ada"}, "p0": pull, "p1": pull}, "errors": errors});
+            let mut other = pull.clone();
+            other["number"] = json!(8);
+            let answer = json!({"data": {"viewer": {"login": "ada"}, "p0": pull, "p1": other}, "errors": errors});
             let pulls = pulls_in(&answer, &urls).expect("an answer");
             pulls.into_iter().map(|one| one.url).collect::<Vec<_>>()
         };

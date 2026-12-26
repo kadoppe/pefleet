@@ -124,7 +124,7 @@ fn in_use(queue: &Queue, token: &str) -> bool {
 }
 
 /// 8 random hexadecimal digits
-fn random_digits() -> Result<String, String> {
+pub(crate) fn random_digits() -> Result<String, String> {
     let failed = |error| format!("cannot get a random number: {error}");
     let mut source = File::open("/dev/urandom").map_err(failed)?;
     let mut bytes = [0; 4];

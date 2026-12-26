@@ -50,7 +50,17 @@ fn session(stage: &Stage, backend: &str, commands: &[&[&str]]) -> String {
 /// What a session left behind
 fn left(stage: &Stage, file: &str) -> String {
     let text = plain(stage, &read(&stage.home().join(file)));
-    format!("\n=== {file}\n{text}")
+    let mut normalized = String::new();
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("\"wait_id\":") {
+            let id = line.split('"').nth(3).unwrap();
+            assert_eq!(id.len(), 16);
+            assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+        } else {
+            normalized.push_str(line);
+        }
+    }
+    format!("\n=== {file}\n{normalized}")
 }
 
 // --- Looking at queues ------------------------------------------------------------
@@ -138,7 +148,7 @@ fn gates() -> Value {
 fn followed() -> Value {
     let said = |next: Value, text: &str, url: Value, since: i64, at: i64| {
         let gate_since = now() - 11_550;
-        json!({"next_move": {"next": next, "text": text, "url": url, "commit": null, "since": now() - since,
+        json!({"next_move": {"source":"follow/x","next": next, "text": text, "url": url, "commit": null, "since": now() - since,
             "at": now() - at, "told": [], "gate_since": gate_since}})
     };
     let url = |n: u32| json!(format!("https://h.invalid/o/r/pull/{n}"));

@@ -71,7 +71,8 @@ impl Held {
 
     /// Can a text for this still go to that entry? What is for the worker is about one stop.
     fn may_go_to(&self, entry: &Entry) -> bool {
-        self.writes == Writes::Answer || entry.stop() == self.entry().stop()
+        self.writes == Writes::Answer
+            || (entry.stop() == self.entry().stop() && entry.value["no_pr"] == self.value["no_pr"])
     }
 
     pub fn entry(&self) -> Entry<'_> {
@@ -102,7 +103,7 @@ fn is_as_before(entry: &Entry, before: &Held) -> bool {
     let same = |key: &str| entry.value[key] == then.value[key];
     entry.key == then.key
         && entry.stop() == then.stop()
-        && ["id", "answered", "refused"].into_iter().all(same)
+        && ["id", "answered", "refused", "no_pr"].into_iter().all(same)
         && entry.value["card"]["answers"] == then.value["card"]["answers"]
 }
 

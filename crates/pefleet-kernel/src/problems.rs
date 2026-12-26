@@ -410,6 +410,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "note",
     "quick_decision",
     "only_if_asked",
+    "no_pr",
     "approve_if",
     NEEDS_REVIEW,
     "watch",

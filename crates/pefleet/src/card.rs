@@ -23,7 +23,7 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
+const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -31,6 +31,7 @@ const REPORT: usize = 500;
 struct Wish<'a> {
     goal: Option<&'a str>,
     park: Option<&'a str>,
+    no_pr: Option<&'a str>,
     commit: Option<&'a str>,
     from: Option<&'a str>,
     close: bool,
@@ -44,6 +45,7 @@ struct Wish<'a> {
     to: Option<&'a str>,
     /// The goal with which a question ends
     with: Option<&'a str>,
+    until: Option<&'a str>,
     language: bool,
     /// Have the worker write it
     ask: bool,
@@ -61,8 +63,10 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     let mut options = Options::of(words, USAGE);
     while let Some(word) = options.pop() {
         match word {
+            "--until" => wish.until = Some(options.value_of(word)?),
             "--goal" => wish.goal = Some(options.value_of(word)?),
             "--park" => wish.park = Some(options.value_of(word)?),
+            "--no-pr" => wish.no_pr = Some(options.value_of(word)?),
             "--commit" => wish.commit = Some(options.value_of(word)?),
             "--from" => wish.from = Some(options.value_of(word)?),
             "--close" => wish.close = options.flag(word)?,
@@ -88,6 +92,14 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let wish = wish(words)?;
+    if wish.no_pr.is_some()
+        && (words.len() != 7
+            || wish.goal.is_none()
+            || wish.commit.is_none()
+            || wish.words.len() != 1)
+    {
+        return told(USAGE);
+    }
     if wish.language {
         if words.len() > 1 {
             return told(USAGE);
@@ -117,7 +129,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             _ => told(USAGE),
         };
     }
-    let about_old = [wish.close, wish.take, wish.state];
+    let about_old = [wish.close, wish.take, wish.state, wish.until.is_some()];
     let about_old = about_old.iter().filter(|is_so| **is_so).count();
     let (is_old, is_new) = (about_old == 1, about_old == 0);
     let (name, file) = match (wish.goal, &wish.words[..]) {
@@ -157,6 +169,24 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return told("--commit says what you have read of a goal, so it needs --goal and a text");
     }
     let place = Place::of(&engine.settings)?;
+    if let Some(value) = wish.until {
+        if words.len() != 3 + usize::from(wish.goal.is_some()) || wish.to.is_some() {
+            return told(USAGE);
+        }
+        let locked = lock(engine, &cards)?;
+        let mut card = place.find(&cards, name, wish.goal.is_some())?;
+        let queue = queue(engine);
+        if card.to.is_some()
+            || !card.answers.is_empty()
+            || place.is_over(&card, queue.as_ref())
+            || card.by.is_some() && engine.asker().is_some() && card.by != engine.asker()
+        {
+            return told("only edit your own current unanswered question");
+        }
+        set_until(engine, &mut card, Some(value), queue.as_ref(), &cards)?;
+        locked.write(&card)?;
+        return Ok(());
+    }
     if wish.state {
         return state(&cards, &place, name);
     }
@@ -171,13 +201,24 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
     // git is asked, which does not get the signals for pefleet.
     engine.settings.stop.get_or_insert_with(stop::listen);
-    let written = match from_lines(&written) {
+    let mut written = match from_lines(&written) {
         Some(read) => read?,
         None => serde_json::from_str::<Value>(&written).map_err(|error| {
             format!("the card is not JSON, and does not begin with a line such as \"title: ...\": {error}")
         })?,
     };
+    let until = written
+        .as_object_mut()
+        .and_then(|w| w.shift_remove("until"));
+    let until = until
+        .as_ref()
+        .map(|v| v.as_str().ok_or("until must be a single line"))
+        .transpose()
+        .map_err(String::from)?;
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
+    if let Some(token) = wish.no_pr {
+        return propose_no_pr(engine, name, token, wish.commit, &text);
+    }
     let about = match wish.goal {
         Some(goal) => about_goal(engine, goal, wish.commit, wish.park)?,
         None => About::default(),
@@ -240,12 +281,22 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         let goal = card.about().unwrap_or(name);
         return told(format!("{goal} has moved on in the meantime"));
     }
+    // Refuse invalid bindings before any previous question can be archived.
+    if let Some(value) = until {
+        card.bind(value, queue.as_ref(), &cards.all())?;
+    }
     let mut before = locked.same(&card);
     // An answer that nobody has read is refused below.
     let is_answered = before
         .as_ref()
         .is_some_and(|before| before.waiting_answer().is_some());
-    if is_checked && before != seen && !is_answered {
+    let writing = |mut card: Card| {
+        for key in ["wait_history", "observation", "wait_scan", "wait_park"] {
+            card.rest.shift_remove(key);
+        }
+        card
+    };
+    if is_checked && !is_answered && before.clone().map(writing) != seen.map(writing) {
         // Another session was faster. This text would undo what it has done.
         return told(format!(
             "the card {name} has changed while its new text was checked, so nothing was stored. See what is open with `pefleet inbox`, and then try again if this is still needed"
@@ -292,8 +343,18 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         } else if before.stop == card.stop || is_at_stop_of(&before, queue.as_ref()) {
             // With a better text, a question does not look new. At another stop, it is another one.
             card.asked_at = before.asked_at;
+            if before.text == card.text
+                && before.until() == until
+                && let Some(id) = before.rest.get("wait_id")
+            {
+                card.rest.insert("wait_id".into(), id.clone());
+            }
+            if let Some(history) = before.rest.get("wait_history") {
+                card.rest.insert("wait_history".into(), history.clone());
+            }
         }
     }
+    set_until(engine, &mut card, until, queue.as_ref(), &cards)?;
     locked.tidy(&place, queue.as_ref(), now());
     locked.write(&card)?;
     if card.to.is_some() {
@@ -479,6 +540,49 @@ fn asked_goal<'a>(queue: &'a Queue, id: &str) -> Result<&'a Goal, Failure> {
             "nobody waits for an answer of the worker of {id}, so nothing was stored"
         )),
     }
+}
+
+/// Stage a proposal in the queue so a later edit of a card cannot change it.
+fn propose_no_pr(engine: &Engine, id: &str, token: &str, read: Option<&str>, text: &Text) -> Done {
+    let queue = engine.store.read()?;
+    let goal = queue.goal(id).ok_or("No such goal".to_string())?;
+    if !matches!(goal.status(), Status::Running { .. })
+        || goal.text("token") != Some(token)
+        || worker(engine).is_some_and(|w| w != id)
+    {
+        return told("This is not the current request.");
+    }
+    let plan = goal
+        .no_pr_plan(&engine.settings.kernel)
+        .ok_or("This step cannot finish without a PR.".to_string())?;
+    if !text.valid_for_no_pr() {
+        return told("Use a yes or no card with one HTTPS result link per line in more.");
+    }
+    if !engine.settings.card_check().is_empty()
+        && let Some(why) = unchecked(engine, text)?
+    {
+        return told(why);
+    }
+    let evidence = facts::no_pr_evidence(&engine.settings, goal, &plan)?;
+    let tip = commit(engine, goal, read)?;
+    if evidence["clean"] != true || evidence["commit"].as_str() != tip.as_deref() {
+        return told("Check the branch and commit all changes first.");
+    }
+    let revision = format!(
+        "{}{}{}",
+        crate::chain::random_digits()?,
+        crate::chain::random_digits()?,
+        crate::chain::random_digits()?
+    );
+    change(
+        engine,
+        &Event::ProposeNoPr {
+            goal: id.into(),
+            seen: goal.stamp(),
+            previous: goal.get("no_pr_request").clone(),
+            request: json!({"revision":revision,"plan":plan,"card":text,"context":goal.no_pr_context(),"evidence":evidence}),
+        },
+    )
 }
 
 /// Refuse a text in which the person's checker finds something. If nobody can tell, this says why.
@@ -1006,4 +1110,54 @@ fn commit(engine: &Engine, goal: &Goal, read: Option<&str>) -> Result<Option<Str
 /// As short as git shows a commit, or longer
 fn is_short_for(short: &str, commit: &str) -> bool {
     short.len() >= 7 && commit.starts_with(&short.to_ascii_lowercase())
+}
+
+fn set_until(
+    engine: &Engine,
+    card: &mut Card,
+    value: Option<&str>,
+    queue: Option<&Queue>,
+    cards: &Cards,
+) -> Done {
+    let generation = format!(
+        "{}{}",
+        crate::chain::random_digits()?,
+        crate::chain::random_digits()?
+    );
+    card.rest
+        .entry("wait_id".to_string())
+        .or_insert(generation.into());
+    if let Some(value) = value {
+        let all = cards.all();
+        card.bind(value, queue, &all)?;
+        let at = now();
+        if let Some(view) = card.view(
+            queue,
+            &all,
+            at,
+            &engine.settings.follow,
+            engine.settings.kernel.watch_secs,
+        ) {
+            card.sample(at, &view, queue);
+        }
+    } else {
+        if card.rest.contains_key("wait_history") {
+            use pefleet_kernel::cards::until::{Move, View};
+            card.sample(
+                now(),
+                &View {
+                    disposition: Move::Person,
+                    reason: String::new(),
+                    expires: None,
+                },
+                queue,
+            );
+        }
+        if card.to.is_none() && card.stop.as_ref().is_none_or(|s| s.why == "park") {
+            complain(
+                "Please say what ends this wait in until, or write 'until: only the person can end this'. The question stays visible.",
+            );
+        }
+    }
+    Ok(())
 }

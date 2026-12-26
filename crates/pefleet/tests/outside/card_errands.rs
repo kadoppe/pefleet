@@ -578,6 +578,41 @@ fn a_park_card_can_be_written_without_a_gate() {
 }
 
 #[test]
+fn a_failed_continuation_keeps_the_reply_for_the_operator() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.run("add search A");
+        s.behave("search", "human");
+        s.run("tick");
+        write_as_the_request_says(s, "");
+        s.run("tick");
+        answer_in_the_file(s);
+        s.run("card --take --goal search");
+        s.behave("search", "nodeliver");
+        s.refused("continue search");
+        assert_eq!(s.status("search"), "park");
+        // Writing another question tidies old cards, even after a month.
+        s.ahead(31 * 86400);
+        write_card(s, "Another question");
+        s.run("card other card.json");
+        assert!(
+            s.run("monitor status")
+                .contains("Unresolved operator replies: 1")
+        );
+        let shown = s.run("inbox --here");
+        assert!(
+            shown.contains("Why?") && shown.contains("Operator: check"),
+            "{shown}"
+        );
+        s.behave("search", "working");
+        s.run("continue search");
+        assert!(
+            s.run("monitor status")
+                .contains("Unresolved operator replies: 0")
+        );
+    });
+}
+
+#[test]
 fn a_park_card_errand_does_not_complete_the_step() {
     play(|s| {
         s.run("add search A");

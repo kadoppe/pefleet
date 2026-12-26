@@ -17,7 +17,241 @@ use crate::common::{read, root, script, write};
 use crate::follow::{at_gate, at_gate_watched_by, says};
 use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbox, under_test};
 
+fn no_pr(s: &mut Scene, pipeline: &str, step: &str) {
+    s.repository();
+    let steps: Vec<Value> =
+        serde_json::from_str(&read(&root().join(format!("pipelines/{pipeline}.json")))).unwrap();
+    let start = steps.iter().position(|v| v["name"] == step).unwrap();
+    s.steps(&json!(&steps[start..]));
+    s.run("add a A --steps-file steps.json");
+    s.behave(
+        "a",
+        if step == "pr" {
+            "commit:closed.txt"
+        } else {
+            "done"
+        },
+    );
+    s.run("tick");
+    let tip = s.tip("pefleet/a");
+    write(
+        &s.dir().join("question"),
+        "title: Finished elsewhere?\nabout: Already covered elsewhere.\ndecide: End here?\nrecommend: Yes.\nunsure: Check the result.\nmore: https://example.org/pull/7\nhttps://example.org/pull/8\n",
+    );
+    let command = format!(
+        "card --goal a --no-pr {} --commit {} question",
+        s.token("a").trim(),
+        tip.trim()
+    );
+    assert!(s.last_request("a").contains("--no-pr"));
+    s.refused(&command.replace(s.token("a").trim(), "old-token"));
+    if step == "pr" {
+        write(
+            &s.goal_dir("a").join("prs.json"),
+            r#"[{"url":"https://example.org/pull/7","state":"CLOSED"}]"#,
+        );
+    }
+    let original = s.goal("a")["steps"].clone();
+    let mut custom = original.clone();
+    custom[0]["checks"] = json!(["review/ran"]);
+    s.edit("a", "steps", custom);
+    s.refused(&command);
+    s.edit("a", "steps", original);
+    if step == "pr" {
+        let queue = s.home().join("queue.json");
+        let before = read(&queue);
+        s.edit("a", "pull_request", json!("https://example.org/pull/7"));
+        assert!(s.refused(&command).contains("cannot finish without a PR"));
+        write(&queue, &before);
+    }
+    s.run(&command);
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate");
+    s.refused("approve a");
+    s.refused(&command);
+    assert!(!s.log().contains("asks for a fix"));
+}
+
+#[test]
+fn no_pr_empty_split_waits_for_one_yes() {
+    play_on_one_terminal(|s| {
+        no_pr(s, "full-pr", "split");
+        let (mut view, _inbox) = s.view("inbox --here");
+        view.wait_until_it_shows("Already covered elsewhere");
+        view.wait_until_it_shows("verify");
+        say_yes(&mut view, "Finish a without a PR");
+        s.wait_until("approved", || s.status("a") == "done");
+        let decision = &s.goal("a")["no_pr_decisions"][0];
+        assert_eq!(decision["reason"], "Already covered elsewhere.");
+        assert_eq!(
+            decision["links"],
+            json!(["https://example.org/pull/7", "https://example.org/pull/8"])
+        );
+        let history = read(&s.home().join("history.jsonl"));
+        assert!(
+            history.contains("no_pr")
+                && !history.contains("example.org")
+                && !history.contains("Already covered")
+        );
+    });
+}
+
+#[test]
+fn no_pr_rejection_goes_back_to_the_proposing_step() {
+    play_on_one_terminal(|s| {
+        no_pr(s, "quick-pr", "pr");
+        let original = read(&s.goal_dir("a").join("prs.json"));
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        send(&mut view, "n");
+        view.wait_until_it_shows("Send a back to pr");
+        send_later(&mut view, "Check again");
+        send_later(&mut view, "\r");
+        s.wait_until("rejected", || s.status("a") == "waiting");
+        assert!(s.goal("a")["no_pr_request"].is_null());
+        s.behave("a", "done");
+        s.run("tick");
+        assert!(s.last_request("a").contains("Check again"));
+        assert_eq!(s.step("a"), "1/2 pr");
+        assert_eq!(original, read(&s.goal_dir("a").join("prs.json")));
+        assert_eq!(s.goal("a")["no_pr_decisions"][0]["decision"], "rejected");
+        s.run(&format!(
+            "card --goal a --no-pr {} --commit {} question",
+            s.token("a").trim(),
+            s.tip("pefleet/a").trim()
+        ));
+        s.run("tick");
+        let (mut new_view, _next) = s.view("inbox");
+        say_yes(&mut new_view, "Finish a without a PR");
+        s.wait_until("finished after a fresh proposal", || {
+            s.status("a") == "done"
+        });
+        let history = &s.goal("a")["no_pr_decisions"];
+        assert_eq!(history[1]["decision"], "approved");
+        assert_ne!(history[0]["revision"], history[1]["revision"]);
+    });
+}
+
+#[test]
+fn no_pr_changed_evidence_invalidates_a_yes() {
+    play_on_one_terminal(|s| {
+        no_pr(s, "full-pr", "verify");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        write(&s.goal_dir("a").join("prs.json"), "[]");
+        say_yes(&mut view, "Finish a without a PR");
+        s.wait_until("expired", || s.status("a") == "waiting");
+        assert_eq!(s.goal("a")["no_pr_decisions"][0]["decision"], "expired");
+    });
+}
+
 pub const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
+
+/// The observer keeps both child handles. The test holding the owner lock
+/// cannot help with cleanup once it has been interrupted.
+#[test]
+fn a_silent_git_ends_when_its_test_fails_or_is_killed() {
+    use crate::common::{Started, Temp, silence::SlowGit, within};
+    use std::env;
+    use std::process::{Command, Stdio};
+
+    if let Some(dir) = crate::common::silence::control("PEFLEET_TEST_GIT_OWNER") {
+        let dir = Path::new(&dir);
+        let _owner = SlowGit::new(dir);
+        fs::File::create_new(dir.join("ready")).unwrap();
+        assert!(within(Duration::from_secs(10), || dir
+            .join("fail")
+            .exists()));
+        panic!("the test failed");
+    }
+    for interrupt in [false, true] {
+        let dir = Temp::new();
+        let mut owner = Started(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env("PEFLEET_TEST_GIT_OWNER", &*dir)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(within(Duration::from_secs(5), || dir
+            .join("ready")
+            .exists()));
+        let mut git = Started(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", "common::silence::wait_for_git"])
+                .env("PEFLEET_TEST_SLOW_GIT", &*dir)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(within(Duration::from_secs(5), || dir
+            .join("started")
+            .exists()));
+        assert!(git.try_wait().unwrap().is_none());
+        if interrupt {
+            owner.kill().unwrap();
+        } else {
+            write(&dir.join("fail"), "yes");
+        }
+        assert!(!owner.wait().unwrap().success());
+        assert!(
+            within(Duration::from_secs(2), || git.try_wait().unwrap().is_some()),
+            "git outlived its test"
+        );
+        assert_eq!(git.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
+fn leaving_the_inbox_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        write_card(s, TITLE);
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            s.tip("pefleet/search").trim()
+        ));
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
+        s.before_git("refs/heads/pefleet/search", 1, &git.action());
+        let shown = inbox(s);
+        assert!(shown.contains("git has not answered"), "{shown}");
+        git.end();
+    });
+}
+
+#[test]
+fn quitting_the_inbox_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
+        s.before_git("refs/heads/pefleet/search", 1, &git.action());
+        let (mut view, mut command) = s.view("inbox");
+        view.wait_until_it_shows("1 needs you");
+        assert!(git.active());
+        view.keys.write_all(b"q").unwrap();
+        assert_eq!(command.ends(), Some(0));
+        git.end();
+    });
+}
+
+#[test]
+fn interrupting_the_inbox_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
+        s.before_git("refs/heads/pefleet/search", 1, &git.action());
+        let (mut view, mut command) = s.view("inbox");
+        view.wait_until_it_shows("1 needs you");
+        assert!(git.active());
+        command.signal(libc::SIGTERM);
+        assert_eq!(command.ends(), Some(143));
+        git.end();
+    });
+}
 
 pub fn write_card(s: &Scene, title: &str) {
     let card = json!({
@@ -738,10 +972,11 @@ fn a_gate_that_waits_for_others_is_hidden_and_counted_also_with_a_card() {
         let first = "1 needs you · hidden: 1 waits for others\n";
         assert!(shown.starts_with(first), "{shown}");
 
-        // The answer stays, and the list says that it may be wrong.
+        // Expiry and a broken refresh both put the question back.
         let mut old = s.goal("a")["next_move"].clone();
         old["at"] = 5.into();
         s.edit("a", "next_move", old);
+        let first = "2 need you";
         let shown = inbox(s);
         assert!(shown.starts_with(first), "{shown}");
         let why = "who has the next move is as of ";
@@ -1261,5 +1496,107 @@ fn a_decision_before_the_first_goal_is_stored_even_with_no_inbox_open() {
             s.refused("card --take missing-row")
                 .contains("nobody has answered")
         );
+    });
+}
+
+fn until(s: &Scene, condition: &str) {
+    write_card(s, "Release it?");
+    let path = s.dir().join("card.json");
+    let mut card: Value = serde_json::from_str(&read(&path)).unwrap();
+    card["until"] = json!(condition);
+    write(&path, &card.to_string());
+}
+
+#[test]
+fn recheck_named_question_and_park_when_another_card_ends() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.edit("a", "status", json!("park"));
+        s.edit("a", "parked_at", json!(5));
+        s.edit("a", "park_reason", json!("waiting for format"));
+        write_card(s, "Format?");
+        s.run("card format card.json");
+        until(s, "card format answered");
+        s.run("card release card.json");
+        s.run("card --goal a card.json");
+        let shown = inbox(s);
+        assert!(shown.contains("2 wait for others"), "{shown}");
+        assert!(s.run("list").contains("waiting for card format"));
+        assert!(!s.run("wait --timeout-min 0").contains("waiting for format"));
+        // The work can change while deferred. No log event announces that
+        // the card no longer describes this stop.
+        s.edit("a", "parked_at", json!(6));
+        let changed = s.run("wait --json --timeout-min 0");
+        assert!(
+            changed.contains("wait_changed") && changed.contains("check the park"),
+            "{changed}"
+        );
+        s.run("card --goal a card.json");
+        s.run("wait --json --timeout-min 0");
+        s.run("card --close format");
+        assert!(inbox(s).contains("Release it?"));
+        let news = s.run("wait --json --timeout-min 0");
+        assert!(
+            news.contains("wait_changed") && news.contains("release"),
+            "{news}"
+        );
+        assert!(
+            !s.run("wait --json --timeout-min 0")
+                .contains("wait_changed")
+        );
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn recheck_date_and_report_condition_time() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        until(s, "at 2099-01-01");
+        s.run("card release card.json");
+        assert!(inbox(s).contains("1 waits for others"));
+        s.behave("a", "working");
+        s.run("tick");
+        let token = s.goal("a")["token"].as_str().unwrap().to_owned();
+        s.run(&format!("card --goal a --park {token} card.json"));
+        // Ask before the second in which the worker actually parks.
+        thread::sleep(Duration::from_millis(1050));
+        s.replies(
+            "a",
+            &format!("PEFLEET_NEED_HUMAN: {token} choose"),
+            "idle 99",
+        );
+        s.run("tick");
+        assert!(inbox(s).contains("2 wait for others"));
+        thread::sleep(Duration::from_millis(1050));
+        s.run("card --until 'at 2020-01-01' release");
+        assert!(inbox(s).contains("Release it?"));
+        let report: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+        assert!(
+            report["person"]["parked_condition_secs"]
+                .as_i64()
+                .unwrap_or(0)
+                >= 1,
+            "{report}"
+        );
+        assert!(
+            report["cards"]["condition_secs"].as_i64().unwrap() >= 1,
+            "{report}"
+        );
+    });
+}
+
+#[test]
+fn recheck_failed_gate_lookup_restores_the_decision() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "waiting", &[]);
+        s.run("tick");
+        assert!(!inbox(s).contains("No card."));
+        fs::remove_file(s.home().join("says")).unwrap();
+        s.run("tick");
+        let shown = inbox(s);
+        assert!(shown.contains("No card."), "{shown}");
     });
 }

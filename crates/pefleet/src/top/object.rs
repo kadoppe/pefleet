@@ -103,10 +103,10 @@ pub fn under_way(object: &Value) -> Vec<&Value> {
         .collect()
 }
 
-/// Is the goal at a gate where others or its worker have the next move, as the follower says? Then it does not need the
-/// person, although `needs_person` is set.
+/// A gate or park can wait for somebody else while retaining its decision.
 pub fn waits_elsewhere(goal: &Value) -> bool {
-    text(&goal["needs_person"], "why") == "gate" && !goal["waits_elsewhere"].is_null()
+    matches!(text(&goal["needs_person"], "why"), "gate" | "park")
+        && !goal["waits_elsewhere"].is_null()
 }
 
 /// Does the worker ask something? On an errand, its goal is at a gate or done.
