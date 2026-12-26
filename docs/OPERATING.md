@@ -310,7 +310,8 @@ If you remember another release check while the worker is busy, run
 `notes.md` before sending it to the current worker. The step and its completion token stay the same.
 The worker may already be finishing. Check its answer to see whether it did the extra work.
 If delivery is uncertain, look before sending again. A note records the request even if delivery fails.
-The daemon does not replay notes.
+The daemon does not replay notes. If another `tell` is still sending to this worker, wait
+for it to finish before adding more.
 
 If the goal is already `done` and still in the queue, use
 `pefleet tell release "Check the archive too" --to verify`. Name a work step at or before the

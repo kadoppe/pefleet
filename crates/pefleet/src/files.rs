@@ -481,13 +481,14 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
 }
 
 /// Keep the instruction even if the sender dies or the terminal gives no answer.
-pub fn record_instruction(settings: &Settings, goal: &Goal, text: &str) -> Result<(), String> {
+/// Hold the file until delivery ends so two senders cannot paste into the same input line.
+pub fn record_instruction(settings: &Settings, goal: &Goal, text: &str) -> Result<File, String> {
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     let dir = goal_state_path(settings, goal.id())?;
     let path = dir.join(WORKER_NOTES);
-    let append = || -> io::Result<()> {
+    let append = || -> io::Result<File> {
         for parent in [settings.home.join("goals"), dir] {
             match fs::create_dir(&parent) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
@@ -508,11 +509,21 @@ pub fn record_instruction(settings: &Settings, goal: &Goal, text: &str) -> Resul
         if !info.is_file() || info.nlink() != 1 {
             return Err(io::Error::other("expected a regular file without links"));
         }
+        crate::flock::flock(&file, libc::LOCK_EX | libc::LOCK_NB).map_err(|error| {
+            if error.kind() == ErrorKind::WouldBlock {
+                io::Error::other(
+                    "another sender is using the notes. Try again when it has finished",
+                )
+            } else {
+                error
+            }
+        })?;
         let step = goal.step_name();
         file.write_all(
             format!("\n\nAdditional instructions for {step} (delivery requested)\n\n{text}\n")
                 .as_bytes(),
-        )
+        )?;
+        Ok(file)
     };
     append().map_err(|e| format!("cannot append to {}: {e}", path.display()))
 }

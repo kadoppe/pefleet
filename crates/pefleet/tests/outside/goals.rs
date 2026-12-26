@@ -1344,3 +1344,60 @@ fn tell_cannot_append_through_a_link_or_send_without_a_record() {
         assert_eq!(s.prompts("a"), 1);
     });
 }
+
+#[test]
+fn tell_does_not_take_an_already_busy_worker_as_proof_of_delivery() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.behave("a", "nodeliver");
+        let why = s.refused("tell a extra");
+        assert!(why.contains("recorded in the notes"), "{why}");
+        assert_eq!(s.status("a"), "running");
+        assert!(!s.last_request("a").contains("extra"));
+        assert!(read(&s.goal_dir("a").join("notes.md")).contains("extra"));
+    });
+}
+
+#[test]
+fn tell_serializes_additions_and_checks_the_goal_after_waiting_for_the_terminal() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        let wrapper = s.dir().join("slow");
+        let notes = s.goal_dir("a").join("notes.md");
+        let waiting = s.dir().join("waiting");
+        let resume = s.dir().join("resume");
+        script(
+            &wrapper,
+            &format!(
+                r#"#!/usr/bin/env bash
+if [ "$1 $2" = 'agent get' ] && [ -f '{}' ]; then
+  touch '{}'
+  for ((i=0; i<500; i++)); do
+    [ ! -f '{}' ] || break
+    sleep 0.02
+  done
+fi
+exec '{}' "$@""#,
+                notes.display(),
+                waiting.display(),
+                resume.display(),
+                root().join("tests/fake-herdr").display()
+            ),
+        );
+        s.set("PEFLEET_HERDR", wrapper.to_str().unwrap());
+        let mut first = s.in_background("tell a first");
+        s.wait_until("the terminal is being asked", || waiting.exists());
+        s.forget("PEFLEET_HERDR");
+        let second = s.try_run("tell a second");
+        s.run("done a");
+        fs::write(resume, "").unwrap();
+        assert_eq!(first.ends(), Some(1));
+        assert_eq!(second, Some(1));
+        assert_eq!(s.prompts("a"), 1);
+        assert!(!read(&notes).contains("second"));
+    });
+}

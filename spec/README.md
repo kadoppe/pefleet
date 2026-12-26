@@ -57,7 +57,7 @@ Numbers are equal if their values are (`1` and `1.0`). The order of the keys in 
 
 An event is an object with `type`. `src/event.rs` in the crate describes the fields of each one.
 
-Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). `cleaned`, `keep` and `retire`, which belong to cleaning up, do too, and `clean` if no person asked for it. They carry `seen`, which describes the goal at the time when that began:
+Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `tell`, `remove`). `cleaned`, `keep` and `retire`, which belong to cleaning up, do too, and `clean` if no person asked for it. They carry `seen`, which describes the goal at the time when that began:
 
 ```json
 ["running", "t1", null, null, null, false]

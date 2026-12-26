@@ -532,24 +532,39 @@ impl Engine {
             Ok(Some(why)) => return Err(why.into()),
             Err(NoAnswer) => return Err(facts::NO_ANSWER.to_string().into()),
         }
-        {
+        let _notes = {
             let lock = self.lock()?;
             if !current(&lock.read()?) {
                 return Err(
                     format!("{id} changed before the instructions could be recorded").into(),
                 );
             }
-            files::record_instruction(settings, goal, text)?;
-        }
-        let prompt = format!("Additional instructions for the current step:\n{text}");
+            files::record_instruction(settings, goal, text)?
+        };
+        let mark = format!("addition-{}", random_digits()?);
+        let step = goal.step_name();
+        let token = goal.text("token").unwrap_or_default();
+        let prompt = format!(
+            "Additional instructions ({mark}) only for {id}, step {step}, request {token}. Ignore if that request has ended.\n{text}"
+        );
+        let harness = settings.harness_for(goal);
+        let since = now();
+        let dir = goal.text("workdir").or_else(|| goal.text("cwd"));
+        let arrival = || dir.and_then(|dir| harness.arrival(Path::new(dir), Some(&mark), since));
+        let mut recorded = || arrival().unwrap_or(drivers::Arrival::Nothing);
+        let record: Option<&mut dyn FnMut() -> drivers::Arrival> = match arrival() {
+            Some(_) => Some(&mut recorded),
+            None => None,
+        };
         let mut still_running =
             || !settings.stopped() && self.store.read().is_ok_and(|q| current(&q));
-        let delivery = drivers::delivery::deliver(
+        let delivery = drivers::delivery::add_instructions(
             &*terminal,
             &handle.worker(),
             &prompt,
             &self.pace(),
             &mut still_running,
+            record,
             &mut |fact| {
                 if let drivers::Fact::Log(level, text) = fact {
                     self.note(id, level, &text);

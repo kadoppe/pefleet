@@ -470,6 +470,7 @@ impl Player {
             Effect::RunConditions { .. }
             | Effect::AskFollower { .. }
             | Effect::Notify { .. }
+            | Effect::Instruct { .. }
             | Effect::Log(_)
             | Effect::Reply(_)
             | Effect::RemoveState { .. } => return None,
@@ -1374,6 +1375,7 @@ fn goal_of(effect: &Effect) -> Option<&str> {
         Effect::RunConditions { .. }
         | Effect::AskFollower { .. }
         | Effect::Notify { .. }
+        | Effect::Instruct { .. }
         | Effect::Log(_)
         | Effect::Reply(_)
         | Effect::RemoveState { .. } => None,
