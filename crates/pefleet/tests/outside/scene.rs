@@ -1344,7 +1344,7 @@ pub fn under_test() -> PathBuf {
 }
 
 /// The executable that this variable names, if it is set
-fn named(variable: &str) -> Option<PathBuf> {
+pub(super) fn named(variable: &str) -> Option<PathBuf> {
     let path = PathBuf::from(std::env::var_os(variable)?);
     // cargo does not run the tests where it was started.
     let fine = path.is_absolute() && path.is_file();

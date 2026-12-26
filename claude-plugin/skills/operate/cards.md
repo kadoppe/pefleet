@@ -1,5 +1,7 @@
 # Cards
 
+For a monitored queue, use the listener's trusted launcher, directory and queue settings for `pefleet inbox --here` when available and for all card commands. Verify STATE before taking an answer.
+
 ## Before asking
 
 Filing an issue and starting work are separate decisions. If you notice a bug while watching a queue and need permission for both, give each its own card. A yes to filing alone leaves the work pending. Apply the same check to a design choice, a setup change or a release, even without a goal.
