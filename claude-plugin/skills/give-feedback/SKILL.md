@@ -6,7 +6,7 @@ allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/sessions.sh" *), Bash("${CLAUDE
 
 # Give feedback about pefleet
 
-For a request only to compare local rules, go straight to [Local rules](#local-rules) before any command. Workers leave this to the person’s agent. Give advice from safe summaries only. Skip normal collection, notes and filing.
+For a request only to compare local rules, workers leave this to the person's agent. In a personal session, explain that summaries reach the model and use only [the comparison](../operate/update.md#compare-local-rules) and the privacy rules in [Local rules](#local-rules). Give advice from available redacted facts and stop. Skip all commands, history collection, notes and filing.
 
 You look for what pefleet could do better, and the person decides what its maintainer hears of it. What you read is private, and an issue is public. A few drafts with evidence help. "Nothing today" is a good result too.
 
@@ -95,11 +95,11 @@ Note the start time. If Claude Code sessions are allowed after the checks below,
 
 On every collection, even without an update or recent incident, [compare local rules](../operate/update.md#compare-local-rules) in this queue. Look for repeated corrections in the evidence already allowed and for local instructions or settings that fill a gap. Use only redacted facts already available or supplied by the person. Never open raw inputs or start commands for this comparison. If the guidance or evidence is unavailable, report the gap. Unattended, use only what you have. Ask and fetch nothing.
 
-For sections 3 and 4, match the underlying problem and remedy against shared findings across hosts. A standing rule seen again is no new event. Count only independently dated incidents in the period. Reuse the original time and source across a rule, log, session and inbox about one incident. If unsure, do not increment or infer another project. A rule alone can explain a `seen` finding but supplies no timestamp or draft. Keep declined and filed findings closed. Without readable notes, skip new drafts from this comparison.
+For sections 3 and 4, match the underlying problem and remedy against shared findings across hosts. A standing rule seen again is no new event. Count only independently dated incidents in the period. Reuse the original time and source across a rule, log, session and inbox about one incident. If unsure, do not increment or infer another project. A rule alone can explain a `seen` finding but supplies no timestamp or draft. Keep declined and filed findings closed. Before writing, recheck shared findings for another run's changes. If access fails or you see signs of concurrent edits, report the gap and skip writing this finding or drafting it.
 
 Never copy local examples into names, notes, reports, cards, searches or drafts. Paraphrase the effect, evidence, suggested fix and verification without values, commands, paths, identifiers or recognizable details. Omit what cannot be generalized. Keep the privacy checks and exact chat approval below.
 
-For section 7, if nothing qualifies, create no finding and say "nothing today" when coverage is complete. Otherwise qualify the result and include missing source categories in `not-read`. This comparison alone never changes the cutoff rules.
+For section 7, if nothing qualifies, create no finding. Say "nothing today" for an empty run with complete coverage. If coverage is incomplete, qualify the result and include missing source categories in `not-read`. This comparison alone never changes the cutoff rules.
 
 ### Read the inbox with the person present
 
@@ -132,7 +132,7 @@ Take each one through these questions, and stop at the first that settles it:
 
 1. **Is it about pefleet?** Leave out what is about the repository, the agent, the terminal or GitHub.
 2. **Is it a security hole?** Then no draft and no issue, whose text everybody can read. Tell the person what it is, and that [SECURITY.md](https://github.com/kadoppe/pefleet/blob/main/SECURITY.md) says where to report it. The notes get only the state `security` and the date.
-3. **Is it in the notes?** Add the new times there. What was declined stays declined, and what was filed is not drafted again.
+3. **Is it in the notes?** Add only distinct new times. For `seen` with new evidence, continue through checks 4 to 7 using the combined count. Otherwise keep the existing state and stop. What was declined stays declined, and what was filed is not drafted again.
 4. **Can this version do it?** Look in `pefleet help` and in the documentation as in "Before you begin". If it can, tell the person how. If people keep missing it, that can be a finding too.
 5. **Does a newer version do it?** Look in `CHANGELOG.md` on `main`, fetched in the same way. Then it is `known`. Offer the update.
 6. **Does an issue say it, open or closed?** Get all titles with `gh issue list -R github.com/kadoppe/pefleet --state all --limit 1000 --json number,title,state`, and read those that could fit with `gh issue view NUMBER -R github.com/kadoppe/pefleet`. Without `gh`, take `https://api.github.com/repos/kadoppe/pefleet/issues?state=all&per_page=100` and its next pages with `curl`. **Do not search on GitHub:** your words could be private. If one fits, it is `known`. Note it, and give the person the link. Write no comment there.
