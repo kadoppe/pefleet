@@ -816,6 +816,20 @@ fn card_context_survives_the_brief_and_revisions() {
     assert!(cards.contains("in `decide`"));
     assert!(cards.contains("declining or waiting"));
     assert!(cards.contains("include the clarification"));
+    for rule in [
+        "clarification --pending",
+        "clarification --record",
+        "card --guidance operator",
+        "gap-background",
+        "Answer or relay first",
+        "never interpolate user text",
+    ] {
+        assert!(cards.contains(rule), "{rule}");
+    }
+    let feedback = read(&skills.join("give-feedback/SKILL.md"));
+    assert!(
+        feedback.contains("clarifications.findings") && feedback.contains("Never add snapshots")
+    );
 }
 
 #[test]

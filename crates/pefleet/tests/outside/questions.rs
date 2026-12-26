@@ -612,3 +612,44 @@ fn a_daemon_that_dies_meanwhile_changes_nothing() {
         assert_eq!(s.prompts("search"), 2, "the goal and the question");
     });
 }
+
+#[test]
+fn clarification_at_a_gate_leaves_approval_to_the_person() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        assert!(s.last_request("search").contains("card --guidance worker"));
+        write_card(s, "Keep the index?");
+        let tip = s.tip("pefleet/search");
+        s.run(&format!(
+            "card --goal search --commit {} card.json --guidance-used v1-operator-0",
+            tip.trim()
+        ));
+        s.behave("search", "working");
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("? ask");
+        send(&mut view, "?");
+        view.wait_until_it_shows("Ask the worker of search");
+        send_later(&mut view, QUESTION);
+        send_later(&mut view, "\r");
+        s.wait_until("sent", || s.goal("search")["errand"]["sent_at"].is_number());
+        answer_as_the_request_says(s, "Old pages would otherwise disappear from search.");
+        s.finish("search");
+        view.wait_until_it_shows("Old pages would otherwise");
+        let pending: Value = serde_json::from_str(&s.run("clarification --pending")).unwrap();
+        let handle = pending[0]["replies"][0]
+            .as_str()
+            .unwrap_or_else(|| panic!("{pending}"));
+        s.run(&format!(
+            "clarification --record {handle} gap-background absent supplied"
+        ));
+        assert_eq!(s.status("search"), "gate");
+        assert!(s.run("card --guidance operator").contains("workaround"));
+        assert!(!s.run("card --guidance worker").contains("workaround"));
+        say_yes(&mut view, "Next: again.");
+        s.wait_until("gate opens", || s.step("search") == "3/3 again");
+        thread::sleep(Duration::from_secs(1));
+        let report: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+        assert_eq!(report["clarifications"]["positive"], 1, "{report}");
+    })
+}

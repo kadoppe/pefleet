@@ -1387,6 +1387,7 @@
       "a": {
         "set": {
           "question_wish": {
+            "inbox_question": true,
             "text": "why?",
             "at": 10000
           }

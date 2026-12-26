@@ -1807,6 +1807,8 @@ either. The next section says why, and has the other details.
 
 ### Saying what a person has to decide
 
+When a person needs an explanation the operator can compare the card and the exchange while both are visible. A question alone tells us little. Keep the classification on the private card so it follows the same lock, replacement and deletion rules. Only a fixed writing check can reach another writer. This lets a queue learn without turning somebody's words into instructions. A draft may never be applied, so comparisons start from the checks that writers report using.
+
 A person who looks after several projects does not read along. When a goal reaches a gate, they have forgotten
 why it exists, and the chat in which an agent explained it has scrolled away. So what they have to decide is
 written down once, as a card: what it is about, what to decide, what the agent recommends, and what it has not

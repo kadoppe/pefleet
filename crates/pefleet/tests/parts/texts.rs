@@ -751,6 +751,7 @@ fn what_insights_says() {
         "steps",
         "themes",
         "suggestions",
+        "clarifications",
     ];
     assert_eq!(keys, expected);
     assert_eq!(found["from"], at("2026-12-12 20:10:00"));

@@ -463,7 +463,22 @@ impl<'a> AtGate<'a> {
                 "Its worker has another question to answer first. Nothing was asked.".into(),
             );
         }
-        self.put(Err(Back::Question(question)), None)
+        let result = self.put(Err(Back::Question(question)), None)?;
+        // Still under the cards lock. A failed errand or crash must not
+        // turn an unanswered question into a clear decision.
+        if let Ok(shown) = serde_json::from_value::<Card>(self.entry["card"].clone())
+            && let Some(mut card) = _locked.same(&shown)
+            && let Some(mut e) = pefleet_kernel::card_times::clarification::Evidence::read(&card)
+        {
+            if shown.rest.get("clarification_v1") == card.rest.get("clarification_v1") {
+                e.questions = e.questions.saturating_add(1);
+            } else {
+                e.incomplete = true
+            }
+            e.save(&mut card);
+            let _ = _locked.write(&card);
+        }
+        Ok(result)
     }
 
     fn put(
@@ -475,7 +490,8 @@ impl<'a> AtGate<'a> {
         if crate::actions::pending(self.settings, self.at) {
             return Err("An action is pending. Write a correction on the card first.".into());
         }
-        let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
+        let revision = self.entry["card"]["clarification_v1"]["revision"].as_str();
+        let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed, revision)?;
         Ok(given_at_gate(&own))
     }
 

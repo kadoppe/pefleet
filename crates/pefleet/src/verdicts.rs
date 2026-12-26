@@ -193,7 +193,22 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             let kind = Kind::No;
             return Err(Halt::Refused(Refusal { kind, text }));
         }
-        Ok(engine.settle(&event, &mut |_| Ok(()))?)
+        let settled = engine.settle(&event, &mut |_| Ok(()))?;
+        match &event {
+            Event::Approve { goal, by, .. } | Event::Reject { goal, by, .. }
+                if by.source == INBOX =>
+            {
+                if let Some(revision) = fs::read(&claimed)
+                    .ok()
+                    .and_then(|s| serde_json::from_slice::<Value>(&s).ok())
+                    .and_then(|v| v["card_revision"].as_str().map(String::from))
+                {
+                    crate::cards::applied(&engine.settings, goal, &revision);
+                }
+            }
+            _ => {}
+        }
+        Ok(settled)
     });
     match settled {
         Ok(settled) => {
@@ -508,8 +523,13 @@ pub fn put(
     at: At,
     answer: Result<Seen, Back>,
     reviewed: Option<&Reviewed>,
+    revision: Option<&str>,
 ) -> Result<Own, String> {
     let mut verdict = json!({"source": INBOX});
+    if let Some(id) = revision.filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        verdict["card_revision"] = id.into();
+    }
     match answer {
         Ok(seen) => {
             verdict["verdict"] = "approve".into();

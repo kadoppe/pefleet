@@ -16,6 +16,7 @@ CARDS   4 written, 2 answered after 20m00s (median), 30m00s at most
         1 answer read by an agent after 1m00s
         2 gates waited 1h24m without a card, 59m00s at most
         Gates with a card waited 2m00s until it was written
+CLARIFICATIONS   No assessable decisions. Unknown: 4, open: 0.
 $ pefleet insights --since MIDDLE --until END
 Cannot tell what to change: 1 of at least 5 goals came to another step or state. Try a longer time with --since
 30m00s, 1 goal done after `look`
@@ -29,6 +30,7 @@ CARDS   1 written, 1 answered after 5m00s
         1 had no answer at the end: colors, for 40m00s
         1 answer not read by an agent at the end
         1 gate waited 1m00s without a card
+CLARIFICATIONS   No assessable decisions. Unknown: 1, open: 0.
 $ pefleet insights --since MIDDLE --until END --compare-since START
 Cannot tell whether anything is different: 2 goals done before, and it takes at least 10
 Cannot tell whether anything is different: 1 goal done after, and it takes at least 10
@@ -59,5 +61,7 @@ gates without a card, per goal done    42m00s (2)  1m00s (1)  -41m00s
 gates until their card, per goal done  1m00s       0s         -1m00s
 
 (N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
+CLARIFICATIONS   No assessable decisions. Unknown: 4, open: 0.
+CLARIFICATIONS   No assessable decisions. Unknown: 1, open: 0.
 CARDS   not known for this time: some cannot be read, or were deleted 30 days after they were closed
 Cards: not known for the time before: some cannot be read, or were deleted 30 days after they were closed

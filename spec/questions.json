@@ -21,7 +21,7 @@
       ]
     },
     "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "inbox", "via": "verdict:inbox-a-1000.json"}, "stop": {"gate": "look", "since": 1000}},
-    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 10000}}}},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 10000, "inbox_question": true}}}},
     "do": [{"log": "INFO a: its worker was asked: Why is it like that?"}],
     "own": false
   },

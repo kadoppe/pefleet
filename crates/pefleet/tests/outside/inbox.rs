@@ -1600,3 +1600,124 @@ fn recheck_failed_gate_lookup_restores_the_decision() {
         assert!(shown.contains("No card."), "{shown}");
     });
 }
+
+#[test]
+fn clarification_changes_the_next_card_and_counts_decisions_once() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_CARD_LANGUAGE", "Japanese");
+        let command = |cmd: &str| -> Value { serde_json::from_str(&s.run(cmd)).unwrap() };
+        let guidance = "card --guidance operator";
+        let pending = "clarification --pending";
+        for i in 0..20 {
+            if i == 19 {
+                thread::sleep(Duration::from_secs(1));
+                let earlier = command("insights --json");
+                let pair = &earlier["clarifications"]["comparisons"][0];
+                assert_eq!(pair["after"]["assessed"], 9, "{pair}");
+                assert_eq!(pair["after"]["same_reason"], 0);
+                assert!(pair["percentage_points"].is_null());
+            }
+            let guide = command(guidance);
+            let stamp = guide["stamp"].as_str().unwrap();
+            assert_eq!(guide.to_string().contains("workaround"), i >= 10);
+            let gap = i == 9 || i == 19;
+            let about = if gap {
+                "Use a local copy."
+            } else {
+                "Readers cannot open the manual offline."
+            };
+            write(
+                &s.dir().join("draft"),
+                &format!(
+                    "title: Cache the manual?\nabout: {about}\ndecide: Keep a local copy\nrecommend: Yes\nunsure: Disk use\n"
+                ),
+            );
+            let issue = format!("card release draft --guidance-used {stamp}");
+            s.run(&issue);
+            let stale = command(pending)[0]["revision"].as_str().unwrap().to_owned();
+            s.run(&issue);
+            s.refused(&format!("clarification --record {stale} decision"));
+            let row = &command(pending)[0];
+            let handle = row["revision"].as_str().unwrap();
+            s.run(&format!(
+                "clarification --record {handle} review disagreement new_request unrelated"
+            ));
+            if gap {
+                let question = "Tell me when readers need the copy";
+                edit_card(
+                    s,
+                    "answers",
+                    json!([{"answer":"text","text":question,"via":"inbox","at":1}]),
+                );
+                let reply = taken(s);
+                let explanation = "Readers cannot open the manual offline.";
+                assert_eq!(reply["text"], question);
+                assert!(!reply["card"]["about"].as_str().unwrap().contains("offline"));
+                assert!(explanation.contains("offline"));
+                let handle = command(pending)[0]["answers"][0]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let record = format!(
+                    "clarification --record {handle} absent supplied gap-background disagreement"
+                );
+                s.refused(&format!("clarification --record {handle} gap-background"));
+                assert!(s.run(&record).contains("workaround"));
+                s.run(&record);
+                assert!(
+                    !the_card(s).1["clarification_v1"]
+                        .to_string()
+                        .contains(question)
+                );
+                assert!(!command(guidance).to_string().contains(question));
+                if i == 9 {
+                    s.run(&format!(
+                        "clarification --record {} decision",
+                        row["revision"].as_str().unwrap()
+                    ));
+                    s.run("card --close release");
+                    thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+                s.run(&format!(
+                    "card release draft --revision {} --guidance-used {stamp}",
+                    row["revision"].as_str().unwrap()
+                ));
+            }
+            edit_card(
+                s,
+                "answers",
+                json!([{"answer":"yes","text":"","via":"inbox","at":2}]),
+            );
+            assert_eq!(taken(s)["answer"], "yes");
+            s.run("card --close release");
+        }
+        write_card(s, "Not assessed");
+        s.run("card other card.json");
+        answer_in_the_file(s);
+        thread::sleep(Duration::from_secs(1));
+        let report = command("insights --json")["clarifications"].clone();
+        assert_eq!(report["assessed"], 20, "{report}");
+        assert_eq!(report["positive"], 2);
+        assert_eq!(report["unknown"], 1);
+        assert_eq!(report["reasons"]["background"], 2);
+        for side in ["before", "after"] {
+            assert_eq!(report["comparisons"][0][side]["assessed"], 10, "{report}");
+            assert_eq!(report["comparisons"][0][side]["same_reason"], 1);
+        }
+        assert!(!report.to_string().contains("release"));
+        assert!(!report.to_string().contains("offline"));
+        assert_eq!(report["comparisons"][0]["language"], 1);
+        assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+        assert!(report["comparisons"][0]["percentage_points"].is_null());
+        let file = the_card(s).0;
+        write(&file, "bad data");
+        let damaged = s.run("insights --json");
+        assert!(
+            damaged.contains("cannot verify the retained cards")
+                && !damaged.contains("\"clarifications\""),
+            "{damaged}"
+        );
+    });
+}

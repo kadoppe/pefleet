@@ -257,4 +257,6 @@ Do not take these as examples.
 
 ### Conditions on cards
 
+For explanations, the command in `card/clarification.rs` accepts operator labels and selects fixed writing checks. The orchestrator in `cards.rs` associates applied inbox verdicts and worker replies with the card. Kernel `card_times/clarification.rs` validates categories and groups decision observations for insights. None of these observations are queue events.
+
 Kernel `cards/until.rs` parses the condition, binds the target and classifies observed facts. Orchestrator `cards.rs` supplies snapshots, `facts.rs` checks work and `follow.rs` polls outside locks. The extension owns repository validation, PR queries and private review metadata. Commands consume the classification. The wait cursor remembers which transition was announced. Kernel `card_times.rs` intersects samples with the report period and supplies park intervals to insights.
