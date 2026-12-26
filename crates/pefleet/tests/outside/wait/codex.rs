@@ -8,6 +8,86 @@ use std::sync::mpsc::{self, Receiver};
 
 const OWNER: &str = "00000000-0000-4000-8000-000000000001";
 
+#[test]
+fn readiness_keeps_listener_and_local_receipt_separate_from_wake() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let command = format!(
+            "monitor status --json '{}'",
+            s.home().canonicalize().unwrap().display()
+        );
+        let status = || serde_json::from_str::<Value>(&s.run(&command)).unwrap();
+        s.run("monitor off");
+        assert_eq!(status()["monitoring"], "off");
+        s.run("monitor on");
+        assert_eq!(status()["listener"], "absent");
+        assert!(!s.home().join("monitor-binding.json").exists());
+        s.refused("monitor status --json /");
+        let ordinary = s.wait_in_background();
+        s.wait_until("ordinary", || status()["listener"] == "ordinary");
+        drop(ordinary);
+        let (watch, _pipe) = s.unread_pipe("monitor watch");
+        s.wait_until("follow", || status()["listener"] == "follow");
+        crate::inbox::answer_in_the_file(s);
+        s.wait_until("offer", || status()["pending"]["count"] == 1);
+        let cursor = s.home().join("wait.json");
+        let before = read(&cursor);
+        let pending = status();
+        assert_eq!(pending["wake"], "unverified");
+        assert_eq!(read(&cursor), before);
+        drop(watch);
+        let batch = poll(s);
+        assert_eq!(pending["pending"]["id"], batch["batch"]);
+        let queue = s.home().join("queue.json");
+        let saved = read(&queue);
+        write(&queue, "broken");
+        s.refused(&command);
+        write(&queue, &saved);
+        assert_eq!(poll(s), batch);
+        ack(s, &batch);
+        assert_eq!(status()["collected"]["id"], batch["batch"]);
+        assert_eq!(status()["wake"], "unverified");
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+    });
+}
+
+#[test]
+fn readiness_requires_a_current_idle_turn_and_matching_receipt() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        for change in [
+            "thread",
+            "timeout",
+            "attachment",
+            "receipt",
+            "renew",
+            "epoch",
+            "queue",
+        ] {
+            let mut host = Host::start(s, "inspect");
+            host.hear("idle");
+            if change == "thread" {
+                crate::inbox::answer_in_the_file(s);
+            } else {
+                correct(s, "Why?");
+            }
+            let id = host.hear("wake");
+            host.say("answer");
+            host.hear("chat");
+            host.say("finish");
+            assert_eq!(host.hear("confirmed"), id);
+            host.say(change);
+            let expected = match change {
+                "thread" | "queue" => "unavailable",
+                "timeout" => "timeout",
+                _ => "stale",
+            };
+            assert_eq!(host.hear("readiness"), expected);
+            host.hear("stopped");
+        }
+    });
+}
+
 fn gate(s: &mut Scene) {
     goal_at_gate(s);
     s.set("CODEX_THREAD_ID", OWNER);

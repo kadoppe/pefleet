@@ -51,6 +51,7 @@ class Watch:
         self.tools = asyncio.Lock()
         self.done = asyncio.Event()
         self.renewing = False
+        self.proof = None
 
     def check(self):
         require(self.host.attached is self.attachment and self.host.thread == self.thread,
@@ -96,6 +97,64 @@ class Watch:
         state = thread["status"]["type"]
         require(state in ("idle", "active"), "Original chat unavailable")
         return state
+
+    async def readiness(self, timeout=10):
+        """Observe an existing watch without starting a turn or taking work."""
+        report = dict(access="unknown", listener="unknown", monitoring="unknown",
+                      pending=None, collected=None,
+                      next="Check pefleet monitor status and pefleet inbox --here "
+                           "in the original chat. Preserve pending work.")
+        proof = self.proof
+
+        def result(wake, reason):
+            if wake != "verified" and self.proof is proof:
+                self.proof = None
+            return dict(report, wake=wake, reason=reason)
+
+        async def observe():
+            sample = json.loads(await self.command("status", "--json", self.state))
+            monitoring = sample["monitoring"]
+            pending = sample["pending"]
+            receipt = sample["collected"]
+            require(sample["version"] == 1 and sample["state"] == str(self.state)
+                    and monitoring in ("off", "ready", "missing", "alerted")
+                    and sample["wake"] == "unverified"
+                    and sample["listener"] in ("ordinary", "follow", "absent", "unknown")
+                    and sample["scan"] in ("none", "recent", "stale")
+                    and (pending is None or pending["count"] > 0)
+                    and (receipt is None or (receipt["at"] >= 0 and
+                         re.fullmatch("[0-9a-f]{32}", receipt["id"]))),
+                    "Incomplete queue evidence")
+            report.update(access="readable", listener=sample["listener"],
+                          monitoring=monitoring, collected=receipt,
+                          pending=0 if pending is None else pending["count"])
+            if monitoring == "off":
+                report["next"] = "Leave monitoring off."
+                return result("off", "Monitoring is off")
+            if self.epoch and sample["epoch"] != self.epoch:
+                return result("stale", "Monitoring changed")
+            await self.status()
+            if not self.confirmed or pending or self.phase not in ("completed", "listening"):
+                return result("unverified", "No completed delivery for the current work")
+            if not (proof and proof is self.proof and proof == (self.child, self.confirmed)
+                    and self.epoch and self.task and not self.task.done()
+                    and not self.renewing and self.child.returncode is None
+                    and sample["listener"] == "follow" and sample["scan"] == "recent"
+                    and receipt and receipt["id"] == self.confirmed[2]):
+                return result("stale", "Watch or receipt no longer matches")
+            report["next"] = "Keep the original watch open. Check notifications separately."
+            return result("verified", "This chat collected the matching idle delivery")
+
+        if self.host.attached is not self.attachment or self.phase == "closed":
+            return result("stale" if self.confirmed else "unavailable", "Watch detached or closed")
+        try:
+            return await asyncio.wait_for(observe(), timeout)
+        except asyncio.TimeoutError:
+            return result("timeout", "Readiness check timed out")
+        except Exception:
+            if report["access"] == "unknown":
+                report["access"] = "unavailable"
+            return result("unavailable", "Check the original thread, launcher and queue access")
 
     async def arm(self):
         async with self.host.dispatch:
@@ -158,6 +217,7 @@ class Watch:
                 if await self.status() == "idle" and self.host.ready:
                     await self.pending()
                     if self.host.ready:
+                        self.dispatched_child = self.child
                         self.phase = "starting"
                         result = await asyncio.wait_for(self.host.request("turn/start", {
                             "threadId": self.thread,
@@ -213,6 +273,7 @@ class Watch:
         if self.turn and (thread, turn) == (self.thread, self.turn):
             if self.phase == "finished" and status == "completed":
                 self.confirmed = (thread, turn, self.batch)
+                self.proof = (self.dispatched_child, self.confirmed)
                 self.phase = "completed"
             self.done.set()
 

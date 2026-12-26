@@ -1285,6 +1285,21 @@ On error or task exit, report `watch.error`, the last confirmed batch and any pe
 3. Match that conversation's complete answer event, successful card read and batch ID to `Last collected`. Check the gate stayed shut. A receipt records an ID, without authenticating who sent it. If you had to prompt the operator, record foreground recovery only.
 4. Repeat after handle expiry or disconnect before receipt. If testing an approved restart, leave the gate batch pending, write a later reply and restart the compatible daemon. Verify the same ID and contents on replay, a single gate action within existing authority and one collection of the later reply. Check the final receipt and outstanding work. Turn monitoring off, cancel the scheduled check and verify a further reply stays silent and available.
 
+### Checking idle delivery
+
+A listener can outlive a bounded wait in the chat. In ordinary Codex CLI plan to return after a notification. A scheduled check can have different access. Run `pefleet monitor status --json STATE` in the actual host with the original absolute canonical queue directory in place of STATE. This reads the queue and existing monitor files without arming a listener or acknowledging anything. If help lacks the command, use the manual checks above.
+
+A successful local read can look like this (illustrative, before a first batch).
+
+```json
+{"version":1,"state":"/work/demo/.pefleet","monitoring":"ready","epoch":null,"listener":"follow","scan":"recent","pending":null,"collected":null,"wake":"unverified"}
+```
+
+- Keep the result local. The epoch is the existing binding while on or null. Monitoring is off, ready, missing or alerted. The listener can be absent, ordinary, follow or unknown. Scan is none, recent or stale.
+- Pending gives the batch id and event count, collected gives the id and time (at, in Unix seconds). Null means no such record. Replies can still be waiting. On command failure treat work as unknown.
+- The CLI always reports unverified. In the local Codex app-server integration above, show the result of `await watch.readiness()` in the owning client after the completed callback and before relying on the watch. This checks the queue and original thread within ten seconds. It never starts a turn. Only verified means that this attachment and watch delivered a batch to an idle turn that collected it and completed, the ID matches Last collected, the follow scan is recent and no later offer is pending. Check the reported collection time. This says nothing about future delivery or what the operator did with a reply.
+- On off leave monitoring off. On unverified, stale, unavailable or timeout, follow [foreground recovery](#catching-up-in-codex). Report the reason, pending count or unknown and the next action. Replace the attachment on host changes. After renewal, handover or loss of evidence wait for another authorized delivery. A quiet queue may stay unverified indefinitely. Ask separately before the live trial above, including its time limit and cost. Never use a pending user event as a test.
+
 ### Collecting batches
 
 If a goal parks and two more reach gates while you handle it, one `pefleet wait --follow --json` can deliver both batches. Use this with **one trusted host** that reads complete lines from a dedicated stdout pipe and wakes the operator. The child sets its pipe to nonblocking mode. Keep stderr separate. Stop old waits first and restart an older daemon. Run `pefleet monitor on` and check `pefleet monitor status`. Do not mix versions. Only a running daemon checks for gaps.

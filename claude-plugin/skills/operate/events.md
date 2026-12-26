@@ -11,6 +11,8 @@ After relaying a reply or answering the person and on authorized return, follow 
 
 ## Continuous monitoring
 
+Before claiming idle delivery, if `pefleet help` lists `pefleet monitor status --json STATE`, run it with the original canonical STATE from the selected host. Keep the epoch private. Report local access, listener and wake separately. CLI evidence alone leaves wake unverified. For an integrated Codex app-server client use its existing Watch.readiness() report after completion. Require verified for that watch and queue. On older hosts follow the idle event and receipt checks below. Report unknown work on access failure. Never acknowledge work to test delivery. Obtain separate approval before any live trial or paid turn.
+
 Here `pefleet` means the original trusted queue launcher. Keep its absolute path, executable override, working directory, queue environment and STATE across turns and scheduled checks. Verify `--version`, `help` and `check` there. Never switch to a PATH copy for watch, follow, pending, ack, inbox or cards. Never copy secrets into a task. If the launch context is unavailable or changes unexpectedly, stop and report it.
 
 If status shows a daemon reader, compare it with the client. Different versions can work. On a refused batch or an incompatible pending batch, report the gap, preserve wait.json and coordinate a compatible update and restart with the owner. Reopen the inbox with that launcher. Verify STATE and status, recover any original batch once and check for later replies. Never clear the cursor, launch a competing wait or retry a persistent failure in a loop.
