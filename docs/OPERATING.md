@@ -602,6 +602,25 @@ A person returning to a project should be able to decide from the card alone. Pu
 
 For a simple choice, a short line per field is enough. Give exact commands and limits after the decision in `decide` if they define what is allowed. Put links and files in `more`. The card can point to longer evidence. Keep the reason for deciding on the card itself. Read the action labels in the inbox. For example, `y` may open a required review first. Rejecting at a gate can send work back, while leaving it unanswered keeps it waiting.
 
+**Writing in the reader's language.** The worker request and the [operate skill](../claude-plugin/skills/operate/cards.md) give the same advice without project rules. Lead with what approval changes here and what remains unresolved, especially if the reader's app cannot do it. Use the request or observed events and their effects. Leave out examples when the facts suffice. Never make up dialogue or history or repeat an illustration the reader rejected. Localize the prose and check every product name, command, subcommand, feature name and UI label against the original after each edit, including capitalization.
+
+**Hypothetical Japanese edit.** Both drafts are shown in English. When writing them in Japanese, translate the prose and keep the names and labels below exactly as displayed. Assume monitoring is off, a goal is unfinished, the daemon is running and desktop notifications work.
+
+**Before**
+
+> Enable monitoring for Codex CLI? After saving your reply about Planned intake in inbox, check Last collected in pefleet monitor status.
+
+**After**
+> Should pefleet warn you when monitoring lapses in Codex CLI? We haven't verified that an idle Codex CLI session will wake to read your reply.
+>
+> The operator asked in inbox whether to investigate why Planned intake skipped an issue. You saved your reply. Back in the original conversation, the operator reads your reply and checks the latest report if you requested an investigation.
+>
+> A yes here authorizes only pefleet monitor on. While work remains unfinished, pefleet warns you if the gap persists. Return to the conversation when warned. If you decline, you need to check regularly yourself. I recommend enabling warnings to reduce the chance of missing a gap.
+>
+> In pefleet monitor status, Last collected shows the last acknowledged batch ID and time or none confirmed. It cannot tell you whether the operator read your reply or investigated the issue.
+
+For this standalone question the operator reads the saved reply with a successful `pefleet card --take NAME`. [Collecting a batch](#collecting-batches) is separate. Neither step performs the investigation. [Gate verdicts](#yes-and-no-at-a-gate) follow their own rules.
+
 **Two examples of questions outside a gate.** The situations are fictional.
 
 Before — “Select fixes? Two fixes conflict. Proceed?”
@@ -703,7 +722,7 @@ CARD
 - **The request names the path of pefleet if the name could lead to another one,** as in `/path/to/pefleet card --goal search`. An older version may not understand what the request asks for. The name alone is used only if every `pefleet` in the `PATH` of pefleet itself is the one that writes the request. Workers can have another `PATH`, and [`doctor`](REFERENCE.md#check-or-doctor) sees only its own. If yours get one with another pefleet that the daemon does not have in its `PATH`, put that directory at the end of the `PATH` in `pefleet.conf`. Then requests name the path. If yours get none, put pefleet into their `PATH`.
 - **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, one that was started by a pefleet at another path, if the request names the path, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` or a pefleet with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
-- **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
+- **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. Update both pefleet and the operate skill for new writing instructions. They do not rewrite saved cards. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
 - If you have [a checker for the text of cards](#a-checker-for-the-text-of-cards), it can refuse one. `--as-is` stores the card without it.
 - **A program that asks** has to say so with `--to`, and can let its question end with a goal. See [Asking a person](EXTENSIONS.md#asking-a-person).
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no open `inbox` can take an answer to this card, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
@@ -1198,11 +1217,17 @@ If a person answers a card between turns, the operator who wrote it should hear 
 
 If you write a reply after a wait ends, there may be **no offered batch** yet. Check `pefleet monitor status`. `Untaken card replies` counts replies the operator has yet to read. **Unresolved operator replies** also includes replies already read on open questions and at the current stop. Both counts cover visible cards in this queue and exclude programs. A zero cannot rule out unreadable cards.
 
-For example, if you ask “Why?” and the operator stops after taking your reply, the batch can be collected and the untaken count zero. In the original conversation, check `pefleet inbox --here` for the operator's next move. Check what happened before trying anything again. Only a successful [take](#reading-an-answer) gives the operator your answer. A later correction takes precedence. If an action fails, leave the reply open until the operator reports the failure or asks for a new decision.
+If the operator stops after taking your reply but before acting, the batch can be collected and the untaken count zero. In the original conversation, check `pefleet inbox --here` for the operator's next move. Check what happened before trying anything again. Only a successful [take](#reading-an-answer) gives the operator your answer. A later correction takes precedence. If an action fails, leave the reply open until the operator reports the failure or asks for a new decision.
 
 Closing or replacing the card ends that handoff. A taken reply at a gate or park also leaves the count when the goal moves past that stop. A continuation can change the request before it reaches the worker. During launch or after another park, if no later start is clear, check delivery before trying again. An unread reply can still need attention after a move, but cannot authorize action at a different stop. Cleanup can remove an unread reply to a previous stop once the reply is over 30 days old. A goal card ends when the goal finishes or leaves the queue. An action outside pefleet can succeed without leaving any of these records.
 
 **Rollout.** Use the queue's actual launcher for every command here. Check its executable override and default path, then compare its `--version`, `help` and `check` (STATE) with the listener's. A different copy on PATH can mislead you. Version 0.20.0 already has follow, watch, pending and ack. Missing commands call for an update first. A running daemon, inbox or listener can still use the previous version. With the owner, preserve pending work, stop old waits, update the selected copy and operate skill, reopen the inbox and restart an older daemon if needed. Keep one operator. Check the [notification route](#when-a-goal-waits-for-a-person) from the inbox environment too.
+
+**If a batch cannot be saved.** For example, a 0.22.0 daemon cannot read the gate conditions that a 0.23.0 listener can put in a pending batch. Check `monitor status` with the same launcher. Compare the client and the running reader. A different version can work. A reader without verified `next-conditions` support can still read ordinary version 1 batches. If an offer needs the missing feature, the updated listener exits before publishing it. Report the gap. Replacing the installed file leaves running processes unchanged.
+
+1. Keep `wait.json` in place. Stop only your own listener. Check for an existing pending ID with a capable client. Never reset the cursor or fall back to an ordinary wait.
+2. With the owner's agreement align the launcher, daemon, listener and inbox. Stop the old daemon before changing formats and start the compatible one before reconnecting. An old daemon started later cannot enforce this check. Avoid downgrading even after collection, since an old writer can forget which changes it already announced.
+3. Check STATE and status again. Recover any pending batch in the original conversation as described under [Collecting batches](#collecting-batches). Use the same launcher for `monitor pending`, `monitor ack`, `inbox --here` and card commands. Reconcile previous actions before acting, then poll again for newer replies. Leave monitoring off if it was off.
 
 With monitoring on and no daemon detected, the updated inbox tries the usual notifier once when it saves a reply for an operator in a known queue. It uses the notification settings where you opened the inbox, even for another queue. A restarted daemon skips that reply when deciding whether to notify you.
 
@@ -1217,7 +1242,7 @@ Return to the original conversation and check `pefleet monitor status` and `pefl
 1. Record host and launcher versions, queue, original conversation and last receipt. Verify the scheduled destination and local access if used. Enable monitoring by agreement. Have that operator write a harmless question.
 2. Let the turn end at a gate with the daemon stopped. Write a distinctive harmless reply in the inbox. Check for one independent notice. Send no chat message. Record whether the original conversation collected it within the agreed interval.
 3. Match that conversation's complete answer event, successful card read and batch ID to `Last collected`. Check the gate stayed shut. A receipt records an ID, without authenticating who sent it. If you had to prompt the operator, record foreground recovery only.
-4. Repeat after handle expiry or disconnect before receipt. Check for the same pending ID on replay and a single action. Turn monitoring off, cancel the scheduled check and verify a further reply stays silent and available.
+4. Repeat after handle expiry or disconnect before receipt. If testing an approved restart, leave the gate batch pending, write a later reply and restart the compatible daemon. Verify the same ID and contents on replay, a single gate action within existing authority and one collection of the later reply. Check the final receipt and outstanding work. Turn monitoring off, cancel the scheduled check and verify a further reply stays silent and available.
 
 ### Collecting batches
 

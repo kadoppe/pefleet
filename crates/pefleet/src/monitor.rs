@@ -116,10 +116,15 @@ fn load(home: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
 fn save(engine: &Engine, state: State) -> Result<(), String> {
     let mut record = json!(state);
     record["version"] = json!(1);
-    replace(engine, RECORD, &record)
+    replace(engine, RECORD, &record, None)
 }
 
-fn replace(engine: &Engine, name: &str, record: &serde_json::Value) -> Result<(), String> {
+fn replace(
+    engine: &Engine,
+    name: &str,
+    record: &serde_json::Value,
+    reader: Option<&delivery::Reader>,
+) -> Result<(), String> {
     let home = &engine.settings.home;
     let path = home.join(name);
     let failed = |error: std::io::Error| format!("cannot save {}: {error}", path.display());
@@ -144,6 +149,12 @@ fn replace(engine: &Engine, name: &str, record: &serde_json::Value) -> Result<()
     let written = writeln!(file, "{record}");
     if engine.has_lost_its_home() {
         return Err("the queue directory changed while saving monitoring state".into());
+    }
+    if let Some(reader) = reader
+        && let Err(why) = reader.verify(home)
+    {
+        let _ = fs::remove_file(&temp);
+        return Err(why);
     }
     written
         .and_then(|()| fs::rename(&temp, path.as_path()))
