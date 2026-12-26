@@ -15,7 +15,7 @@ use std::path::Path;
 pub const FILE: Setting = ("PEFLEET_PRIVATE_HISTORY_FILE", "");
 const LIMIT: u64 = 1024 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     version: u8,
@@ -148,7 +148,7 @@ impl Scan<'_> {
         Ok(())
     }
 
-    fn commit(&self, git: &Git) -> Result<(), End> {
+    fn commit(&self, git: &Git, parents_seen: &mut HashSet<String>) -> Result<(), End> {
         let raw = git
             .inspect(&["cat-file", "commit", self.id])
             .ok_or_else(scan_error)?;
@@ -157,14 +157,16 @@ impl Scan<'_> {
             .position(|w| w == b"\n\n")
             .ok_or_else(scan_error)?;
         let mut headers = raw[..split].split(|b| *b == b'\n');
-        object(
+        let tree = object(
             headers.next().and_then(|h| h.strip_prefix(b"tree ")),
             self.id,
         )?;
         let mut parents = Vec::new();
         for h in headers {
             if h.starts_with(b"parent") {
-                parents.push(object(h.strip_prefix(b"parent "), self.id)?);
+                let parent = object(h.strip_prefix(b"parent "), self.id)?;
+                parents_seen.insert(parent.to_owned());
+                parents.push(parent);
             }
         }
         for (i, line) in raw[split + 2..].split(|b| *b == b'\n').enumerate() {
@@ -201,7 +203,24 @@ impl Scan<'_> {
                     "--",
                 ])
                 .ok_or_else(scan_error)?;
-            patch::inspect(self, &diff)?;
+            if diff.is_empty() {
+                // A successful command with no records is only evidence of
+                // an empty change when the trees agree independently.
+                let unchanged = if parent == "--root" {
+                    git.inspect(&["ls-tree", tree])
+                        .is_some_and(|out| out.is_empty())
+                } else {
+                    let previous = git
+                        .inspect(&["rev-parse", "--verify", &format!("{parent}^{{tree}}")])
+                        .ok_or_else(scan_error)?;
+                    previous.strip_suffix(b"\n") == Some(tree.as_bytes())
+                };
+                if !unchanged {
+                    return Err(scan_error());
+                }
+            } else {
+                patch::inspect(self, &diff)?;
+            }
         }
         Ok(())
     }
@@ -262,13 +281,21 @@ fn range(git: &Git, world: &World) -> Option<(String, String)> {
 }
 
 pub fn check(world: &World) -> Result<Answer, End> {
-    let policy=Policy::read(Path::new(&world.setting(FILE.0))).ok_or_else(||End::Broken("Invalid private history configuration. Check PEFLEET_PRIVATE_HISTORY_FILE, ownership, permissions and JSON.".into()))?;
+    let path = world.setting(FILE.0);
+    let configuration = || {
+        End::Broken(
+            "Invalid or changed private history configuration. Check PEFLEET_PRIVATE_HISTORY_FILE, \
+             ownership, permissions and JSON.".into(),
+        )
+    };
+    let policy = Policy::read(Path::new(&path)).ok_or_else(configuration)?;
     let git = Git::private_history(world).map_err(|_| range_error())?;
     let (base, head) = range(&git, world).ok_or_else(range_error)?;
     let list = git
         .inspect(&["rev-list", "--topo-order", &head, &format!("^{base}"), "--"])
         .ok_or_else(range_error)?;
     let mut seen = HashSet::new();
+    let mut parents = HashSet::new();
     for row in list.split_inclusive(|b| *b == b'\n') {
         let id = object(row.strip_suffix(b"\n"), &head)?;
         if id == base || !seen.insert(id) {
@@ -278,7 +305,18 @@ pub fn check(world: &World) -> Result<Answer, End> {
             policy: &policy,
             id,
         }
-        .commit(&git)?;
+        .commit(&git, &mut parents)?;
+    }
+    // A list cut short at a complete record still contains the tip.
+    // Every omitted parent must already be reachable from the base.
+    for parent in parents {
+        if parent != base && !seen.contains(parent.as_str()) {
+            git.inspect(&["merge-base", "--is-ancestor", &parent, &base])
+                .ok_or_else(range_error)?;
+        }
+    }
+    if Policy::read(Path::new(&path)).as_ref() != Some(&policy) {
+        return Err(configuration());
     }
     if (base == head && !seen.is_empty())
         || (base != head && !seen.contains(head.as_str()))

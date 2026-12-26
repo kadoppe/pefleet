@@ -226,3 +226,56 @@ PATH="$ORIGINAL_PATH" exec git "$@"
     fs::remove_file(g.repo().join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
     check(&g, 1, "history");
 }
+
+#[test]
+fn a_type_change_checks_the_new_contents() {
+    let g = goal();
+    let file = g.worktree().join("one.txt");
+    fs::remove_file(&file).unwrap();
+    symlink("safe", &file).unwrap();
+    g.git_in("a", &["commit", "-am", "link"]);
+    check(&g, 0, "");
+    fs::remove_file(&file).unwrap();
+    fs::write(file, WORD).unwrap();
+    g.git_in("a", &["commit", "-am", "regular"]);
+    check(&g, 20, "added");
+}
+
+#[test]
+fn successful_git_output_can_still_be_incomplete() {
+    let mut g = goal();
+    let stub = g.path("bin/git");
+    let path = std::env::var("PATH").unwrap();
+    g.set
+        .push(("PATH", format!("{}:{path}", g.path("bin").display())));
+    g.set.push(("ORIGINAL_PATH", path));
+    let tip = g.tip("pefleet/a");
+    for (command, output) in [("diff-tree", ""), ("rev-list", tip.as_str())] {
+        fs::write(
+            &stub,
+            format!(
+                r#"#!/bin/sh
+case " $* " in
+  *" {command} "*) if test -n '{output}'; then echo '{output}'; fi; exit 0 ;;
+esac
+PATH="$ORIGINAL_PATH" exec git "$@"
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        check(&g, 1, "history");
+    }
+    // A policy edited during inspection cannot approve the old result.
+    fs::write(
+        &stub,
+        r#"#!/bin/sh
+case " $* " in
+  *" diff-tree "*) echo '{}' > "$PEFLEET_PRIVATE_HISTORY_FILE" ;;
+esac
+PATH="$ORIGINAL_PATH" exec git "$@"
+"#,
+    )
+    .unwrap();
+    check(&g, 1, "configuration");
+}

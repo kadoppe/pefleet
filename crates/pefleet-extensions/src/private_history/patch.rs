@@ -26,6 +26,7 @@ fn span(bytes: &[u8], sign: u8) -> Result<(usize, usize), End> {
 struct File<'a> {
     path: &'a [u8],
     gitlink: bool,
+    type_change: bool,
     counts: Option<(usize, usize)>,
 }
 
@@ -37,9 +38,6 @@ fn field<'a>(input: &mut &'a [u8]) -> Result<&'a [u8], End> {
 }
 
 pub(super) fn inspect(scan: &Scan<'_>, mut input: &[u8]) -> Result<(), End> {
-    if input.is_empty() {
-        return Ok(());
-    }
     let mut files = Vec::new();
     while input.starts_with(b":") {
         let meta = field(&mut input)?;
@@ -55,7 +53,8 @@ pub(super) fn inspect(scan: &Scan<'_>, mut input: &[u8]) -> Result<(), End> {
         }
         object(words.next(), scan.id)?;
         object(words.next(), scan.id)?;
-        if !matches!(words.next(), Some(b"A" | b"M" | b"D")) || words.next().is_some() {
+        let status = words.next();
+        if !matches!(status, Some(b"A" | b"M" | b"D" | b"T")) || words.next().is_some() {
             return Err(scan_error());
         }
         let path = field(&mut input)?;
@@ -65,7 +64,8 @@ pub(super) fn inspect(scan: &Scan<'_>, mut input: &[u8]) -> Result<(), End> {
         scan.record(Some(path), None, path)?;
         files.push(File {
             path,
-            gitlink: modes.contains(&Some(&b"160000"[..])),
+            gitlink: modes[1] == Some(b"160000"),
+            type_change: status == Some(b"T"),
             counts: None,
         });
     }
@@ -86,68 +86,74 @@ pub(super) fn inspect(scan: &Scan<'_>, mut input: &[u8]) -> Result<(), End> {
     }
     let mut lines = input[..input.len() - 1].split(|b| *b == b'\n').peekable();
     for f in files {
-        if !lines.next().is_some_and(|l| l.starts_with(b"diff --git ")) {
-            return Err(scan_error());
-        }
+        // A type change has one raw path and one numstat, but Git shows
+        // separate deletion and creation patches, each with its own headers.
         let (mut added, mut deleted) = (0, 0);
-        let mut in_patch = false;
-        while let Some(&line) = lines.peek() {
-            if line.starts_with(b"diff --git ") {
-                break;
-            }
-            lines.next();
-            if !line.starts_with(b"@@ ") {
-                if in_patch
-                    || ![
-                        b"index ".as_slice(),
-                        b"--- ",
-                        b"+++ ",
-                        b"new file mode ",
-                        b"deleted file mode ",
-                        b"old mode ",
-                        b"new mode ",
-                    ]
-                    .iter()
-                    .any(|p| line.starts_with(p))
-                {
-                    return Err(scan_error());
-                }
-                continue;
-            }
-            in_patch = true;
-            let mut words = line[3..].split(|b| *b == b' ');
-            let (_, mut old) = span(words.next().ok_or_else(scan_error)?, b'-')?;
-            let (mut row, mut new) = span(words.next().ok_or_else(scan_error)?, b'+')?;
-            if words.next() != Some(b"@@") || old == 0 && new == 0 {
+        let mut any_hunk = false;
+        for _ in 0..=usize::from(f.type_change) {
+            if !lines.next().is_some_and(|l| l.starts_with(b"diff --git ")) {
                 return Err(scan_error());
             }
-            while old > 0 || new > 0 {
-                let data = lines.next().ok_or_else(scan_error)?;
-                match data.first() {
-                    Some(b'+') if new > 0 => {
-                        if !f.gitlink {
-                            scan.record(Some(f.path), Some(row), &data[1..])?;
-                        }
-                        added += 1;
-                        new -= 1;
-                        row += 1;
-                    }
-                    Some(b'-') if old > 0 => {
-                        deleted += 1;
-                        old -= 1;
-                    }
-                    Some(b' ') if old > 0 && new > 0 => {
-                        old -= 1;
-                        new -= 1;
-                        row += 1;
-                    }
-                    _ => return Err(scan_error()),
+            let mut in_patch = false;
+            while let Some(&line) = lines.peek() {
+                if line.starts_with(b"diff --git ") {
+                    break;
                 }
-                lines.next_if(|l| l.starts_with(b"\\ "));
+                lines.next();
+                if !line.starts_with(b"@@ ") {
+                    if in_patch
+                        || ![
+                            b"index ".as_slice(),
+                            b"--- ",
+                            b"+++ ",
+                            b"new file mode ",
+                            b"deleted file mode ",
+                            b"old mode ",
+                            b"new mode ",
+                        ]
+                        .iter()
+                        .any(|p| line.starts_with(p))
+                    {
+                        return Err(scan_error());
+                    }
+                    continue;
+                }
+                in_patch = true;
+                any_hunk = true;
+                let mut words = line[3..].split(|b| *b == b' ');
+                let (_, mut old) = span(words.next().ok_or_else(scan_error)?, b'-')?;
+                let (mut row, mut new) = span(words.next().ok_or_else(scan_error)?, b'+')?;
+                if words.next() != Some(b"@@") || old == 0 && new == 0 {
+                    return Err(scan_error());
+                }
+                while old > 0 || new > 0 {
+                    let data = lines.next().ok_or_else(scan_error)?;
+                    match data.first() {
+                        Some(b'+') if new > 0 => {
+                            if !f.gitlink {
+                                scan.record(Some(f.path), Some(row), &data[1..])?;
+                            }
+                            added += 1;
+                            new -= 1;
+                            row += 1;
+                        }
+                        Some(b'-') if old > 0 => {
+                            deleted += 1;
+                            old -= 1;
+                        }
+                        Some(b' ') if old > 0 && new > 0 => {
+                            old -= 1;
+                            new -= 1;
+                            row += 1;
+                        }
+                        _ => return Err(scan_error()),
+                    }
+                    lines.next_if(|l| l.starts_with(b"\\ "));
+                }
             }
         }
         if f.counts
-            .map_or(!in_patch, |expected| (added, deleted) != expected)
+            .map_or(!any_hunk, |expected| (added, deleted) != expected)
         {
             return Err(scan_error());
         }
