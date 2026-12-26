@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pefleet_kernel::json::items;
 use pefleet_kernel::pipelines::{Composed, From, base_name, compose, has_base};
 use pefleet_kernel::problems::{problems, unknown_keys};
 use pefleet_kernel::text::visible;
@@ -192,4 +193,101 @@ pub fn told(settings: &Settings, name: &str, file: &Path, pipeline: &Pipeline) -
         )));
     }
     lines
+}
+
+/// Read the installed lists once for doctor's comparison with local lists.
+pub fn installed(settings: &Settings) -> Vec<(String, Value)> {
+    shipped(settings)
+        .into_iter()
+        .filter_map(|name| {
+            let file = settings.dir.join("pipelines").join(format!("{name}.json"));
+            let mut docs = files::documents(&file)?;
+            if docs.len() != 1 {
+                return None;
+            }
+            Some((name, docs.pop()?))
+        })
+        .collect()
+}
+
+/// A list has no record of its origin. Prefer a matching file name, then the
+/// closest set of steps. Do not guess between equally close relatives.
+pub fn possible_copy(
+    name: &str,
+    pipeline: &Pipeline,
+    installed: &[(String, Value)],
+) -> Vec<String> {
+    if pipeline.base.is_some() {
+        return Vec::new();
+    }
+    let local = items(&pipeline.steps);
+    let matching = |step: &Value| {
+        local.iter().find(|own| {
+            own["name"] == step["name"] && (own["type"] == "gate") == (step["type"] == "gate")
+        })
+    };
+    let mut candidates = Vec::new();
+    for (base, steps) in installed {
+        let steps = items(steps);
+        let common = steps.iter().filter(|step| matching(step).is_some()).count();
+        let same = name == base;
+        if common == 0 {
+            continue;
+        }
+        if !same {
+            let majority = common * 2 > steps.len().max(local.len());
+            let shared_prompt = steps.iter().any(|step| {
+                step["prompt_file"].is_string()
+                    && matching(step).is_some_and(|own| own["prompt_file"] == step["prompt_file"])
+            });
+            if common < 2 || !majority || !shared_prompt {
+                continue;
+            }
+        }
+        let distance = steps.len() + local.len() - 2 * common;
+        candidates.push(((!same, distance), base, steps));
+    }
+    candidates.sort_by_key(|entry| entry.0);
+    let Some(&(score, base, steps)) = candidates.first() else {
+        return Vec::new();
+    };
+    if candidates.get(1).is_some_and(|other| other.0 == score) {
+        return Vec::new();
+    }
+
+    let mut lines = vec![visible(&format!(
+        "{name} looks like a copy of pefleet's {base}. Compare before switching to base."
+    ))];
+    for step in steps {
+        let Some(id) = step["name"].as_str() else {
+            continue;
+        };
+        let Some(own) = matching(step) else {
+            lines.push(visible(&format!("  missing step {id}")));
+            continue;
+        };
+        for key in ["checks", "watch", "watch_checks"] {
+            let missing: Vec<_> = items(&step[key])
+                .iter()
+                .filter_map(program)
+                .filter(|run| {
+                    !items(&own[key])
+                        .iter()
+                        .filter_map(program)
+                        .any(|other| other == *run)
+                })
+                .collect();
+            if !missing.is_empty() {
+                lines.push(visible(&format!(
+                    "  {id} lacks {key}: {}",
+                    missing.join(", ")
+                )));
+            }
+        }
+    }
+    lines
+}
+
+fn program(entry: &Value) -> Option<&str> {
+    entry.as_str().or_else(|| entry["run"].as_str())
 }

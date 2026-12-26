@@ -659,6 +659,7 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
             note(step, &who);
         }
     }
+    let installed = pipelines::installed(settings);
     for (name, file, pipeline) in pipelines::own(settings) {
         let pipeline = match pipeline {
             Ok(pipeline) => pipeline,
@@ -671,6 +672,9 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
         report
             .about
             .extend(pipelines::told(settings, &name, &file, &pipeline));
+        report
+            .about
+            .extend(pipelines::possible_copy(&name, &pipeline, &installed));
         for step in items(&pipeline.steps) {
             note(step, &|found| found.pipelines.extend([name.clone()]));
         }

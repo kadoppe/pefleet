@@ -127,3 +127,42 @@ fn change_names_the_base_too() {
         assert_eq!(s.goal("a")["steps"][1]["name"], "deny");
     });
 }
+
+#[test]
+fn update_review_finds_a_renamed_copy_and_its_missing_parts() {
+    play_on_one_terminal(|s| {
+        quick_pr(s);
+        let mut copy: Value =
+            serde_json::from_str(&read(&s.shipped().join("pipelines/full-pr.json"))).unwrap();
+        copy.as_array_mut()
+            .unwrap()
+            .retain(|step| step["name"] != "decisions");
+        for step in copy.as_array_mut().unwrap() {
+            match step["name"].as_str().unwrap() {
+                "impl" => step["checks"] = json!(["mine"]),
+                "await-review" => {
+                    step["watch"] = json!(["github/ci", "github/conflicts"]);
+                    step["watch_checks"] = json!(["github/pr"]);
+                }
+                _ => {}
+            }
+        }
+        write(&s.home().join("pipelines/local.json"), &copy.to_string());
+        write(
+            &s.home().join("pipelines/other.json"),
+            r#"[{"name":"impl","prompt":"Build"}]"#,
+        );
+        let said = s.run("doctor");
+        for part in [
+            "local looks like a copy of pefleet's full-pr",
+            "missing step decisions",
+            "impl lacks checks: review/ran",
+            "await-review lacks watch: github/unpushed",
+            "await-review lacks watch_checks: split/check",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+        assert_eq!(said.matches("looks like a copy").count(), 1, "{said}");
+        assert!(!said.contains("verify lacks"), "{said}");
+    });
+}

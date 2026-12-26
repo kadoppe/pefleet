@@ -1041,3 +1041,31 @@ fn monitor_groups_unread_replies_after_the_warning_and_preserves_replay() {
         s.wait_until("another summary", || alerts() == 2);
     });
 }
+
+#[test]
+fn update_review_reaches_even_an_old_skill_once() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let wait = "wait --json --timeout-min 0";
+        s.run(wait);
+        let file = s.home().join("wait.json");
+        let mut position: Value = serde_json::from_str(&read(&file)).unwrap();
+        position["version"] = json!("0.20.0");
+        write(&file, &position.to_string());
+        let said = s.run(wait);
+        let name = format!("update-{}", env!("CARGO_PKG_VERSION").replace('.', "-"));
+        for part in [
+            "was 0.20.0",
+            "changelog",
+            "one card",
+            &name,
+            "no card",
+            "backup",
+            "preview",
+            "doctor",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+        assert!(!s.run(wait).contains(&name));
+    });
+}

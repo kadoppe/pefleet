@@ -78,7 +78,7 @@ Run one `pefleet wait` at a time. Collect background results by handle if they w
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
-- `updated`: pefleet is another version now. See [update.md](update.md).
+- `updated`: review this queue once as in [update.md](update.md). Return there for replies to update cards and when goals using deferred files end.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - `gate` is what [gate.md](gate.md) is about. `park` is what [parked.md](parked.md) is about, and so is `ready`: a parked goal meets its conditions now. `answer` and `closed` are about [cards](cards.md). `watch`: a watcher has found something that needs the person, or is broken, or the worktree of a goal at a gate is gone. Tell them which, and leave it to them whether to put the worktree back. For `github/unpushed`, read [gate.md](gate.md).
 - `paused` and `unpaused`: a person has paused a goal at its gate, or ended that. A paused goal still waits for them, but is not urgent. Mention it in your report, and do not end the pause yourself.

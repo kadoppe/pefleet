@@ -216,6 +216,8 @@ Set these in `pefleet.conf`:
 
 To add a check to a shipped pipeline, you need not copy it. A file in `$PEFLEET_HOME/pipelines/` can name one as its `base` and say only what differs. Everything else comes from the pefleet that is installed, so the next release brings its new steps, watchers and repairs to this pipeline too. A copy keeps what it had.
 
+`pefleet doctor` points out possible copies in that directory and lists missing steps (including gates), checks, watchers and `watch_checks` by name. This is advice. A copy can omit a step on purpose. Check options such as `on_fail` and the order yourself. The comparison prefers the same pipeline name with a shared step. For a renamed copy it looks for a majority of steps in common in both lists (same name and gate or work), at least two, with a shared prompt file. It picks the fewest unmatched steps and skips ties. A heavily rewritten copy can escape notice.
+
 ```json
 {
   "base": "quick-pr",

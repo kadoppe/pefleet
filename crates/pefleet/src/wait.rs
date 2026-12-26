@@ -305,9 +305,13 @@ fn name_notes(engine: &Engine, json: bool) {
 fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
     let settings = &engine.settings;
     let how = settings.skills_update();
+    let card = format!("update-{}", OURS.replace('.', "-"));
     let before = before.unwrap_or("an older version");
     let mut text = format!(
         "pefleet is {OURS} now, and was {before} at the last call. If this session uses its skills, they may be older, because they are updated separately. Then ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
+    );
+    text += &format!(
+        ". On an upgrade, before reloading, review this queue once. Check pefleet card --state {card} first and never repeat a proposal. Compare the changelog after the previous version through {OURS} and matching docs with local pipelines, rules, prompts, extensions, scripts, settings and operator notes. If the range is unknown, do not guess. Propose what to remove, shorten or keep and why on one card named {card}, or no card if nothing fits. Name goals still using files and offer cleanup separately when use ends. Only after a yes to the specific edits, recheck uses, make a backup and show pefleet preview and pefleet doctor before and after"
     );
     if daemon::running(&settings.home).is_some() {
         let (stop, start) = (settings.command("stop"), settings.command("start"));
