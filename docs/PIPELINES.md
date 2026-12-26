@@ -120,6 +120,10 @@ If a worker is only reminded that it has stopped, it gets a short text of peflee
 | `suite` | `{{state}}/suite.md`, and the tested commit in `{{state}}/tested` | `done_when`, `suite/ran`, `trunk/land`, and the step `land` | The step is not complete, or the check sends the worker back |
 | `land` | `{{target}}` is merged into the branch, and after a change `tested` is written again | `trunk/merged`, `suite/ran`, `trunk/land` | The check sends the worker back |
 
+**An independent review in `impl`.** The shipped prompt asks the worker to give a fresh reviewer the purpose, the changes to look at and only the limits that apply. These include the sandbox, what to leave alone, what you approved, which tests may run and whose processes may be stopped. The reviewer should consider concurrent edits, interruptions and missing or late replies where they could affect the change.
+
+The worker's tool decides what context the reviewer inherits. pefleet cannot guarantee isolation. The worker must keep private material out of the request and respect any rule against delegation. If the worker cannot get a required independent review safely, it should ask you for a decision. Its own review cannot replace that review. `review/ran` checks the transcript for an agent call. It cannot tell what instructions the reviewer got or whether it replied.
+
 ### Prompt files and rules
 
 A prompt file is read when the step starts, so an edit of your own files applies to the next request without restarting the daemon. [Shipped ones](INSTALL.md#updating) are read when the daemon starts. It can contain these placeholders:

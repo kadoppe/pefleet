@@ -47,7 +47,7 @@ pub fn ran(world: &World) -> Result<Answer, End> {
         false => "the Agent tool",
     };
     Ok(Answer::Fix(format!(
-        "No {kind}agent has reviewed your changes in this step. Start {start} with {tool} to review them, address its findings, and commit."
+        "No {kind}agent has reviewed your changes in this step. Only if delegation is allowed, start {start} with {tool} in a fresh context. Ask for independent findings only. Give the purpose, diff range and applicable limits from the original request and repository on sandbox use, protected resources, approvals and tests. Tell it to stop only a process it started by its recorded PID and never use broad kills. Grant no new permissions. Share no private history, credentials or raw queue records. Where relevant, ask about concurrent edits, interruption and dependencies that are unavailable, time out or never answer. If you cannot get this review safely, ask for a human decision. Address the findings yourself and commit."
     )))
 }
 

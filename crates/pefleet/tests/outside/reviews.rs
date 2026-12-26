@@ -71,6 +71,25 @@ fn reviewing(s: &mut Scene) {
     );
 }
 
+#[test]
+fn the_review_request_checks_failure_paths_without_delegating() {
+    play_on_one_terminal(|s| {
+        reviewing(s);
+        let request = s.last_request("pr-1");
+        for part in [
+            "concurrent edits",
+            "interruption",
+            "unavailable, times out or never answers",
+            "run nothing from it",
+            "write nothing on GitHub",
+        ] {
+            assert!(request.contains(part), "missing {part}");
+        }
+        assert!(!request.contains("subagent"));
+        assert!(!request.contains("spawn_agent"));
+    });
+}
+
 /// The newest commit of the pull request at GitHub
 fn newest(s: &Scene, commit: &str) {
     let pull = json!([{"url": URL, "title": "Their title", "body": "Their text", "state": "OPEN",

@@ -60,6 +60,69 @@ fn the_worker_gets_shell_guidance_without_permission_to_bypass_checks() {
     });
 }
 
+#[test]
+fn the_review_request_carries_the_limits_of_the_step() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.run("add a 'Build the search' --pipeline quick-trunk");
+        s.behave("a", "working");
+        // Before the worktree exists, preview leaves the base unresolved.
+        let base = s.tip("main");
+        let preview = s.run("preview a").replace("{{base}}", base.trim());
+        s.run("tick");
+        assert_eq!(sent(&preview), got(s, "a"));
+        let request = s.last_request("a");
+        let (step, _) = request.split_once("--- Ground rules").unwrap();
+        has(step, &format!("changes since `{}`", base.trim()));
+        for part in [
+            "fresh subagent",
+            "purpose of the change",
+            "keep your opinion to yourself",
+            "findings only",
+            "sandbox and stand-ins",
+            "protected resources",
+            "scope of approval",
+            "which tests",
+            "Stop only a process you started",
+            "recorded PID",
+            "Never use broad commands such as pkill or killall",
+            "no new permissions",
+            "private notes, credentials, tokens or raw queue records",
+            "concurrent edits",
+            "interruption",
+            "unavailable, times out or never answers",
+            "Address the findings yourself and commit",
+        ] {
+            has(step, part);
+        }
+        let full = s.run("preview --pipeline full-pr --step impl");
+        has(&full, "findings only");
+    });
+}
+
+#[test]
+fn the_review_request_respects_a_rule_against_delegation() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let rule = "Do not delegate. Run only the smoke test.";
+        write(&s.home().join("rules/impl.md"), rule);
+        s.run("add a 'Build the search' --pipeline quick-trunk");
+        s.behave("a", "working");
+        s.run("tick");
+        let request = s.last_request("a");
+        let (step, rules) = request.split_once("--- Rules ---").unwrap();
+        has(rules, rule);
+        assert!(!step.contains(rule));
+        has(step, "Only if delegation is allowed");
+        has(step, "start nobody");
+        has(step, "review the changes yourself");
+        has(
+            step,
+            "If independent review is required, ask for a human decision",
+        );
+    });
+}
+
 /// Everything in a directory, with the content of the files
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut all = BTreeMap::new();

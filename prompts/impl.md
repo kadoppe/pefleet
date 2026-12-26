@@ -4,7 +4,11 @@ Implement the goal.
 2. If `{{state}}/segments.json` exists, the work was divided into branches before, and has come back to you. Work on `{{branch}}` only, and leave that file and the other branches in it as they are. The step `split` brings your commits there. First look at `git diff {{branch}} <last branch> --`: if the last branch has fixes that `{{branch}}` lacks, merge it into `{{branch}}`.
 3. Add tests. While you work, run the tests that your change can affect, not everything.
 4. Commit your work.
-5. Have a fresh subagent review your changes since `{{base}}`. Give it the purpose of the change, not your opinion of it. Address its findings and commit.
+5. Only if delegation is allowed, have a fresh subagent review your changes since `{{base}}`. Give it the purpose of the change and keep your opinion to yourself. Ask for findings only. Address the findings yourself and commit.
+   - For any work you delegate, use a fresh context. Pass only the task and the limits that apply from this request and the repository. Specify the sandbox and stand-ins, protected resources, scope of approval and which tests, if any, may run. If cleanup applies, tell the agent “Stop only a process you started, by its recorded PID. Never use broad commands such as pkill or killall.”
+   - Grant no new permissions, including to delegate further. Never forward the conversation, private notes, credentials, tokens or raw queue records.
+   - Where relevant, ask the reviewer what breaks and how to recover after concurrent edits or interruption, or when a dependency is unavailable, times out or never answers. In layered code, look for dependencies that point outwards.
+   - If you cannot delegate safely or lack permission, start nobody. Within the same limits, review the changes yourself and report the limitation. Neither your own review nor a missing reply counts as an independent review. If independent review is required, ask for a human decision before declaring completion in either case.
 6. Before you declare completion, run everything that the repository asks for, once. If something fails, fix it, repeat what failed, then run the whole once more, and commit.
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough. Do not repeat or measure anything that nobody will decide on.
