@@ -273,7 +273,15 @@ pub fn deliver_to(
     mut record: Option<&mut dyn FnMut() -> Arrival>,
     tell: Tell,
 ) -> Delivery {
-    let delivery = attempts(terminal, worker, text, pace, go_on, &mut record, tell);
+    let delivery = attempts(
+        terminal,
+        worker,
+        text,
+        pace,
+        Request::Ordinary(go_on),
+        &mut record,
+        tell,
+    );
     if matches!(delivery, Delivery::NotRecorded { .. }) {
         let screen = terminal.read(worker).unwrap_or_default();
         let lines: Vec<&str> = screen
@@ -290,6 +298,33 @@ pub fn deliver_to(
     delivery
 }
 
+/// The worker already has a request. Its current activity says nothing about this addition,
+/// and repeating it after an uncertain delivery could give it the same work twice.
+pub fn add_instructions(
+    terminal: &dyn Terminal,
+    worker: &Worker,
+    text: &str,
+    pace: &Pace,
+    go_on: &mut dyn FnMut() -> bool,
+    mut record: Option<&mut dyn FnMut() -> Arrival>,
+    tell: Tell,
+) -> Delivery {
+    attempts(
+        terminal,
+        worker,
+        text,
+        pace,
+        Request::Addition(go_on),
+        &mut record,
+        tell,
+    )
+}
+
+enum Request<'a> {
+    Ordinary(&'a mut dyn FnMut() -> bool),
+    Addition(&'a mut dyn FnMut() -> bool),
+}
+
 /// How many lines of the screen a person sees when a request is not in the record
 const SCREEN_LINES: usize = 5;
 
@@ -298,7 +333,7 @@ fn attempts(
     worker: &Worker,
     text: &str,
     pace: &Pace,
-    go_on: &mut dyn FnMut() -> bool,
+    mut request: Request,
     record: &mut Option<&mut (dyn FnMut() -> Arrival + '_)>,
     tell: Tell,
 ) -> Delivery {
@@ -308,10 +343,20 @@ fn attempts(
     // Did the record say that the text is not there? Otherwise the status was the sign.
     let mut by_record = false;
     for attempt in 1..=2 {
-        if !go_on() {
+        if let Request::Ordinary(go_on) = &mut request
+            && !go_on()
+        {
             return Delivery::Overtaken;
         }
-        match send_once(terminal, worker, text, pace, record.as_deref_mut()) {
+        match send_once(
+            terminal,
+            worker,
+            text,
+            pace,
+            record.as_deref_mut(),
+            &mut request,
+        ) {
+            Sent::Overtaken => return Delivery::Overtaken,
             Sent::Arrived { alone } => {
                 if !alone {
                     let text = "the prompt arrived together with other text, maybe a draft from the input line";
@@ -358,6 +403,7 @@ fn attempts(
 }
 
 enum Sent {
+    Overtaken,
     Arrived {
         /// Was there no other text with it, as far as anybody knows?
         alone: bool,
@@ -385,6 +431,7 @@ fn send_once<'a>(
     text: &str,
     pace: &Pace,
     mut record: Option<&mut (dyn FnMut() -> Arrival + 'a)>,
+    request: &mut Request,
 ) -> Sent {
     let before = match terminal.state(worker) {
         Presence::Gone => return Sent::NotInFront,
@@ -395,7 +442,19 @@ fn send_once<'a>(
         } => return Sent::Blocked,
         Presence::Alive { marker, .. } => marker,
     };
+    if let Request::Addition(go_on) = request
+        && !go_on()
+    {
+        return Sent::Overtaken;
+    }
+    let addition = matches!(request, Request::Addition(_));
     let again = match terminal.send(worker, text) {
+        SendAnswer::Unknown if addition && record.is_none() => {
+            return Sent::NoSign {
+                again: false,
+                recorded: false,
+            };
+        }
         SendAnswer::NotTyped => {
             return Sent::NoSign {
                 again: true,
@@ -404,7 +463,7 @@ fn send_once<'a>(
         }
         SendAnswer::AtDialog => return Sent::Blocked,
         SendAnswer::Typed | SendAnswer::Unknown => false,
-        SendAnswer::Accepted => true,
+        SendAnswer::Accepted => !addition,
         SendAnswer::Arrived { alone } => return Sent::Arrived { alone },
         SendAnswer::NoSign => {
             return Sent::NoSign {
@@ -426,7 +485,8 @@ fn send_once<'a>(
             Presence::Alive { .. } if by_record => {}
             // A short turn can finish before we see "working". A new marker means the prompt arrived.
             Presence::Alive { status, marker }
-                if matches!(status, Status::Working | Status::Blocked) || marker != before =>
+                if marker != before
+                    || (!addition && matches!(status, Status::Working | Status::Blocked)) =>
             {
                 return Sent::Arrived { alone: true };
             }

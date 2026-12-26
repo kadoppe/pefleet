@@ -70,6 +70,7 @@ const MOVES_GOALS: &[&str] = &[
     "approve",
     "ask",
     "reject",
+    "tell",
     "continue",
     "accept",
     "back-to-gate",
@@ -119,6 +120,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     need_alone(&settings, words)?;
     // These run programs with a time limit, which do not get the signals for pefleet.
     let waits = [
+        "tell",
         "monitor",
         "tick",
         "run",
@@ -212,7 +214,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "monitor" => monitoring(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
-        "reject" => reject(engine, rest),
+        "reject" | "tell" => feedback(engine, command, rest),
         "ask" => ask::run(engine, rest, by_cli()),
         "ask-person" => ask_person(engine, rest),
         "done" => mark(engine, command, rest, "usage: done <id>", |goal| {
@@ -1248,20 +1250,24 @@ fn say_left(left: Option<String>) {
 }
 
 /// The working tree is left alone. The worker addresses the feedback on top of its earlier results.
-fn reject(engine: &Engine, words: &[&str]) -> Done {
+fn feedback(engine: &Engine, command: &str, words: &[&str]) -> Done {
     need_queue(engine)?;
+    let usage = match command {
+        "tell" => "usage: tell <id> <text>|--prompt-file FILE [--to STEP]",
+        _ => REJECT_USAGE,
+    };
     let (id, (written, options)) = match words {
         [id, rest @ ..] if !id.is_empty() && !id.starts_with('-') => (id, text_and_options(rest)),
-        _ => return told(REJECT_USAGE),
+        _ => return told(usage),
     };
     if written == Some("") {
-        return told(REJECT_USAGE);
+        return told(usage);
     }
     let settings = &engine.settings;
     let (text, rest) = until_option(&words[1..]);
-    need_one_text(settings, &["reject", id], text, rest, "feedback")?;
+    need_one_text(settings, &[command, id], text, rest, "feedback")?;
     let (mut to, mut from_file) = (None, None);
-    let mut options = Options::of(options, REJECT_USAGE);
+    let mut options = Options::of(options, usage);
     while let Some(option) = options.pop() {
         match option {
             "--to" => to = Some(options.value_of(option)?),
@@ -1271,12 +1277,32 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     }
     // This command has read the standard input in this way before there was an option for it.
     let (written, from_file) = match (written, from_file) {
-        (Some("-"), None) => (None, Some("-")),
+        (Some("-"), None) if command == "reject" => (None, Some("-")),
         both => both,
     };
     let Some(feedback) = text_from(settings, written, from_file, "feedback")? else {
-        return told(REJECT_USAGE);
+        return told(usage);
     };
+    if command == "tell" {
+        let queue = engine.store.read()?;
+        let goal = queue
+            .goal(id)
+            .ok_or_else(|| format!("no such goal: {id}"))?;
+        let commit = match goal.status() {
+            Status::Done { .. } => facts::branch_tip(settings, goal),
+            _ => String::new(),
+        };
+        return change(
+            engine,
+            &Event::Tell {
+                goal: id.to_string(),
+                seen: goal.stamp(),
+                text: feedback,
+                to: to.map(String::from),
+                commit,
+            },
+        );
+    }
     let left = comments_left(engine, id);
     change_and_warn(
         engine,

@@ -454,6 +454,10 @@ impl Engine {
                     queue
                 }
                 Effect::Launch { goal } => self.launch(queue, &goal)?,
+                Effect::Instruct { goal, text } => {
+                    self.instruct(goal_in(&queue, &goal)?, &text)?;
+                    queue
+                }
                 Effect::Send { goal, what, text } => self.send(queue, &goal, what, &text)?,
                 // `begin_check` takes it out, because it has the lock file.
                 Effect::RunCheck { name, .. } => {
@@ -505,6 +509,79 @@ impl Engine {
             Level::Warn => "WARN",
         };
         self.log(&format!("{level} {id}: {text}"));
+    }
+
+    /// A failed addition must not park or relaunch the worker that has the original request.
+    fn instruct(&self, goal: &Goal, text: &str) -> Chain<()> {
+        let id = goal.id();
+        let settings = &self.settings;
+        let terminal =
+            facts::terminal(settings, goal).ok_or_else(|| format!("{id}: unknown terminal"))?;
+        let handle = Handle::of(goal);
+        let seen = goal.stamp();
+        let current = |queue: &Queue| {
+            queue.check_usable().is_ok()
+                && queue.goal(id).is_some_and(|g| {
+                    seen.matches(&g.stamp())
+                        && g.check_run().is_none()
+                        && g.waits_for_reset().is_none()
+                })
+        };
+        match facts::intruder(settings, goal) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Err(why.into()),
+            Err(NoAnswer) => return Err(facts::NO_ANSWER.to_string().into()),
+        }
+        let _notes = {
+            let lock = self.lock()?;
+            if !current(&lock.read()?) {
+                return Err(
+                    format!("{id} changed before the instructions could be recorded").into(),
+                );
+            }
+            files::record_instruction(settings, goal, text)?
+        };
+        let mark = format!("addition-{}", random_digits()?);
+        let step = goal.step_name();
+        let token = goal.text("token").unwrap_or_default();
+        let prompt = format!(
+            "Additional instructions ({mark}) only for {id}, step {step}, request {token}. Ignore if that request has ended.\n{text}"
+        );
+        let harness = settings.harness_for(goal);
+        let since = now();
+        let dir = goal.text("workdir").or_else(|| goal.text("cwd"));
+        let arrival = || dir.and_then(|dir| harness.arrival(Path::new(dir), Some(&mark), since));
+        let mut recorded = || arrival().unwrap_or(drivers::Arrival::Nothing);
+        let record: Option<&mut dyn FnMut() -> drivers::Arrival> = match arrival() {
+            Some(_) => Some(&mut recorded),
+            None => None,
+        };
+        let mut still_running =
+            || !settings.stopped() && self.store.read().is_ok_and(|q| current(&q));
+        let delivery = drivers::delivery::add_instructions(
+            &*terminal,
+            &handle.worker(),
+            &prompt,
+            &self.pace(),
+            &mut still_running,
+            record,
+            &mut |fact| {
+                if let drivers::Fact::Log(level, text) = fact {
+                    self.note(id, level, &text);
+                }
+            },
+        );
+        if let Some(why) = delivery.failure(&prompt) {
+            return Err(format!("{id}: recorded in the notes, but {why}").into());
+        }
+        if delivery == Delivery::Overtaken || !still_running() {
+            return Err(format!("{id}: recorded in the notes, but the goal may have moved on. Check the worker before trying again").into());
+        }
+        self.log_own(&format!("TELL {id}: sent additional instructions"));
+        say(&format!(
+            "{id}: recorded in the notes and sent to the worker"
+        ));
+        Ok(())
     }
 
     /// Build a prompt and send it. `queue` has the token that belongs to it.

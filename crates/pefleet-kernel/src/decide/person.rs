@@ -252,6 +252,65 @@ impl Work<'_> {
         }
     }
 
+    pub fn tell(&mut self, id: &str, text: &str, to: Option<&str>, commit: &str) -> Done {
+        let goal = self.goal(id);
+        if text.trim().is_empty() {
+            return Err(Refusal::no("give the worker some instructions"));
+        }
+        if goal.has_errand() || goal.check_run().is_some() || goal.waits_for_reset().is_some() {
+            return Err(Refusal::no(format!(
+                "{id}: wait for the errand, check or usage limit to end"
+            )));
+        }
+        match goal.status() {
+            Status::Running { .. } if to.is_none() => {
+                self.effects.push(crate::Effect::Instruct {
+                    goal: id.into(),
+                    text: text.into(),
+                });
+                return Ok(());
+            }
+            Status::Running { .. } => return Err(Refusal::no("--to is only for a done goal")),
+            Status::Done { .. } => {}
+            _ => return Err(Refusal::no(format!("{id} is neither running nor done"))),
+        }
+        let Some(to) = to else {
+            return Err(Refusal::no(format!(
+                "{id} is done. Choose a work step with --to STEP"
+            )));
+        };
+        if !goal.get("cleaning").is_null() || goal.tidied() {
+            return Err(Refusal::no(format!("{id}: cleaning up has not finished")));
+        }
+        let position = goal
+            .step_pos(to)
+            .filter(|i| *i <= goal.step_idx() && goal.step(*i).is_some_and(|step| step.is_work()))
+            .ok_or_else(|| {
+                Refusal::no(format!(
+                    "{to} is not a work step at or before the current one"
+                ))
+            })?;
+        let by = Origin {
+            source: "human".into(),
+            via: "cli".into(),
+        };
+        self.update(id, |g| {
+            g.turn_down(commit);
+            g.del(&["done_at", "cleaned_at", "kept"]);
+        });
+        self.queue
+            .reject(id, position, text, self.config, self.now, &by);
+        let clashes =
+            crate::problems::branch_clashes(&self.queue.to_json(), &self.config.branch_prefix);
+        if !clashes.is_empty() {
+            return Err(Refusal::problems(&clashes));
+        }
+        self.log(format!("TELL {id}: reopened at {to}"));
+        self.reply(format!("{id}: the next round resumes {to} with your feedback (use run or tick if no daemon is running)"));
+        self.reply_limit(id);
+        Ok(())
+    }
+
     pub fn reject(
         &mut self,
         id: &str,

@@ -1270,3 +1270,134 @@ fn a_goal_can_name_the_pull_request_that_it_works_on() {
         assert_eq!(s.goal("a")["pull_request"], pr);
     });
 }
+
+#[test]
+fn tell_records_instructions_and_sends_them_to_the_current_worker() {
+    play(|s| {
+        s.run("add a A");
+        s.refused("tell a early");
+        s.behave("a", "working");
+        s.run("tick");
+        let before = s.goal("a");
+        let notes = s.goal_dir("a").join("notes.md");
+        fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        fs::write(&notes, "Earlier findings").unwrap();
+        s.refused("tell a wrong --to main");
+        s.refused("tell a '  '");
+        s.run("tell a 'Check the archive too'");
+        assert!(s.last_request("a").contains("Check the archive too"));
+        let saved = read(&notes);
+        assert!(saved.starts_with("Earlier findings"));
+        assert_eq!(saved.matches("Check the archive too").count(), 1);
+        assert_eq!(s.goal("a"), before);
+        s.worker_exits("a");
+        s.refused("tell a late");
+        assert_eq!(s.status("a"), "running");
+    });
+}
+
+#[test]
+fn tell_reopens_done_work_only_at_a_named_work_step() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name":"write","prompt":"write it"},
+            {"name":"check","prompt":"check it"},
+            {"name":"look","type":"gate"}
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        s.refused("tell a more --to check");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+        s.refused("tell a more");
+        s.refused("tell a more --to look");
+        s.refused("tell a more --to missing");
+        s.refused("reject a more --to check");
+        fs::write(s.dir().join("extra"), "Check the archive too").unwrap();
+        s.run("tell a --to check --prompt-file extra");
+        assert_eq!(s.status("a"), "waiting");
+        assert_eq!(s.goal("a")["step"], 1);
+        assert_eq!(s.goal("a")["feedback"][0]["text"], "Check the archive too");
+        s.run("tick");
+        assert!(s.last_request("a").contains("Check the archive too"));
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+    });
+}
+
+#[test]
+fn tell_cannot_append_through_a_link_or_send_without_a_record() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        let dir = s.goal_dir("a");
+        fs::create_dir_all(&dir).unwrap();
+        let target = s.dir().join("other");
+        fs::write(&target, "private").unwrap();
+        symlink(&target, dir.join("notes.md")).unwrap();
+        assert!(s.refused("tell a more").contains("notes.md"));
+        assert_eq!(read(&target), "private");
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+#[test]
+fn tell_does_not_take_an_already_busy_worker_as_proof_of_delivery() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.behave("a", "nodeliver");
+        let why = s.refused("tell a extra");
+        assert!(why.contains("recorded in the notes"), "{why}");
+        assert_eq!(s.status("a"), "running");
+        assert!(!s.last_request("a").contains("extra"));
+        assert!(read(&s.goal_dir("a").join("notes.md")).contains("extra"));
+    });
+}
+
+#[test]
+fn tell_serializes_additions_and_checks_the_goal_after_waiting_for_the_terminal() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        let wrapper = s.dir().join("slow");
+        let notes = s.goal_dir("a").join("notes.md");
+        let waiting = s.dir().join("waiting");
+        let resume = s.dir().join("resume");
+        script(
+            &wrapper,
+            &format!(
+                r#"#!/usr/bin/env bash
+if [ "$1 $2" = 'agent get' ] && [ -f '{}' ]; then
+  touch '{}'
+  for ((i=0; i<500; i++)); do
+    [ ! -f '{}' ] || break
+    sleep 0.02
+  done
+fi
+exec '{}' "$@""#,
+                notes.display(),
+                waiting.display(),
+                resume.display(),
+                root().join("tests/fake-herdr").display()
+            ),
+        );
+        s.set("PEFLEET_HERDR", wrapper.to_str().unwrap());
+        let mut first = s.in_background("tell a first");
+        s.wait_until("the terminal is being asked", || waiting.exists());
+        s.forget("PEFLEET_HERDR");
+        let second = s.try_run("tell a second");
+        s.run("done a");
+        fs::write(resume, "").unwrap();
+        assert_eq!(first.ends(), Some(1));
+        assert_eq!(second, Some(1));
+        assert_eq!(s.prompts("a"), 1);
+        assert!(!read(&notes).contains("second"));
+    });
+}

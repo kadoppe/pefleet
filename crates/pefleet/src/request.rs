@@ -22,9 +22,6 @@ pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
 
 const MANUAL_STEPS: &str = "For verification, list all known manual steps still needed in order as a numbered checklist in `decide`. For each, say where (safe address and window), which account by role or label if needed, and what to do. Never ask for credentials or put them in cards or logs, including the stop reason.";
 
-/// The file for notes in the directory of a goal
-const NOTES: &str = "notes.md";
-
 /// The first line of every request except for a nudge. An agent can take the first character of what is typed as a
 /// sign of its own: an `!` made the whole request a shell command. So the words of a person never come first. The
 /// line begins with a letter, because that is no such sign.
@@ -645,7 +642,7 @@ impl Requests<'_> {
     /// `.` and doubled slashes, because the path is a pattern in the permission, and Claude Code compares it with a clean one.
     fn notes(&self, goal: &Goal) -> Option<PathBuf> {
         let dir = files::goal_state_path(self.settings, goal.id()).ok()?;
-        let file = self.settings.cwd.join(dir).join(NOTES);
+        let file = self.settings.cwd.join(dir).join(files::WORKER_NOTES);
         Some(file.components().collect())
     }
 

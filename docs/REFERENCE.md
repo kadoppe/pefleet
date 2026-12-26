@@ -49,6 +49,7 @@
 | `approve <id> [--tell TEXT] [--without-review \| --whole-issue]` | Approve a gate. Use `--whole-issue` only for the [final review of the entire linked issue](ISSUES.md#mirror-progress-to-a-project). Refused during an errand, and at a gate that [needs a review](GATES.md#gates-that-need-a-review) as long as there is none, unless you use `--without-review`. The worker gets the text [with its next step](GATES.md#approving-and-rejecting). It can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
+| `tell <id> <text> [--to STEP]` | [Add instructions](OPERATING.md#adding-instructions) to a running worker and its notes. For a done goal, `--to STEP` is required and reopens it with the text as feedback. Use `main` for a goal without steps. The text can [come from a file](#a-text-from-a-file) |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
 | `ask <id> <question>`, `ask <id>` | [Ask the worker](GATES.md#asking-the-worker-something) of a goal at a gate something. It answers and changes nothing, and the goal stays at its gate. The question can [come from a file](#a-text-from-a-file). Without a question, show what was asked and answered at this gate |
 | `continue <id> [text]` | Resume a parked goal, or let one that waits for the end of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) try again now. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
@@ -115,6 +116,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 | `add`, `adopt` | `<prompt>` |
 | `change` | `--prompt TEXT` |
 | `reject` | `<feedback>` |
+| `tell` | `<text>` |
 | `continue` | `[text]` |
 | `approve` | `--tell TEXT`, `--without-review` |
 

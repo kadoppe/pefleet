@@ -21,6 +21,8 @@ pub enum Effect {
     /// Prepare the place of the worker and start it, or find it, for a step or for an errand. Answered by any number of `Learned`, and then
     /// by `Launched`, `LaunchFailed` or `LaunchPutOff`.
     Launch { goal: String },
+    /// Record and send a person's addition to a running request. No change to the step.
+    Instruct { goal: String, text: String },
     /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`, or by
     /// `LaunchPutOff`.
     Send {

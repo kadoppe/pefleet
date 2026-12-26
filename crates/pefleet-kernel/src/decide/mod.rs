@@ -277,6 +277,16 @@ pub fn decide(
                 without_review: *without_review,
             })?
         }
+        Event::Tell {
+            goal,
+            seen,
+            text,
+            to,
+            commit,
+        } => {
+            work.unmoved_for_person(goal, Some(seen))?;
+            work.tell(goal, text, to.as_deref(), commit)?
+        }
         Event::Reject {
             goal,
             text,

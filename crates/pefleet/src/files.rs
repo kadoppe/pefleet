@@ -19,6 +19,7 @@ use crate::store;
 pub const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
 /// What the person has written for the session that looks after the queue, and for no worker
 pub const NOTES: &str = "orchestrator.md";
+pub const WORKER_NOTES: &str = "notes.md";
 
 /// Where the files are that come with pefleet: next to the executable, after links. A build has none of
 /// them there. For that, it is the nearest directory above that has all three, so that some other
@@ -477,6 +478,54 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
     let dir = goal_state_path(settings, id)?;
     create_dir(&dir)?;
     Ok(dir)
+}
+
+/// Keep the instruction even if the sender dies or the terminal gives no answer.
+/// Hold the file until delivery ends so two senders cannot paste into the same input line.
+pub fn record_instruction(settings: &Settings, goal: &Goal, text: &str) -> Result<File, String> {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let dir = goal_state_path(settings, goal.id())?;
+    let path = dir.join(WORKER_NOTES);
+    let append = || -> io::Result<File> {
+        for parent in [settings.home.join("goals"), dir] {
+            match fs::create_dir(&parent) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    if !parent.symlink_metadata()?.is_dir() {
+                        return Err(io::Error::other("expected a directory without links"));
+                    }
+                }
+                result => result?,
+            }
+        }
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)?;
+        let info = file.metadata()?;
+        if !info.is_file() || info.nlink() != 1 {
+            return Err(io::Error::other("expected a regular file without links"));
+        }
+        crate::flock::flock(&file, libc::LOCK_EX | libc::LOCK_NB).map_err(|error| {
+            if error.kind() == ErrorKind::WouldBlock {
+                io::Error::other(
+                    "another sender is using the notes. Try again when it has finished",
+                )
+            } else {
+                error
+            }
+        })?;
+        let step = goal.step_name();
+        file.write_all(
+            format!("\n\nAdditional instructions for {step} (delivery requested)\n\n{text}\n")
+                .as_bytes(),
+        )?;
+        Ok(file)
+    };
+    append().map_err(|e| format!("cannot append to {}: {e}", path.display()))
 }
 
 /// What is left of a goal in the directory with its files, after it has left the queue
