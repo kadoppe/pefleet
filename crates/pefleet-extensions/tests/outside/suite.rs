@@ -14,7 +14,7 @@ fn suite_ran_compares_the_files() {
     let no_record = || {
         let said = goal.run(RAN).answers(10, "");
         let expected = format!(
-            "There is no record that all tests passed on your last commit. Run all of them on it, until they pass. Then record it: git rev-parse HEAD > \"{}\"\n",
+            "There is no record that all tests passed on your last commit. Clear the old record and capture the clean branch tip before running all required checks. Respect retry limits and ask if blocked. Only after all pass, verify HEAD and the clean branch still match that commit, update the suite report and write the captured ID alone to \"{}\"\n",
             tested.display()
         );
         assert_eq!(said.out, expected);

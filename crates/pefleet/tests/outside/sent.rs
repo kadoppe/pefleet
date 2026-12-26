@@ -477,5 +477,13 @@ fn testing_duties_at_land_do_not_include_other_goals_notes() {
         write(&foreign.join("goals/other/notes.md"), "FOREIGN");
         std::os::unix::fs::symlink(&foreign, s.home().join("goals/link")).unwrap();
         assert_eq!(s.run(preview), shown);
+        let custom = s.home().join("another.json");
+        fs::copy(s.home().join("queue.json"), &custom).unwrap();
+        s.set("PEFLEET_QUEUE", custom.to_str().unwrap());
+        let separate = s.run(preview);
+        has(&separate, "Do not read other goals' notes");
+        assert!(!separate.contains("queue.json"));
+        assert!(!separate.contains("another.json"));
+        assert!(!separate.contains("<!--"));
     });
 }

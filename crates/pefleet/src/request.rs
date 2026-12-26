@@ -459,7 +459,7 @@ impl Requests<'_> {
 
     /// Select the testing item in the shipped implementation request. Only a later
     /// shipped request tells us what its worker will be asked to do.
-    fn implementation(&self, goal: &Goal, text: &str) -> String {
+    fn testing_item(&self, goal: &Goal) -> &'static str {
         let shipped = self.settings.dir.join("prompts");
         let later = (goal.step_idx() + 1..)
             .map_while(|i| goal.step(i))
@@ -475,7 +475,23 @@ impl Requests<'_> {
                     None
                 }
             });
-        let selected = later.unwrap_or("<!-- full --> ");
+        later.unwrap_or("<!-- full --> ")
+    }
+
+    /// These alternatives belong only to the shipped files. A different queue
+    /// may share the home, so never direct its worker to the default queue.
+    fn shipped_step(&self, goal: &Goal, path: &Path, text: String) -> String {
+        let selected = if path == self.settings.dir.join("prompts/impl.md") {
+            self.testing_item(goal)
+        } else if path == self.settings.dir.join("prompts/land.md") {
+            if self.settings.queue == self.settings.home.join("queue.json") {
+                "<!-- local --> "
+            } else {
+                "<!-- separate --> "
+            }
+        } else {
+            return text;
+        };
         text.lines()
             .filter_map(|line| {
                 if line.starts_with("<!-- ") {
@@ -494,8 +510,8 @@ impl Requests<'_> {
         let shown = path.display();
         let bytes = fs::read(path).map_err(|_| format!("cannot read {shown}"))?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
-        if layer == Layer::Step && path == self.settings.dir.join("prompts/impl.md") {
-            text = self.implementation(goal, &text);
+        if layer == Layer::Step {
+            text = self.shipped_step(goal, path, text);
         }
         // A command with a gap in it, such as "git diff ..HEAD", would mislead the worker.
         let value = |name: &str, value: Option<String>| match value {

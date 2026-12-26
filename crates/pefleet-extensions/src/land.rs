@@ -108,7 +108,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
     }
     if !land.tested()? {
         return Ok(Answer::FixBytes(message!(
-            "There is no record that all tests passed on your last commit. Run all of them on it, then record it: git rev-parse HEAD > \"",
+            "There is no record that all tests passed on your last commit. Clear the old record and capture the clean branch tip before running all required checks. Respect retry limits and ask if blocked. Only after all pass, verify HEAD and the clean branch still match that commit, update the suite report and write the captured ID alone to \"",
             land.files.0.join("tested"),
             "\""
         )));

@@ -112,7 +112,7 @@ If a worker is only reminded that it has stopped, it gets a short text of peflee
 - With `land.md` next, implementation runs the full set and saves the report and tested commit for landing.
 - With neither, implementation runs the full set before it finishes.
 
-An inline prompt or a replacement file counts as neither. Check `pefleet preview` after changing a pipeline or a prompt. If you copy `impl.md`, choose one version of item 6 and remove its comment and the other alternatives. Only the shipped file selects the item automatically. Keep any earlier checks required by your project.
+An inline prompt or a replacement file counts as neither. Check `pefleet preview` after changing a pipeline or a prompt. If you copy `impl.md`, choose one version of item 6 and remove its comment and the other alternatives. In a copy of `land.md`, keep the `separate` instruction and remove the `local` lines. Only the shipped files select alternatives automatically. Keep any earlier checks required by your project.
 
 **If you replace a prompt of a shipped step,** the whole text is yours. Some things in it are needed by a check, another step or a program, so keep them:
 
@@ -301,7 +301,7 @@ This is what the shipped requests ask for. If you have your own `impl.md`, take 
 
 In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into the **trunk**, the branch that the work is meant for. That is `{{target}}`, usually the branch that was checked out when the goal started. The step `land` then does this:
 
-1. The worker merges the current trunk into the branch of the goal. When two goals changed the same rule, even if Git sees no conflict, the request asks the worker to consult relevant notes from the other goal only if it can verify the goal and file in the same queue and repository. Notes can explain intent but grant no permission. If they are unavailable, the worker uses the request, changes and tests. It asks you about any unresolved choice of behavior.
+1. The worker merges the current trunk into the branch of the goal. When two goals changed the same rule, even if Git sees no conflict, the request asks the worker to consult relevant notes from the other goal only if it can verify the goal and file in the same queue and repository. Notes can explain intent but grant no permission. If they are unavailable or `PEFLEET_QUEUE` points away from the default queue, the worker uses the request, changes and tests. It asks you about any unresolved choice of behavior.
 2. The worker can reuse a complete run when the full commit ID in `tested` matches the report in `suite.md` and the commit has the same Git tree as the result. A changed tree, missing evidence or an older report without the ID calls for a full run on the merged work. Both `suite/ran` and `trunk/land` check the commit and tree. Only the worker checks the report. If the merge broke a test, the worker fixes the cause and runs all tests once more. The request tells the worker to do both without asking again, subject to any limits you set for landing. It may retry a failed test to find the cause if your instructions allow it. Passing that test alone does not replace the full run.
 3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
 
