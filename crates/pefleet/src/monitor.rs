@@ -198,7 +198,7 @@ pub fn binding(engine: &Engine) -> Result<serde_json::Value, String> {
                 .and_then(|mut f| f.read_exact(&mut bytes))
                 .map_err(|e| e.to_string())?;
             let id = format!("{:032x}", u128::from_ne_bytes(bytes));
-            replace(engine, BINDING, &json!(id))?;
+            replace(engine, BINDING, &json!(id), None)?;
             id
         }
     };
