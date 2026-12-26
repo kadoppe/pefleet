@@ -8,7 +8,6 @@ use super::{Done, Engine, Settings, need_queue, now, other_queues, queues, state
 use serde_json::Value;
 
 struct Feed {
-    home: String,
     own: bool,
     visible: bool,
     first: Option<Settings>,
@@ -16,8 +15,16 @@ struct Feed {
 }
 
 impl Feed {
-    fn start(settings: Settings, own: bool, ask: &state::Ask) -> Result<Self, String> {
-        let home = queues::home_of(&settings).unwrap_or_else(|_| settings.cwd.join(&settings.home));
+    fn start(mut settings: Settings, own: bool, ask: &state::Ask) -> Result<Self, String> {
+        // Read from the home we report even if the caller redirects a link
+        // during the stream. Keep independent PEFLEET_QUEUE overrides.
+        let original = settings.cwd.join(&settings.home);
+        let home = queues::home_of(&settings).unwrap_or_else(|_| original.clone());
+        if let Ok(relative) = settings.queue.strip_prefix(&original) {
+            settings.queue = home.join(relative);
+        }
+        settings.kernel.goal_state = crate::files::goal_state_pattern(&home);
+        settings.home = home;
         let (sender, updates) = mpsc::sync_channel(1);
         let first = Some(settings.clone());
         let (texts, span) = (ask.texts, ask.span);
@@ -34,7 +41,6 @@ impl Feed {
             })
             .map_err(|e| format!("cannot start a queue reader: {e}"))?;
         Ok(Self {
-            home: home.to_string_lossy().into_owned(),
             own,
             visible: false,
             first,
@@ -43,7 +49,7 @@ impl Feed {
     }
 
     fn next(&mut self, ask: &state::Ask, overdue: bool) -> Result<Option<Value>, String> {
-        let mut object = match self.updates.try_recv() {
+        let object = match self.updates.try_recv() {
             Ok(object) => object,
             Err(TryRecvError::Disconnected) => return Err("a queue reader stopped".into()),
             Err(TryRecvError::Empty) => {
@@ -66,7 +72,6 @@ impl Feed {
         // Send the final idle sample once. Silence can also mean a slow disk.
         let send = visible || self.visible;
         self.visible = visible;
-        object["queue"]["home"] = self.home.as_str().into();
         Ok(send.then_some(object))
     }
 }
@@ -75,6 +80,7 @@ impl Feed {
 fn closed() -> bool {
     let mut output = libc::pollfd {
         fd: libc::STDOUT_FILENO,
+        // macOS reports a closed reader only when we request write events.
         events: libc::POLLOUT,
         revents: 0,
     };

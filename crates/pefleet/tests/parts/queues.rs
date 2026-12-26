@@ -181,6 +181,35 @@ fn next(
 }
 
 #[test]
+fn stream_keeps_reading_the_home_it_names() {
+    use std::os::unix::fs::symlink;
+    let scene = Scene::new();
+    let first = scene.queue("one/web", &["first"]).join(".pefleet");
+    let second = scene.queue("two/web", &["second"]).join(".pefleet");
+    scene.note("two/web");
+    let alias = scene.dir("local/web/.pefleet");
+    fs::create_dir_all(alias.parent().unwrap()).unwrap();
+    symlink(&first, &alias).unwrap();
+    let (mut child, rx, stop) = stream(&scene, "local/web");
+    next(&rx, "web", |row| row["goals"][0]["goal"] == "first");
+    next(&rx, "web", |row| row["goals"][0]["goal"] == "second");
+    let replacement = scene.dir("local/web/new");
+    symlink(&second, &replacement).unwrap();
+    fs::rename(replacement, alias).unwrap();
+    scene.goals("one/web", &["new"]);
+    next(&rx, "web", |row| {
+        if row["queue"]["call"] == "pefleet" {
+            assert_eq!(row["queue"]["home"], json!(first.canonicalize().unwrap()));
+            assert_ne!(row["goals"][0]["goal"], "second");
+            return row["goals"][0]["goal"] == "new";
+        }
+        false
+    });
+    stop.send(()).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn stream_reports_a_final_idle_sample_and_reactivation() {
     let scene = Scene::new();
     scene.queue("web", &[]);
@@ -208,7 +237,7 @@ fn stream_keeps_updating_when_another_queue_is_stuck() {
     scene.queue("web", &["search"]);
     scene.queue("infra", &["dns"]);
     scene.note("infra");
-    // Nobody ever writes into this pipe.
+    // The first read blocks until we let the writer open the pipe.
     let history = scene.dir("infra/.pefleet/history.jsonl");
     fs::remove_file(&history).unwrap();
     let made = Command::new("mkfifo").arg(&history).status();
@@ -221,6 +250,17 @@ fn stream_keeps_updating_when_another_queue_is_stuck() {
     assert!(stuck["goals"].is_array());
     scene.goals("web", &["search", "cart"]);
     next(&rx, "web", |v| v["goals"][1]["goal"] == "cart");
+    use std::os::unix::fs::OpenOptionsExt;
+    drop(
+        fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&history)
+            .unwrap(),
+    );
+    let recovered = next(&rx, "infra", |v| v["goals"][0]["goal"] == "dns");
+    assert_eq!(recovered["queue"]["home"], stuck["queue"]["home"]);
+    assert!(recovered["queue"]["problem"].is_null());
     stop.send(()).unwrap();
     assert!(child.wait().unwrap().success());
 }

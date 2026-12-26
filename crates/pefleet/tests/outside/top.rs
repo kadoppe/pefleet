@@ -97,7 +97,13 @@ fn dashboard_uses_only_the_real_sibling_or_an_explicit_override() {
                 .code(),
             Some(38)
         );
+        let alias = bin.join("hard-link");
+        fs::hard_link(&core, &alias).unwrap();
+        let disabled = bin.join("disabled");
+        fs::write(&disabled, VIEW).unwrap();
         for bad in [
+            alias,
+            disabled,
             s.dir().join("absent"),
             core,
             s.dir(),
@@ -125,6 +131,7 @@ fn dashboard_requires_exact_protocol_and_preserves_signals() {
             "printf '1\\r\\n'",
             "echo 1; echo extra",
             "echo 1; exit 1",
+            "sleep 1 & echo 1",
             "exec sleep 20",
         ] {
             script(
