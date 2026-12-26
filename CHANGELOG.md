@@ -4,6 +4,23 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-26
+
+### Added
+
+- When disk space is low, `pefleet list` and `pefleet doctor` show which done worktrees to review for cleanup and why to keep the others.
+- If work turns out to need no pull request of its own, the worker can ask in `full-pr` or `quick-pr`. Confirm in `pefleet inbox` to end the goal and waive the listed remaining work, or send it back. The goal keeps the reason and links.
+- Named questions and park cards can say when to ask again. Inbox counts deferred waits, list gives the reason, wait reports changes and insights separates time spent waiting for conditions.
+- Adding a review can show earlier reports kept in the same queue. Use `--review-of URL` to name the pull request.
+- You can let `github/ci` retry failed GitHub Actions jobs once per commit when the worker finds a cause unrelated to the change. Choose workflows with `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS`. None are enabled by default.
+
+### Fixed
+
+- After a reply has been read, `pefleet monitor status` still counts it while the operator has work to check. `pefleet inbox` shows who should act next and why.
+- When you review somebody else's pull request, `follow/github` brings the goal back to `inbox` when the author replies in a review thread, even if GitHub omits the reply from the timeline.
+- `pefleet inbox` stops pending git questions when it closes or finishes printing the list. A git check for an approval also ends when the attempt times out.
+- The follower leaves reviews of draft pull requests with their authors. A failed or expired check brings a hidden decision back into view.
+
 ## 0.22.0 - 2026-12-24
 
 ### Added
