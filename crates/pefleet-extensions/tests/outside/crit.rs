@@ -29,6 +29,8 @@ fn goal() -> Goal {
     let tip = goal.tip("pefleet/a");
     let address = goal.path("address").display().to_string();
     goal.set = vec![
+        ("HOME", goal.path("home").display().to_string()),
+        ("XDG_STATE_HOME", goal.path("xdg").display().to_string()),
         ("PATH", format!("{}:{path}", bin.display())),
         ("PEFLEET_SHOW_FROM", goal.base().to_string()),
         ("PEFLEET_SHOW_TO", tip),

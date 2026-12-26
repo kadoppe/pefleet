@@ -58,8 +58,8 @@ pub fn run(world: &World) -> Result<Answer, End> {
     if files.is_empty() {
         if !stopped.load(Ordering::Relaxed)
             && let Some(session) = state::last_review(world)
+            && let Some(count) = carry_marks(world, &config, &session, &from, &to)
         {
-            let count = carry_marks(world, &config, &session, &from, &to).unwrap_or(0);
             let noun = if count == 1 { "mark" } else { "marks" };
             tell(&format!(
                 "Carried over {count} viewed {noun} from the last review."
