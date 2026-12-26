@@ -11,6 +11,8 @@
 
 If `pefleet help` lists `wait --follow`, check `pefleet monitor status` for daemon, listener, pending work and last collection. Check the independent notification route with the person. The request survives a gap. An unread reply notice can cover several replies during one gap. In the original conversation check `pefleet inbox --here` when available and reconcile pending batches and earlier actions before acting. A notice takes no answer and confirms no batch. Never turn it back on automatically. On return reconcile `pefleet list`, the cards you wrote and any pending work, even if the daemon ended. Do not start another operator or send input to a terminal.
 
+If a reply notice says collection is unknown, check `pefleet inbox --here` in the original conversation even if `pefleet monitor status` fails. Preserve `wait.json` and check earlier actions before acting. A compatible version may replay a batch you have already seen.
+
 **Local Claude Code with Monitor**, if `pefleet help` lists `monitor watch` and this conversation owns the queue:
 
 1. Check `pefleet check` against the original STATE from the same local directory. With monitoring on and no listener, start `pefleet monitor watch` directly in Monitor with the longest available timeout. Keep the handle across work and turns. Check status again. If a stale listener blocks you, stop only your own verified handle, wait for absence and reconnect. Otherwise report the conflict.

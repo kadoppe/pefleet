@@ -21,8 +21,7 @@ pub const FALLBACK: &str = "notified_without_daemon";
 
 fn outstanding(
     engine: &Engine,
-    position: Option<&delivery::Position>,
-    delivery: &delivery::Delivery,
+    cursor: Option<&(Option<delivery::Position>, delivery::Delivery)>,
 ) -> Option<(Cards, pefleet_kernel::cards::Card)> {
     let cards = Cards::of(engine.settings.given.as_ref()).ok()?;
     let place = Place::of(&engine.settings).ok()?;
@@ -33,12 +32,18 @@ fn outstanding(
         let Some(answer) = card.waiting_answer() else {
             return false;
         };
+        if answer.rest.get(FALLBACK) == Some(&serde_json::Value::Bool(true)) {
+            return false;
+        }
+        // The card still shows an untaken reply even if collection is unknown.
+        let Some((position, delivery)) = cursor else {
+            return true;
+        };
         // An offered answer may already be in the owner's hands. A later
         // answer on the same card has a different key.
         let key = cards::answer_key(card, answer);
         let told = |pos: &delivery::Position| pos.answers.contains_key(&key);
-        answer.rest.get(FALLBACK) != Some(&serde_json::Value::Bool(true))
-            && !position.is_some_and(told)
+        !position.as_ref().is_some_and(told)
             && !delivery
                 .pending
                 .as_ref()
@@ -212,8 +217,8 @@ impl Monitor {
             return Ok(Notice::None);
         }
         let revision = delivery::revision(home);
-        let evidence = || -> Result<_, String> {
-            let (position, d) = delivery::load(home)?;
+        let cursor = delivery::load(home);
+        let evidence = |d: &delivery::Delivery| -> Result<_, String> {
             let live = listener(home)?;
             let follow = live == Listener::Present
                 && flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())?;
@@ -235,24 +240,31 @@ impl Monitor {
             } else {
                 live
             };
-            let reply = if matches!(before, State::Alerted { replies: false, .. })
-                && seen != Listener::Present
-            {
-                outstanding(engine, position.as_ref(), &d)
-            } else {
-                None
-            };
             Ok((
                 seen,
-                reply,
-                d.pending.map(|p| p.id),
+                d.pending.as_ref().map(|p| p.id.clone()),
                 Some((live == Listener::Present, follow)),
             ))
         };
-        let (seen, reply, pending, reader) = evidence().unwrap_or_else(|why| {
-            *warning = Some(why);
-            (Listener::Broken, None, None, None)
-        });
+        let (seen, pending, reader) = match &cursor {
+            Ok((_, d)) => evidence(d).unwrap_or_else(|why| {
+                *warning = Some(why);
+                (Listener::Broken, None, None)
+            }),
+            Err(why) => {
+                *warning = Some(why.clone());
+                (Listener::CursorUnavailable, None, None)
+            }
+        };
+        let reply = if matches!(before, State::Alerted { replies: false, .. })
+            && !matches!(
+                seen,
+                Listener::Present | Listener::Unknown | Listener::Broken
+            ) {
+            outstanding(engine, cursor.as_ref().ok())
+        } else {
+            None
+        };
         let prior = if self.continuous {
             before
         } else {
@@ -295,9 +307,18 @@ fn report(engine: &Engine, notice: Notice) {
     let command = |words| engine.settings.command(words);
     let (title, body) = match notice {
         Notice::None => return,
-        Notice::Replies => {
-            let title = "pefleet: unread inbox replies";
-            let body = "Return to the original conversation. Check pefleet monitor status and pefleet inbox --here.";
+        Notice::Replies | Notice::CollectionUnknown => {
+            let (title, body) = if notice == Notice::CollectionUnknown {
+                (
+                    "pefleet: check inbox replies",
+                    "Collection is unknown. Return to the original conversation and check pefleet inbox --here. Reconcile earlier actions before acting.",
+                )
+            } else {
+                (
+                    "pefleet: unread inbox replies",
+                    "Return to the original conversation. Check pefleet monitor status and pefleet inbox --here.",
+                )
+            };
             engine.log(&format!("MONITOR {title}: {body}"));
             engine.notify(title, body);
             return;

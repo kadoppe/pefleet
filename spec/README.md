@@ -15,6 +15,8 @@ Three rules that are easy to miss:
 
 Each case in `monitor.json` gives the `queue`, the monitoring state `before`, the observed `listener` and `now` in Unix seconds. The result is the state `after` and the `notice`. See [Listener and Notice](../crates/pefleet-kernel/src/monitor.rs) for the possible values. A phase of missing or alerted carries the time `since` when absence was first observed. An optional `unread` says whether an operator reply still needs a notice. The `replies` notice sets `replies` on the alerted state until recovery or reset. Off and ready carry no time. No goal changes.
 
+With `cursorunavailable`, `unread` means a card has an untaken operator reply eligible for a notice even though delivery cannot be checked. The first warning is `stalled`. A later `collectionunknown` notice sets the same `replies` flag as a normal reply notice.
+
 ## A case
 
 Every file except `monitor.json`, `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
