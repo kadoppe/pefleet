@@ -12,6 +12,23 @@ use crate::json::{self, Object};
 use crate::run;
 use crate::world::World;
 
+/// The last range review of this goal. The marks themselves stay with the review tool.
+pub fn last_review(world: &World) -> Option<String> {
+    fs::read_to_string(world.state().ok()?.join("crit-session")).ok()
+}
+
+pub fn remember_review(world: &World, session: &str) -> Result<(), End> {
+    use std::io::Write;
+    let dir = world.state()?;
+    let temp = dir.join(format!("crit-session.{}", run::me()));
+    let save = || {
+        let mut file = fs::File::create_new(&temp)?;
+        file.write_all(session.as_bytes())?;
+        fs::rename(&temp, dir.join("crit-session"))
+    };
+    save().map_err(|_| End::Broken("cannot remember the review session".into()))
+}
+
 /// An entry of `prs.json`, as far as anybody here reads it: a pull request of the goal when `github/pr` has looked. They are
 /// in the order in which they are stacked, the lowest first.
 ///

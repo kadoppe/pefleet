@@ -9,18 +9,19 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::answer::{Answer, End, tell};
 use crate::git::Git;
 use crate::jq;
 use crate::json;
 use crate::run;
+use crate::state;
 use crate::world::World;
 
 const CRIT: &str = "crit";
@@ -48,12 +49,22 @@ pub fn run(world: &World) -> Result<Answer, End> {
     let (files, address) = (world.show("FILES")?, world.show("ADDRESS")?);
 
     // With "quiet", crit does not say which session it has opened.
-    if is_quiet()? {
+    let config = configuration()?;
+    if is_quiet(&config) {
         let why = "Your configuration of crit has \"quiet\". pefleet needs it switched off.";
         return Err(End::Broken(why.into()));
     }
     let mut args: Vec<OsString> = vec!["--no-ignore".into()];
     if files.is_empty() {
+        if !stopped.load(Ordering::Relaxed)
+            && let Some(session) = state::last_review(world)
+        {
+            let count = carry_marks(world, &config, &session, &from, &to).unwrap_or(0);
+            let noun = if count == 1 { "mark" } else { "marks" };
+            tell(&format!(
+                "Carried over {count} viewed {noun} from the last review."
+            ));
+        }
         if !stopped.load(Ordering::Relaxed) {
             give_story(world, &from, &to, stopped)?;
         }
@@ -104,8 +115,19 @@ pub fn run(world: &World) -> Result<Answer, End> {
         let why = "The review was ended before you finished it. Your comments are still in crit.";
         return Err(End::Broken(why.into()));
     }
+    let remember = || {
+        if files.is_empty()
+            && let Some(session) = session_in(&said)
+            && state::remember_review(world, session).is_err()
+        {
+            tell("Could not remember this review for next time.");
+        }
+    };
     match &*approved(&said) {
-        "true" => return Ok(Answer::Fine),
+        "true" => {
+            remember();
+            return Ok(Answer::Fine);
+        }
         "false" => {}
         _ => return Err(End::Broken("crit has ended without a decision.".into())),
     }
@@ -145,6 +167,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
         let why = "There is no open comment in crit, and no approval either.";
         return Err(End::Broken(why.into()));
     }
+    remember();
     Ok(Answer::Fix(comments))
 }
 
@@ -167,15 +190,158 @@ impl Drop for Server {
     }
 }
 
-/// Does the configuration of crit say "quiet"? If crit cannot tell, it does not.
-fn is_quiet() -> Result<bool, End> {
+fn configuration() -> Result<Value, End> {
     let said = run::output(OsStr::new(CRIT), &["config"]);
     let said = said.map_err(|error| End::Broken(format!("cannot start crit: {error}")))?;
     pass_on(said.err.as_bytes());
-    let quiet = json::lossy(&said.out).and_then(|config| jq::at(&config, "quiet").cloned());
+    Ok(json::lossy(&said.out).unwrap_or_default())
+}
+
+/// Does the configuration of crit say "quiet"? If crit cannot tell, it does not.
+fn is_quiet(config: &Value) -> bool {
+    let quiet = jq::at(config, "quiet");
     // As `jq -r .quiet` prints it, without the line ends at its end
-    let quiet = quiet.map(|quiet| jq::text(&quiet));
-    Ok(quiet.is_some_and(|quiet| quiet.trim_end_matches('\n') == "true"))
+    let quiet = quiet.map(jq::text);
+    quiet.is_some_and(|quiet| quiet.trim_end_matches('\n') == "true")
+}
+
+/// crit 0.25.1 uses the configured output directory, then XDG, with a fallback for older installations.
+fn reviews(world: &World, config: &Value) -> Option<PathBuf> {
+    if let Some(dir) = config["output"].as_str().filter(|dir| !dir.is_empty()) {
+        return Some(Path::new(dir).join("reviews"));
+    }
+    let home = world.user_home()?;
+    let state = world
+        .user_state()
+        .unwrap_or_else(|| home.join(".local/state"))
+        .join("crit");
+    if state.exists() {
+        Some(state.join("reviews"))
+    } else {
+        Some(home.join(".crit/reviews"))
+    }
+}
+
+/// The session key of a range in crit 0.25.1. The empty branch field is significant.
+fn range_key(cwd: &str, range: &str) -> Option<String> {
+    let input = format!("{cwd}\0\0{range}");
+    for (program, args) in [("sha256sum", &[][..]), ("shasum", &["-a", "256"][..])] {
+        if let Ok(said) = run::request_within(
+            OsStr::new(program),
+            args,
+            input.as_bytes().to_vec(),
+            Duration::from_secs(1),
+        ) && said.succeeded()
+            && said.has_read_all
+            && let Some(key) = said.out.get(..12)
+            && key.iter().all(u8::is_ascii_hexdigit)
+        {
+            return String::from_utf8(key.to_vec()).ok();
+        }
+    }
+    None
+}
+
+type Changes = std::collections::HashMap<Vec<u8>, (Vec<u8>, Vec<u8>)>;
+
+/// Compare both sides of each change, including modes and the source path of a rename.
+/// A new base can change what the reviewer sees even when the tip is the same.
+fn changes(from: &str, to: &str) -> Option<Changes> {
+    let raw = Git::of(".")
+        .read(&[
+            "diff-tree",
+            "-r",
+            "-M",
+            "--raw",
+            "--no-abbrev",
+            "-z",
+            from,
+            to,
+        ])
+        .ok()?;
+    let mut fields = raw.split(|b| *b == 0);
+    let mut changes = Changes::new();
+    while let Some(header) = fields.next().filter(|h| !h.is_empty()) {
+        let source = fields.next()?;
+        let path = if header.contains(&b'R') {
+            fields.next()?
+        } else {
+            source
+        };
+        changes.insert(path.to_vec(), (header.to_vec(), source.to_vec()));
+    }
+    Some(changes)
+}
+
+/// Seed only a new range, before even the story starts crit. A missing or unreadable review costs only the marks.
+fn carry_marks(
+    world: &World,
+    config: &Value,
+    session: &str,
+    from: &str,
+    to: &str,
+) -> Option<usize> {
+    if session.len() != 12 || !session.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let reviews = reviews(world, config)?;
+    let old = fs::read(reviews.join(session).join("review.json")).ok()?;
+    let mut old: Value = serde_json::from_slice(&old).ok()?;
+    let cwd = fs::canonicalize(".").ok()?;
+    let cwd = cwd.to_str()?;
+    let range = format!("range:{from}..{to}");
+    let [arg] = old["cli_args"].as_array()?.as_slice() else {
+        return None;
+    };
+    if old["cwd"] != cwd || arg == &range {
+        return None;
+    }
+    let (base, tip) = arg.as_str()?.strip_prefix("range:")?.split_once("..")?;
+    if ![base, tip]
+        .iter()
+        .all(|id| matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    let before = changes(base, tip)?;
+    let now = changes(from, to)?;
+    let marks = old["viewed_files"].as_object_mut()?;
+    marks.retain(|path, mark| {
+        mark["viewed"] == true
+            && mark["auto"] != true
+            && mark.get("head_sha").is_none()
+            && now
+                .get(path.as_bytes())
+                .is_some_and(|change| Some(change) == before.get(path.as_bytes()))
+    });
+    if marks.is_empty() {
+        return Some(0);
+    }
+    let dir = reviews.join(range_key(cwd, &range)?);
+    let review =
+        json!({"cwd":cwd, "cli_args":[range], "review_round":1, "files":{}, "viewed_files":marks});
+    seed(&dir, &review).ok()?;
+    Some(marks.len())
+}
+
+/// Publish a complete file only if crit has not written one, even if another review starts meanwhile.
+fn seed(dir: &Path, review: &Value) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(dir)?;
+    let temp = dir.join(format!("viewed.{}", run::me()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let result = file
+        .write_all(review.to_string().as_bytes())
+        .and_then(|_| fs::hard_link(&temp, dir.join("review.json")));
+    let _ = fs::remove_file(temp);
+    result
 }
 
 /// Give crit the story of the worker about these commits, if there is one. The worker puts it into the state directory of

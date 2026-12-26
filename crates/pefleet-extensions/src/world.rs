@@ -18,6 +18,16 @@ pub struct World {
 }
 
 impl World {
+    pub fn user_home(&self) -> Option<PathBuf> {
+        set("HOME").map(PathBuf::from)
+    }
+
+    pub fn user_state(&self) -> Option<PathBuf> {
+        set("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    }
+
     /// The directory for the files of the goal. With an empty one, they would be looked up in the worktree.
     pub fn state(&self) -> Result<PathBuf, End> {
         let name = "PEFLEET_GOAL_STATE";

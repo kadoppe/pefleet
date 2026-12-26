@@ -524,6 +524,61 @@ fn comments_in_crit_go_to_the_worker() {
     });
 }
 
+#[test]
+fn crit_keeps_only_viewed_files_unchanged_by_rework() {
+    play_on_one_terminal(|s| {
+        with_crit(s);
+        let stub = &s.stage.stub;
+        let tree = s.worktree("a");
+        write(&tree.join("keep me"), "same");
+        write(&tree.join("unread"), "also same");
+        s.git("-C ../repo.worktrees/a add .");
+        s.git("-C ../repo.worktrees/a commit -qm more");
+        write(
+            &stub.join("crit-config.json"),
+            &json!({"output": stub}).to_string(),
+        );
+        write(
+            &stub.join("crit-comments.json"),
+            r#"[{"body":"Fix work.txt"}]"#,
+        );
+        // The session named by fake-crit. Range reviews in crit 0.25.1 store these marks on disk.
+        script(
+            &stub.join("crit-person"),
+            r#"
+dir="$STUB/reviews/2a8eebe2edaa"
+mkdir -p "$dir"
+jq -n --arg cwd "$(pwd -P)" --arg range "range:$PEFLEET_SHOW_FROM..$PEFLEET_SHOW_TO" \
+  '{cwd:$cwd,cli_args:[$range],review_comments:[{body:"old"}],viewed_files:{
+    "keep me":{viewed:true,file_hash:"hash"},"work.txt":{viewed:true},"unread":{viewed:false}}}' > "$dir/review.json"
+echo finish
+"#,
+        );
+        s.run("review a --wait");
+        write(&tree.join("work.txt"), "fixed");
+        s.git("-C ../repo.worktrees/a commit -qam fix");
+        write(&stub.join("crit-comments.json"), "[]");
+        script(
+            &stub.join("crit-person"),
+            r#"
+key=$(printf '%s\0\0range:%s..%s' "$(pwd -P)" "$PEFLEET_SHOW_FROM" "$PEFLEET_SHOW_TO" | shasum -a 256)
+cat "$STUB/reviews/${key:0:12}/review.json" > "$STUB/shown"
+echo finish
+"#,
+        );
+        s.run("review a --wait");
+        let shown: Value = serde_json::from_str(&read(&stub.join("shown"))).unwrap();
+        assert_eq!(
+            shown["viewed_files"],
+            json!({"keep me":{"viewed":true,"file_hash":"hash"}})
+        );
+        assert!(shown.get("review_comments").is_none());
+        let last = records(s).pop().unwrap();
+        let log = s.home().join(format!("reviews/a/{}-2/err", last["since"]));
+        assert!(read(&log).contains("Carried over 1 viewed mark"));
+    });
+}
+
 /// The worker follows `examples/crit-story.md`, and `extensions/review/crit` gives its story to crit.
 #[test]
 fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {

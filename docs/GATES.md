@@ -319,6 +319,7 @@ This is against a slip, yours or that of the agent that looks after your queue. 
 - crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
 - Closing the tab of the browser ends nothing. Open the address again, or use `pefleet review ID --end`.
 - crit keeps comments that you have not finished, and shows them when you open a review of the same commits again.
+- After rework, `review/crit` carries your viewed marks into a new review of the goal. It keeps a mark only if the path, contents and mode on both sides of the diff are the same. The count is in the review's `err` file under `$PEFLEET_HOME/reviews/`. If crit has removed the last review or neither `sha256sum` nor `shasum` is available, the review opens without those marks. An existing review keeps its own marks.
 
 #### With a story
 
