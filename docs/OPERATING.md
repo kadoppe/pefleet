@@ -454,6 +454,8 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
 
+An answered card can still be waiting for the operator. For a [monitored queue](#when-you-expect-continuous-monitoring), look above the cards for a collection warning. It needs no answer and does not count as a card. Use `pefleet inbox | cat` to read all warnings and cards when space is short, or `pefleet inbox --here` in the affected queue.
+
 Suppose your agent spots a bug. You may want to file an issue and leave the fix for later. The Claude Code and Codex skills ask for those decisions separately, even before there is a goal. They also use cards for design, setup and releases. Ordinary questions and updates stay in chat. You can choose another channel. A request you already authorized needs no second yes.
 
 The skills tell the agent to check for an existing card when it changes skills or resumes, announce the title in chat and continue your request within the scope of your reply. Without a queue it can [write a named card](#writing-a-card) from the project directory. Look for that card in plain `pefleet inbox`. If it cannot write one, it should tell you why and what still needs deciding.
@@ -1207,6 +1209,13 @@ Use `pefleet monitor on` in a queue that someone has agreed to look after contin
 - `pefleet monitor status` shows the current listener and daemon separately from the last recorded state. While on, `ready` means no gap is recorded, `missing` gives the start of the grace period and `alerted` means the warning was recorded. The daemon records each transition before trying to notify you once. A crash in between or a problem with notifications can leave you without the message. Check the log for errors.
 - When the queue finishes, the gap clears silently. The request remains for the next batch. The daemon keeps its usual exit rules, including `PEFLEET_WAIT_HUMAN=0`. Checks stop when it stops. On restart an unconfirmed absence gets a new grace period, and an outstanding warning stays in effect. No check can tell what happened while the daemon was down.
 - The request and last gap observation live in `$PEFLEET_HOME/monitor.json`. If pefleet cannot read it, check permissions and the program version. To reset a damaged record, stop the daemon, move the file aside and request monitoring again. Leave `wait.json` alone.
+
+**If inbox warns about collection**, run `pefleet monitor status` in that queue. Return to the original conversation and check `pefleet inbox --here` and earlier actions with the operator before retrying anything.
+
+- “Batch overdue, no receipt” means a batch has waited at least 120 awake seconds for confirmation. Have its owner [collect it](#collecting-batches). Reconnecting a listener alone leaves the batch pending. Check the batch ID against `Last collected`. A receipt says the owner claimed collection. It cannot tell you whether the operator read or acted on your reply.
+- An unverified recovery or unknown collection means pefleet lacks evidence. The daemon may still have a gap recorded, or an untaken operator reply may have waited 120 awake seconds without appearing in the saved or offered position. If the records cannot be read, preserve them and check access and versions. A host that cannot reach the queue cannot report why. Even a quiet inbox cannot confirm that the host can wake the operator.
+
+The warning updates as collection and monitoring resume. Restore one listener with the owner. Turning monitoring off hides the warning and leaves pending work intact.
 
 ### Resuming in the same conversation
 

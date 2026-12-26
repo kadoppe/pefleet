@@ -29,7 +29,7 @@ use crate::reviews::{self, How, Outlook, Review};
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, in_words, next_move};
 use crate::verdicts::{Does, Fate, Files, Own};
-use crate::{daemon, facts, files, stop};
+use crate::{daemon, facts, files, monitor, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
 const LOOK_AGAIN: i64 = 30;
@@ -161,6 +161,54 @@ pub struct Watcher {
     works: Works,
 }
 
+/// What this queue can verify without hearing from the operator.
+fn recovery(
+    settings: &Settings,
+    queue: &Queue,
+    own: &[Card],
+    has_daemon: bool,
+    now: Time,
+) -> Option<&'static str> {
+    use pefleet_kernel::monitor::{GRACE, State};
+
+    let home = &settings.home;
+    let state = match monitor::read(home) {
+        Ok(State::Off) => return None,
+        Err(_) => return Some("state"),
+        Ok(state) => state,
+    };
+    let Ok(cursor) = monitor::delivery::load(home) else {
+        return Some("cursor");
+    };
+    let overdue = |at: Time| queue.sleeps().awake(at.max(0), now) >= GRACE;
+    let alerted = matches!(state, State::Alerted { .. });
+    if let Some(offer) = &cursor.1.pending {
+        if offer.at > now {
+            return Some("cursor");
+        }
+        if overdue(offer.at) {
+            return Some("overdue");
+        }
+        if alerted {
+            return Some("pending");
+        }
+    } else if queue.has_unfinished_goals()
+        && (alerted || matches!(state, State::Missing { since } if !has_daemon && overdue(since)))
+    {
+        return Some("gap");
+    }
+    // A reply notice sent without a daemon does not establish collection.
+    own.iter()
+        .any(|card| {
+            card.waiting_answer().is_some_and(|answer| {
+                overdue(answer.at)
+                    && unresolved(card, Some(queue))
+                    && !monitor::covered(&cursor, &crate::cards::answer_key(card, answer))
+            })
+        })
+        .then_some("reply")
+}
+
 impl Watcher {
     pub fn new(settings: Arc<Settings>, home: String, cards: Cards) -> Watcher {
         Watcher {
@@ -203,6 +251,7 @@ impl Watcher {
         // The questions whose goal is over, and whether it has left the queue. Without the queue, nobody knows.
         let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
         let read = self.queue.read();
+        let mut warning = None;
         let (problem, is_open, follower, mut entries) = match read {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
@@ -255,7 +304,11 @@ impl Watcher {
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
                 let follower = why_doubtful(settings, queue, &entries, now);
-                (queue.check_usable().err(), is_open, follower, entries)
+                let problem = queue.check_usable().err();
+                if problem.is_none() {
+                    warning = recovery(settings, queue, &own, has_daemon, now);
+                }
+                (problem, is_open, follower, entries)
             }
         };
         let questions = own.iter().filter(|card| card.goal.is_none());
@@ -317,6 +370,7 @@ impl Watcher {
             // Without open goals, nobody needs one.
             "no_daemon": is_open && !has_daemon,
             "follower": follower,
+            "recovery": warning,
             "entries": entries,
         })
     }

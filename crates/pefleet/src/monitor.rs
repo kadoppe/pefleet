@@ -19,6 +19,21 @@ use crate::flock;
 /// Saved with the answer when the inbox takes responsibility for notification.
 pub const FALLBACK: &str = "notified_without_daemon";
 
+/// An offer can already be in the owner's hands, even before its receipt.
+pub(crate) fn covered(
+    cursor: &(Option<delivery::Position>, delivery::Delivery),
+    key: &str,
+) -> bool {
+    let (position, delivery) = cursor;
+    position
+        .as_ref()
+        .is_some_and(|p| p.answers.contains_key(key))
+        || delivery
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.next.answers.contains_key(key))
+}
+
 fn outstanding(
     engine: &Engine,
     cursor: Option<&(Option<delivery::Position>, delivery::Delivery)>,
@@ -36,18 +51,10 @@ fn outstanding(
             return false;
         }
         // The card still shows an untaken reply even if collection is unknown.
-        let Some((position, delivery)) = cursor else {
+        let Some(cursor) = cursor else {
             return true;
         };
-        // An offered answer may already be in the owner's hands. A later
-        // answer on the same card has a different key.
-        let key = cards::answer_key(card, answer);
-        let told = |pos: &delivery::Position| pos.answers.contains_key(&key);
-        !position.as_ref().is_some_and(told)
-            && !delivery
-                .pending
-                .as_ref()
-                .is_some_and(|offer| told(&offer.next))
+        !covered(cursor, &cards::answer_key(card, answer))
     })?;
     Some((cards, card))
 }

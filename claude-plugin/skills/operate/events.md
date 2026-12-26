@@ -19,6 +19,8 @@ If `pefleet help` lists `wait --follow`, check `pefleet monitor status` for daem
 
 If a reply notice says collection is unknown, check `pefleet inbox --here` in the original conversation even if `pefleet monitor status` fails. Preserve `wait.json` and check earlier actions before acting. A compatible version may replay a batch you have already seen.
 
+If inbox shows a queue warning, report an overdue batch separately from an unverified recovery. A missing receipt cannot identify a host failure. Check `pefleet monitor status` in that queue and reconcile the batch with its owner. A new listener alone does not confirm collection.
+
 **Local Claude Code with Monitor**, if `pefleet help` lists `monitor watch` and this conversation owns the queue:
 
 1. Check `pefleet check` against the original STATE from the same local directory. With monitoring on and no listener, start `pefleet monitor watch` directly in Monitor with the longest available timeout. Keep the handle across work and turns. Check status again. If a stale listener blocks you, stop only your own verified handle, wait for absence and reconnect. Otherwise report the conflict.

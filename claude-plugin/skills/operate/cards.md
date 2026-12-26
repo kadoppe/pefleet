@@ -2,6 +2,8 @@
 
 For a monitored queue, use the listener's trusted launcher, directory and queue settings for `pefleet inbox --here` when available and for all card commands. Verify STATE before taking an answer.
 
+If inbox warns about collection, follow [the recovery instructions](events.md) in the original conversation. Leave existing replies in place. A queue warning needs no vote and a batch receipt does not settle a card.
+
 ## Before asking
 
 Filing an issue and starting work are separate decisions. If you notice a bug while watching a queue and need permission for both, give each its own card. A yes to filing alone leaves the work pending. Apply the same check to a design choice, a setup change or a release, even without a goal.
