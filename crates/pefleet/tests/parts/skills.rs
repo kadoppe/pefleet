@@ -34,11 +34,6 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Command,
-        &["top"],
-        "a view for the eyes of a person. An agent has `list` and `gates`",
-    ),
-    (
-        Kind::Command,
         &["extension new"],
         "writing an extension is a work of its own, and docs/EXTENSIONS.md has all of it",
     ),

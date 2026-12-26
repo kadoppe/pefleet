@@ -241,7 +241,7 @@ fn a_note_of_a_gate_names_the_same_things_as_the_request_of_a_step() {
         assert!(list.contains(&format!("s: {shown}\n")), "{list}");
         let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
         assert_eq!(gate["note"], json!(shown));
-        // `top` draws this object.
+        // Readers of public state see this object.
         let state: Value = serde_json::from_str(&s.run("state")).unwrap();
         let need = &state["goals"][0]["needs_person"];
         assert_eq!(need["text"], json!(shown));

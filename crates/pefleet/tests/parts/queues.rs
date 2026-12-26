@@ -138,6 +138,7 @@ fn state_shows_all_queues_with_the_local_one_first() {
 fn stream(
     scene: &Scene,
     place: &str,
+    other: &str,
 ) -> (
     Started,
     std::sync::mpsc::Receiver<Value>,
@@ -159,6 +160,16 @@ fn stream(
             }
         }
     });
+    let header = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let queues: Vec<_> = [place, other]
+        .into_iter()
+        .map(|path| {
+            let dir = scene.dir(path).join(".pefleet");
+            let name = Path::new(path).file_name().unwrap().to_str().unwrap();
+            json!({"home":dir.canonicalize().unwrap(),"name":name})
+        })
+        .collect();
+    assert_eq!(header, json!({"stream":"queues","queues":queues}));
     (child, rx, stop)
 }
 
@@ -190,7 +201,7 @@ fn stream_keeps_reading_the_home_it_names() {
     let alias = scene.dir("local/web/.pefleet");
     fs::create_dir_all(alias.parent().unwrap()).unwrap();
     symlink(&first, &alias).unwrap();
-    let (mut child, rx, stop) = stream(&scene, "local/web");
+    let (mut child, rx, stop) = stream(&scene, "local/web", "two/web");
     next(&rx, "web", |row| row["goals"][0]["goal"] == "first");
     next(&rx, "web", |row| row["goals"][0]["goal"] == "second");
     let replacement = scene.dir("local/web/new");
@@ -210,20 +221,20 @@ fn stream_keeps_reading_the_home_it_names() {
 }
 
 #[test]
-fn stream_reports_a_final_idle_sample_and_reactivation() {
+fn stream_hides_an_idle_queue_once_and_restores_it() {
     let scene = Scene::new();
     scene.queue("web", &[]);
     scene.queue("infra", &["dns"]);
     scene.note("infra");
-    let (mut child, rx, stop) = stream(&scene, "web");
+    let (mut child, rx, stop) = stream(&scene, "web", "infra");
     let own = next(&rx, "web", |_| true);
     assert_eq!(own["queue"]["call"], "pefleet");
     let before = next(&rx, "infra", |v| v["goals"][0]["goal"] == "dns");
     scene.goals("infra", &[]);
-    let last = next(&rx, "infra", |v| {
-        v["goals"] == json!([]) && v["queue"]["problem"].is_null()
-    });
-    assert_eq!(last["queue"], before["queue"]);
+    let hidden = json!({"stream":"hide","home":before["queue"]["home"]});
+    assert!((0..8).any(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap() == hidden));
+    next(&rx, "web", |_| true);
+    next(&rx, "web", |_| true);
     assert_eq!(scene.names("web"), ["web"]);
     scene.goals("infra", &["mail"]);
     next(&rx, "infra", |v| v["goals"][0]["goal"] == "mail");
@@ -243,11 +254,8 @@ fn stream_keeps_updating_when_another_queue_is_stuck() {
     let made = Command::new("mkfifo").arg(&history).status();
     assert!(made.unwrap().success());
 
-    let (mut child, rx, stop) = stream(&scene, "web");
+    let (mut child, rx, stop) = stream(&scene, "web", "infra");
     next(&rx, "web", |v| v["goals"][0]["goal"] == "search");
-    let stuck = next(&rx, "infra", |v| v["queue"]["problem"] == "no answer yet");
-    assert!(stuck["slots"]["taken"].is_null());
-    assert!(stuck["goals"].is_array());
     scene.goals("web", &["search", "cart"]);
     next(&rx, "web", |v| v["goals"][1]["goal"] == "cart");
     use std::os::unix::fs::OpenOptionsExt;
@@ -259,7 +267,10 @@ fn stream_keeps_updating_when_another_queue_is_stuck() {
             .unwrap(),
     );
     let recovered = next(&rx, "infra", |v| v["goals"][0]["goal"] == "dns");
-    assert_eq!(recovered["queue"]["home"], stuck["queue"]["home"]);
+    assert_eq!(
+        recovered["queue"]["home"],
+        json!(history.parent().unwrap().canonicalize().unwrap())
+    );
     assert!(recovered["queue"]["problem"].is_null());
     stop.send(()).unwrap();
     assert!(child.wait().unwrap().success());
@@ -273,7 +284,15 @@ fn stream_notices_a_closed_pipe_even_when_idle() {
     scene.goals("infra", &[]);
     let mut cmd = scene.command("elsewhere", &["state", "--all", "--stream"]);
     let mut child = Started(cmd.stdout(Stdio::piped()).spawn().unwrap());
-    drop(child.0.stdout.take());
+    let mut lines = BufReader::new(child.0.stdout.take().unwrap()).lines();
+    let mut read = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+    let header = read();
+    assert_eq!(header["stream"], "queues");
+    assert_eq!(
+        read(),
+        json!({"stream":"hide","home":header["queues"][0]["home"]})
+    );
+    drop(lines);
     assert!(child.wait().unwrap().success());
 }
 
@@ -405,7 +424,11 @@ fn a_note_that_leads_nowhere_is_skipped() {
     assert_eq!((nothing.code, &*nothing.out), (Some(0), ""));
 
     let empty = scene.run("elsewhere", &["state", "--all", "--stream"]);
-    assert_eq!((empty.code, &*empty.out), (Some(0), ""));
+    assert_eq!((empty.code, &*empty.out), (Some(1), ""));
+    assert!(empty.err.contains("no queue"));
+    let missing = scene.run("elsewhere", &["state", "--stream"]);
+    assert_eq!((missing.code, &*missing.out), (Some(1), ""));
+    assert!(missing.err.contains("no queue"));
 }
 
 #[test]

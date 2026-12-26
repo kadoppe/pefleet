@@ -58,7 +58,7 @@ Some gates need a long review, and others only a short look, such as at the resu
 { "name": "decide", "type": "gate", "quick_decision": true, "note": "keep the result of the trial? {{state}}/result.md" }
 ```
 
-- **What it does:** such goals come first in [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) and in NEEDS YOU of `top`, and `list` names them below its table. `inbox` and `list` leave them out while a [follower](OPERATING.md#who-has-the-next-move) says that the next move is not yours. The notification and `wait` say that it is a quick decision, and [`insights`](REPORTS.md#finding-the-bottleneck) has their time apart. It opens no gate, and changes nothing about slots, resources and the order in which goals run.
+- **What it does:** such goals come first in [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place), and `list` names them below its table. `inbox` and `list` leave them out while a [follower](OPERATING.md#who-has-the-next-move) says that the next move is not yours. The notification and `wait` say that it is a quick decision, and [`insights`](REPORTS.md#finding-the-bottleneck) has their time apart. It opens no gate, and changes nothing about slots, resources and the order in which goals run.
 - **When to use it:** if a minute is enough. If every gate has the mark, it says nothing. No shipped pipeline has it, because their gates are for reviews.
 - **If the gate is the last step,** `approve` ends the goal, whether you want to keep the result or not. `reject` sends the worker back to work, so it does not mean "drop it". What becomes of the branch is up to you.
 - If the goal comes [back to the gate](#back-to-the-gate) because somebody has to look again, it counts as a review.

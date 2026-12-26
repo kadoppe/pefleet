@@ -7,7 +7,7 @@
 //!
 //! What the person has answered stays in the list until an agent has said what came of it, and for a while after that.
 //!
-//! The objects are only for the view in `top/`. No command prints them, so none of their keys are promised.
+//! Only `inbox_view` consumes these objects. No command prints them, so none of their keys are promised.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

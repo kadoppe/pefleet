@@ -37,7 +37,7 @@ mod retro;
 mod review_tools;
 mod reviews;
 mod sent;
-mod top;
+mod state_stream;
 mod update;
 mod wait;
 mod worktrees;

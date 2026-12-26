@@ -2160,15 +2160,13 @@ person can open the gate in any case.
 What the views count as the person's follows from the same answer, through one rule of the kernel,
 `waits_elsewhere`. It says `others` or `worker` only if pefleet itself has nothing for the person there: no watcher
 asks for them, no errand has failed, nothing has to be looked at again, and the worker can still get an errand. So
-`inbox`, `list`, `top` and the first call of `wait` agree, and none of them has a second way to guess. `state` has the
-result as a key of its own beside `needs_person`, because `top` only reads `state`.
+`inbox`, `list` and the first call of `wait` agree. Other programs get the same answer
+from `state` beside `needs_person`.
 
-The two read-only dashboard views can change on their own release schedule. A single trusted
-program gets the absolute path of the core that called it, so a project's search path cannot
-choose another program for either direction. Inbox stays with the code that checks an answer.
-Ordinary `state --all` waits for a whole snapshot. A live dashboard needs to see each answer
-as it arrives, even if another disk stops answering. The [stream](REPORTS.md#live-updates-for-several-queues)
-sends one last idle sample so that a reader can distinguish a queue that finished from a slow one.
+An ordinary `state --all` snapshot waits for all the queues. A reader of [live state](REPORTS.md#live-state-updates)
+needs to know which queues are still answering. The initial list gives their identities before the first
+read. Each queue then updates independently. An explicit hide record distinguishes an idle queue
+from one whose disk has stopped answering. All of this uses the same public state objects.
 
 Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
 whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,

@@ -39,7 +39,7 @@ added there. The test also notices if one of these two crates names a file which
 such as `segments.json`. When the test fails, its message says what to do. [Other rules](#what-a-program-checks) are
 checked too.
 
-The command layer forwards `top` and `state --html` through `commands/dispatch.rs` before loading settings. The separate dashboard reads the same public JSON as any other program. For `state --all --stream`, `commands/stream.rs` runs independent readers from `state.rs` and serializes their output. No dashboard code is linked into core.
+The command layer in `commands/stream.rs` publishes public state updates. It runs a reader from `state.rs` per queue and writes their results to one stream. Consumers run independently of core.
 
 ## The kernel
 

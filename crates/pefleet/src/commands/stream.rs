@@ -4,13 +4,13 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Done, Engine, Settings, need_queue, now, other_queues, queues, state, told};
-use serde_json::Value;
+use super::{Done, Engine, Settings, need_queue, other_queues, queues, state, told};
+use serde_json::{Value, json};
 
 struct Feed {
     own: bool,
-    visible: bool,
-    first: Option<Settings>,
+    hidden: bool,
+    identity: Value,
     updates: Receiver<Value>,
 }
 
@@ -26,7 +26,8 @@ impl Feed {
         settings.kernel.goal_state = crate::files::goal_state_pattern(&home);
         settings.home = home;
         let (sender, updates) = mpsc::sync_channel(1);
-        let first = Some(settings.clone());
+        let identity =
+            json!({"home":settings.home.to_string_lossy(),"name":settings.project_name()});
         let (texts, span) = (ask.texts, ask.span);
         thread::Builder::new()
             .spawn(move || {
@@ -42,37 +43,27 @@ impl Feed {
             .map_err(|e| format!("cannot start a queue reader: {e}"))?;
         Ok(Self {
             own,
-            visible: false,
-            first,
+            hidden: false,
+            identity,
             updates,
         })
     }
 
-    fn next(&mut self, ask: &state::Ask, overdue: bool) -> Result<Option<Value>, String> {
+    fn next(&mut self) -> Result<Option<Value>, String> {
         let object = match self.updates.try_recv() {
             Ok(object) => object,
             Err(TryRecvError::Disconnected) => return Err("a queue reader stopped".into()),
-            Err(TryRecvError::Empty) => {
-                let Some(settings) = self.first.as_ref().filter(|_| overdue) else {
-                    return Ok(None);
-                };
-                state::object(
-                    settings,
-                    Err(&"no answer yet".into()),
-                    &Default::default(),
-                    None,
-                    &mut state::Sessions::default(),
-                    now(),
-                    ask,
-                )
-            }
+            Err(TryRecvError::Empty) => return Ok(None),
         };
-        self.first = None;
-        let visible = self.own || state::is_alive(&object);
-        // Send the final idle sample once. Silence can also mean a slow disk.
-        let send = visible || self.visible;
-        self.visible = visible;
-        Ok(send.then_some(object))
+        if self.own || state::is_alive(&object) {
+            self.hidden = false;
+            Ok(Some(object))
+        } else if self.hidden {
+            Ok(None)
+        } else {
+            self.hidden = true;
+            Ok(Some(json!({"stream":"hide","home":self.identity["home"]})))
+        }
     }
 }
 
@@ -89,26 +80,39 @@ fn closed() -> bool {
     ready > 0 && output.revents & (libc::POLLHUP | libc::POLLERR) != 0
 }
 
-pub(super) fn run(engine: &Engine, ask: &state::Ask) -> Done {
-    let own = need_queue(engine)
-        .is_ok()
-        .then(|| (engine.settings.clone(), true));
-    let others = other_queues(engine).into_iter().map(|s| (s, false));
+pub(super) fn run(engine: &Engine, ask: &state::Ask, all: bool) -> Done {
     let mut feeds = Vec::new();
-    for (settings, local) in own.into_iter().chain(others) {
-        feeds.push(Feed::start(settings, local, ask)?);
+    match need_queue(engine) {
+        Ok(()) => feeds.push(Feed::start(engine.settings.clone(), true, ask)?),
+        Err(error) if !all => return Err(error),
+        Err(_) => {}
     }
-    let start = Instant::now();
+    if all {
+        for settings in other_queues(engine) {
+            feeds.push(Feed::start(settings, false, ask)?);
+        }
+    }
+    if feeds.is_empty() {
+        return told("no queue is known");
+    }
     let mut out = io::stdout().lock();
-    while !feeds.is_empty() && !closed() {
+    let mut send = |record: &Value| match writeln!(out, "{record}").and_then(|_| out.flush()) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(format!("cannot write state: {error}")),
+    };
+    if all {
+        let queues: Vec<_> = feeds.iter().map(|feed| &feed.identity).collect();
+        if !send(&json!({"stream":"queues","queues":queues}))? {
+            return Ok(());
+        }
+    }
+    while !closed() {
         for feed in &mut feeds {
-            if let Some(object) = feed.next(ask, start.elapsed() >= Duration::from_secs(3))?
-                && let Err(error) = writeln!(out, "{object}").and_then(|_| out.flush())
+            if let Some(object) = feed.next()?
+                && !send(&object)?
             {
-                if error.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
-                }
-                return told(format!("cannot write state: {error}"));
+                return Ok(());
             }
         }
         thread::sleep(Duration::from_millis(50));

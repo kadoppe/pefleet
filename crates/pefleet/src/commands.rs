@@ -1,8 +1,6 @@
 //! The commands, except for `adopt`.
 
 mod add;
-mod dispatch;
-pub use dispatch::dashboard;
 mod planned;
 mod stream;
 
@@ -182,8 +180,24 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     done
 }
 
-fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
-    match command {
+// Recognize commands before loading shell configuration, from the same arms
+// that run them once the settings are available.
+macro_rules! commands {
+    ($engine:ident, $command:ident, $rest:ident; $($name:pat => $action:expr),+ $(,)?) => {
+        fn known(command: &str) -> bool {
+            matches!(command, "inbox" | $($name)|+)
+        }
+
+        fn run_command($engine: &mut Engine, $command: &str, $rest: &[&str]) -> Done {
+            match $command {
+                $($name => $action,)+
+                _ => Err(Failure::Usage),
+            }
+        }
+    };
+}
+
+commands! {engine, command, rest;
         "init" => init(engine),
         "add" => add::run(engine, rest),
         "list" | "ls" => show_list(engine),
@@ -207,7 +221,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             } else {
                 issues::run(engine, rest)
             }
-        }
+        },
         "preview" => sent::run(engine, rest),
         "monitor" => monitoring(engine, rest),
         "wait" => wait_for_news(engine, rest),
@@ -230,41 +244,51 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "start" => {
             need_named_terminal(&engine.settings)?;
             start_daemon(engine)
-        }
+        },
         "stop" => stop_daemon(engine),
         "tick" => {
             need_named_terminal(&engine.settings)?;
             tick(engine)
-        }
+        },
         "run" => {
             need_named_terminal(&engine.settings)?;
             need_sound_queue(engine)?;
             let settings = &engine.settings;
             rounds::note_panics(settings.home.clone(), settings.log.clone());
             engine.run_with_intake(planned::job(settings))
-        }
+        },
         "continue" => resume(engine, rest),
         "back-to-gate" => back_to_gate(engine, rest),
         "accept" => accept(engine, rest),
         "adopt" => {
             need_named_terminal(&engine.settings)?;
             adopt::run(engine, rest)
-        }
+        },
         "card" => {
             if rest.first() == Some(&"--planned") {
                 planned::next::review(engine, rest)
             } else {
                 card::run(engine, rest)
             }
-        }
+        },
         "review" => review::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
         "tidy" => clean_up(engine, rest),
         "orchestrate" => orchestrate::run(engine, rest),
         "extension" => author::run(engine, rest),
-        _ => Err(Failure::Usage),
+}
+
+/// Unknown commands and invalid state requests need no project or queue.
+pub fn check_command(words: &[String]) -> Done {
+    let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
+    if !known(command) {
+        return Err(Failure::Usage);
     }
+    if command == "state" {
+        state_options(&rest.iter().map(String::as_str).collect::<Vec<_>>())?;
+    }
+    Ok(())
 }
 
 fn ended(view: Result<inbox_view::End, String>) -> Done {
@@ -800,10 +824,8 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
     Ok(())
 }
 
-/// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
-/// too, because a program that asks again and again has nothing else to show.
-fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work] [--all [--stream]] | state --html";
+fn state_options(words: &[&str]) -> Result<(state::Ask, bool, bool), Failure> {
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all] [--stream]";
     let mut ask = state::Ask::default();
     let mut stream = false;
     let mut all = false;
@@ -820,12 +842,14 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
             _ => return told(USAGE),
         }
     }
+    Ok((ask, all, stream))
+}
+
+/// A snapshot includes a problem object even when the queue cannot be read.
+fn show_state(engine: &Engine, words: &[&str]) -> Done {
+    let (ask, all, stream) = state_options(words)?;
     if stream {
-        return if all {
-            stream::run(engine, &ask)
-        } else {
-            told(USAGE)
-        };
+        return stream::run(engine, &ask, all);
     }
     if !all {
         let (found, problem) = state_of(&engine.settings, &ask);

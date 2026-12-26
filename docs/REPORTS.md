@@ -156,7 +156,7 @@ NOT NOW
 
 If the limit was `0` for a while, there is no suggestion about slots. If it cannot tell what to change, it says why: too few goals moved, or lines are missing for too much of the time, for example because an older pefleet ran. It still shows what it measured, and with too few goals also causes that are too small for a line otherwise. Only if nothing is recorded for that time, there is nothing to show. After a change, [compare](#comparing-two-periods) the time before it with the time after it. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
 
-**`insights` or `BOTTLENECK` in `top`?** `top`, and `bottleneck` in [`state`](#the-whole-queue-for-other-programs), answer "What holds up most of the goals in line at this moment?" There, goals that have not started count too, and pefleet goes on from holder to holder up to the last one. `insights` answers "What did goals under way wait for in this period?", with the goal that had it at that moment. It names no single bottleneck, because there can be several in a day.
+**`insights` or `state`?** The `bottleneck` field in [`state`](#the-whole-queue-for-other-programs) answers "What holds up most of the goals in line at this moment?" There, goals that have not started count too, and pefleet goes on from holder to holder up to the last one. `insights` answers "What did goals under way wait for in this period?", with the goal that had it at that moment. It names no single bottleneck, because there can be several in a day.
 
 ### How long decisions wait
 
@@ -359,90 +359,27 @@ In `numbers`:
 
 All of these keys are always there. They can still change, because they are [not promised yet](STABILITY.md#not-yet). What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
 
-## The queue on the whole screen
+## The diff of a goal
 
-Both this view and the [browser snapshot](#a-queue-in-the-browser) require the [separate dashboard](INSTALL.md#dashboard). Core forwards the arguments to `pefleet-dashboard top` or calls `pefleet-dashboard html`. It sets `PEFLEET_PROGRAM` to the absolute path of the running core executable. The dashboard calls that executable directly for `state` in the original directory and environment, preserving queue and sandbox selection. File input needs no queue.
-
-`pefleet top` shows how the queue is: who works on what, what needs you, who waits for whom, and how it came to that. It looks again each second, whether or not a daemon runs. It only looks: it changes nothing, takes no lock and asks no terminal. If you want to know what you have to decide and why, [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) shows that.
-
-**It also shows what the workers run.** Such a command can contain a secret, so use `--no-text` if others can see your screen. Reasons and notes stay, and they can quote a worker or the output of a command.
-
-- **The graph at the top** shows how many records the workers wrote, with the newest on the right. The height of a column is their number in the minute before it, and the number at the top left is the end of the scale. An orange `▴` below it is a goal that got done at that time.
-- **The first line** ends with the [themes in focus](CONCEPTS.md#themes-and-the-focus), if there are any and there is room. With several queues they are left out, because each has its own.
-- **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
-- **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal. [Quick decisions](PIPELINES.md#quick-decisions) come first. Gates that [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) hides, because others or their worker have the next move there, are left out, and a dim line at the end counts them, as in `28 wait for others or their worker`. In the small view, that is `+28 elsewhere` after the title.
-- **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
-
-On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
-
-**To see more of a goal,** select it and press enter: why it needs you, its [theme](CONCEPTS.md#themes-and-the-focus), what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands by itself, and only the last one for you, with `d`. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
-
-- **LINK** shows the address reported by the [follower](OPERATING.md#who-has-the-next-move), such as a pull request. Without a link, **BRANCH** shows the branch unless **DIFF** already names it.
-- **RECENT** shows the latest request for a fix from a check, start or return of an errand, and rejection, newest first. The step after “sent back to” is where work resumes. Only events still in [the last 100 events](#the-whole-queue-for-other-programs) since the last reset or removal count. A busy queue can push older events out of view.
-
-| Key | What it does |
-|---|---|
-| `↑`, `↓` | Select a goal, or a `+3` |
-| enter, esc | Open what is selected, and go back |
-| `?` | Show the keys, and what the marks mean |
-| `d` | Show [what the goal has changed](#the-diff-of-a-goal): the one that is open, or else the one that is selected |
-| `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days. Only the large view shows it |
-| `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
-| `tab` | With [several queues](#several-queues), show the next one alone, and after the last one all of them again |
-| Ctrl-L | Draw everything again |
-| `q`, Ctrl-C | Quit |
-
-If the queue cannot be read, the view stays as it was for up to 3 seconds, because somebody may be writing the file. After that, NEEDS YOU says why, and the goals come back as soon as the queue can be read. If only a value in there is wrong, NEEDS YOU says which, and the goals stay in view. If what is shown is more than 15 seconds old, for example because a disk does not answer, the first line says how old it is. `top` keeps the settings from its start, so start it again after you have changed `pefleet.conf`.
-
-`pefleet top --from FILE` shows a file instead, with what [`pefleet state --work`](#the-whole-queue-for-other-programs) has printed, and reads it again each second. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example. `t` cannot show more of the past than the file has.
-
-**Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
-
-With `--terminal-colors`, `top` takes the background, the text and the palette that you have chosen for your terminal, as [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) always does. A color means the same as before. But a palette has no shades, so what is old or over is only faint, what is new is not brighter, and panels have no tint.
-
-**Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. In names and texts, only these same characters are replaced.
-
-### The diff of a goal
-
-`d` shows what the branch of a goal has changed since it left the branch that the work goes to, in the pager that you have set for git. When you close the pager, the view comes back as it was.
+In [inbox](OPERATING.md#everything-that-needs-you-in-one-place), `d` shows what the branch of a goal has changed since it left the branch that the work goes to, in the pager that you have set for git. When you close the pager, the view comes back as it was.
 
 - Changes that are not committed yet are not in there, and after a merge there are none any more. If there is nothing to show, you are told so.
 - Many pagers end by themselves if everything fits on the screen. So if the pager ends within 2 seconds, or if git fails, press any key to go back. If git itself needs longer than that for a short diff, the view can come back too early. Press `d` again then.
 - `d` does nothing for a goal without a worktree, such as one that has not started.
 - It changes nothing, and takes no lock that could be in the way of the worker. It does not use a program that you have set with `diff.external`, but the pager can be one such as `delta`.
-- With `--from FILE`, git looks at the directory that the file names, so this only works on the computer that the file is from. git uses the settings of that repository, which can start programs, so do not press `d` with a file that you do not trust.
-- If `top` is told to end by a signal, it does so when you close the pager.
+- If inbox receives a signal to end, it exits after you close the pager.
 
-### Several queues
+## Several queues
 
-`pefleet top --all` shows all your queues in one view, from every directory in which other commands of pefleet work, and outside of repositories. The name of the queue comes before each goal, as in `web/search`, cut if it is long, and steps of the same name share a column. The first line has the slots of each queue, or `NO DAEMON`. `tab` shows one queue alone.
+`pefleet state --all` works inside and outside repositories. It prints one object per visible queue.
 
 - **pefleet knows a queue from the first start of its daemon.** The daemon leaves a note about where its queue is in `~/.local/state/pefleet/queues`, or below `XDG_STATE_HOME` if you have set that. If it cannot write the note, the log says so, and the daemon goes on. You can delete a note at any time, and the next start of the daemon writes it again.
 - Shown are the queue of the directory you are in, and those with a daemon or an open goal. If two projects have the same name, the directories above them come before it.
 - **The name of a queue** is that of its repository. With `PEFLEET_HOME` or outside of a repository, it is the directory above a home such as `.pefleet`, `.local/pefleet` or `.state`, and any other home has its own name. Of two queues in one project, the one that is not in `.pefleet` has its place behind the name, as in `web/.local`. [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) uses the same names and does not cut them.
-- **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. You are told why when `top` starts, and see it again when you quit.
+- **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. The reason goes to standard error.
 - `PEFLEET_*` variables in your environment do not count for the other queues. What you have set only in the environment of their daemon is not known, except for `PEFLEET_HOME`.
-- **In a [sandbox](REFERENCE.md#trying-things-in-a-sandbox),** `top` and `inbox` show only the queues of that sandbox, with `SANDBOX` in the first line. Queues of a sandbox are never in your ordinary views.
-- `top` looks for queues when it starts. Start it again to see one that is new.
-- Before there is a view, `top` reads the settings of one queue after the other, so a `pefleet.conf` that takes long holds it up. After that, if one queue gives no answer, the others go on, and the first line says how old it is.
-
-`pefleet state --all` prints the same queues as JSON, one line for each, and `top --from FILE` shows such a file too.
-
-## A queue in the browser
-
-This view requires [pefleet-dashboard](INSTALL.md#dashboard).
-
-To see what needs you and which goals hold up others, run these in the project:
-
-```bash
-view=$(mktemp -d) && pefleet state --html > "$view/queue.html" && printf '%s\n' "$view/queue.html"
-```
-
-Open the printed file with your browser's **Open File** command. The page needs no server, scripts or network. It shows one queue at the local time printed at the top. **Reloading alone shows the old snapshot.** To refresh in the same shell, run `pefleet state --html > "$view/queue.html"` again and reload after it succeeds. If it fails, disregard the page. Delete the file when finished.
-
-Goals that need you come first, excluding gates that wait for others or a worker. If the queue is damaged, a warning replaces all rows. The other groups show work in progress, goals that wait and finished goals. Step numbers include the current step. Elapsed time starts when the goal entered its current state. Unknown means the record is missing or the time is in the future. A quiet worker has reached the same silence threshold as in [the state object](#the-whole-queue-for-other-programs). If the daemon is down, a running goal may still be listed.
-
-Use `--html` alone. It reads the same state as plain `pefleet state` and changes nothing. It shows categories of reasons and leaves out messages, prompts, commands, links to issues and transcript text. Keep the file private. Project, goal, step and resource names are visible. Use `pefleet list` to check the current reasons before deciding.
+- **In a [sandbox](REFERENCE.md#trying-things-in-a-sandbox),** only its queues are visible. They never appear in your ordinary views.
+- Settings load one queue at a time. A slow `pefleet.conf` can delay startup.
 
 ## The whole queue for other programs
 
@@ -461,13 +398,27 @@ $ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
 - If it can be read, but [a value in there is wrong](OPERATING.md#the-daemon) or two goals have the same ID, `queue.problem` says where, and all goals wait. `goals` and everything else are there as usual, and the exit code is 0.
 - `--all` prints one object for each of [your queues](#several-queues), each on a line of its own. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
 
-### Live updates for several queues
+### Live state updates
 
-`pefleet state --all --stream [--work] [--span 3h]` keeps writing complete single-queue objects, one per line, flushing each as it is ready. There is no global order or boundary between rounds. Use the absolute `queue.home` as identity and replace that queue's previous sample. Use ordinary `state --all` for a snapshot. Only `--work` includes tool text. Live `top --all` requests it unless you give `--no-text`.
+`pefleet state [--all] --stream [--work] [--span 7d]` flushes each JSON record on its own line ending in LF. The default span is `3h`. As with snapshots, only `--work` includes tool text. Restart to pick up new queues or settings. Closing the pipe ends the stream, even while all readers are silent.
 
-Core discovers queues and loads settings once at startup. Restart for new queues, settings or a different span. After discovery, each queue updates independently about once a second. A first read taking over three seconds produces a problem object with `queue.problem` set to `no answer yet`. Later delays leave the old `as_of` in effect. Silence alone never removes a queue.
+`pefleet state --stream` requires a local queue at startup. It writes only ordinary state objects. A later read failure appears in `queue.problem`. Reading continues so a new object can report recovery.
 
-Keep the local queue even when idle. In this stream its `queue.call` is exactly `pefleet`. Treat this field as text and never execute it. Another queue appears while it has a daemon, a problem or a goal whose status differs from `done`. When all three conditions cease, one last object reports that idle state. Remove that row until it becomes active again. If only idle remote queues are known, the stream can stay silent. With no known queues it ends successfully without output. Closing the pipe ends it even during silence. The stream cannot be combined with `--html`.
+`pefleet state --all --stream` fails at startup if no queues are known. Otherwise the first line lists all known queues in discovery order, including idle ones, with the local queue first when present. For example:
+
+```json
+{"stream":"queues","queues":[{"home":"/a","name":"A"},{"home":"/b","name":"B"}]}
+```
+
+After discovery, each reader samples about once a second. Replace the previous state for the absolute `queue.home` whenever a complete object arrives. A slow queue can leave its first result pending or its `as_of` stale while others update.
+
+The local queue stays visible. Other queues are visible while they have a daemon, a problem or a goal other than `done`. For each initially inactive or newly hidden queue, remove its state on receipt of a line like this:
+
+```json
+{"stream":"hide","home":"/b"}
+```
+
+Keep its place in the initial list. The next ordinary object for that home makes it visible again.
 
 ### State fields
 
@@ -507,7 +458,7 @@ A goal has these keys:
 | `done_at` | When it got done |
 | `needs_person` | What only a person can do, or `null`, as while the [conditions](GATES.md#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal, or could not do its work), `dialog` (the worker is [at a dialog](OPERATING.md#a-worker-at-a-dialog) and has to be answered in its terminal, also during an errand) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources, also while conditions are being asked). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, `commit` the one that the goal had when it got there, `quick_decision` whether the gate needs only a [quick decision](PIPELINES.md#quick-decisions), and `paused_since` since when a person has [paused](OPERATING.md#pausing-a-goal-at-its-gate) the goal there, or `null`. With `watch`, `broken` is `true` if no watcher has found anything: each of those with a note is broken or could not run |
 | `next_move` | Who has the next move at the gate, if a [follower](OPERATING.md#who-has-the-next-move) has said it, as in [`gates`](GATES.md#the-keys-of-gates). During an errand, it is what the follower said last, and `busy_with` says the rest. `needs_person` stays as it is |
-| `waits_elsewhere` | `others` or `worker` if the goal waits at a gate for somebody else and not for you, as [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) decides it from `next_move`. Otherwise `null`, also without a follower, and whenever pefleet itself has something for you there. NEEDS YOU in `top` leaves such goals out. `needs_person` stays as it is |
+| `waits_elsewhere` | `others` or `worker` if the goal waits at a gate for somebody else and not for you, as [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) decides it from `next_move`. Otherwise `null`, also without a follower, and whenever pefleet itself has something for you there. `needs_person` stays as it is |
 | `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot`, `check` (a check of the goal itself has to end), `disk` (little disk space is left) or `usage_limit` (a new worker would meet the usage limit that another goal has met). Empty if the next round starts the goal |
 | `passed` | How often you have [put another goal ahead of it](OPERATING.md#changing-a-goal-in-the-queue), or `0`. It ends when the goal starts. Being passed because of [who goes first](CONCEPTS.md#who-goes-first) does not count |
 | `holds` | The resources that it holds |

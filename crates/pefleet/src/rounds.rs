@@ -601,7 +601,7 @@ impl Engine {
         self.remember(&lines);
         if let Err(why) = queues::note(&self.settings) {
             self.log(&format!(
-                "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"
+                "WARN {why}. `state --all` will not show this queue elsewhere"
             ));
         }
         let ended = self.rounds(&post, intake);

@@ -414,7 +414,7 @@ const UNNAMED: &[&str] = &[
 /// The commands as the program looks for them. The words for the help are the only ones that are not read from the source.
 fn commands() -> Vec<String> {
     let source = read(&root().join("crates/pefleet/src/commands.rs"));
-    let (_, all) = source.split_once("\nfn run_command(").unwrap();
+    let (_, all) = source.split_once("\ncommands! {").unwrap();
     let (all, _) = all.split_once("\n}\n").unwrap();
     // An arm is one name or several, as in `"list" | "ls" => show_list(engine),`. A long one has a line for each name.
     let arms = all.lines().filter_map(|line| line.strip_prefix("        "));
@@ -427,12 +427,6 @@ fn commands() -> Vec<String> {
     // So does `main`, which calls each of them `word`.
     let main = read(&root().join("crates/pefleet/src/main.rs"));
     names.extend(between(&main, "word == \"", '"'));
-    let views = read(&root().join("crates/pefleet/src/commands/dispatch.rs"));
-    names.extend(
-        between(&views, "word == \"", '"')
-            .into_iter()
-            .filter(|word| word != "state"),
-    );
     names.extend(["help", "-h", "--help"].map(String::from));
     names
 }
@@ -441,7 +435,7 @@ fn commands() -> Vec<String> {
 #[test]
 fn every_command_is_in_the_usage_and_on_the_page() {
     let commands = commands();
-    for known in ["init", "ls", "extension", "top", "inbox", "--version"] {
+    for known in ["init", "ls", "extension", "state", "inbox", "--version"] {
         assert!(
             commands.iter().any(|name| name == known),
             "{known} is not found in the source: {commands:?}"

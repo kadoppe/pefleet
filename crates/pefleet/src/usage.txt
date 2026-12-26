@@ -85,12 +85,12 @@ Usage: pefleet <command> [arguments]
                            show which gates opened without a person, the newest last, also those of goals that
                            were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
-  state [--span 3h] [--work] [--all [--stream]] | state --html
+  state [--span 3h] [--work] [--all] [--stream]
                            print everything about the queue as one JSON object, for programs that show it. --span
                            is how far back its history goes. --work adds what the workers use their tools for,
                            which can contain secrets. --all prints a line for each queue of yours that a daemon
-                           has run for, if one runs or goals are open. --all --stream keeps printing updates
-                           as each queue answers. --html alone calls pefleet-dashboard for a local browser snapshot
+                           has run for, if one runs or goals are open. --stream keeps printing updates
+                           as each queue answers. With --all the first line lists queues and hide records mark idle ones
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
@@ -102,13 +102,6 @@ Usage: pefleet <command> [arguments]
                            change. Without --since, it is about the last 24 hours. --compare-since shows its
                            numbers beside those of an earlier period, which ends at --compare-until, or else where
                            the later one begins
-  top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]
-                           use pefleet-dashboard to show the live queue on the whole screen. Changes nothing. --no-text
-                           leaves out what the workers use their tools for, which can contain secrets. --still
-                           leaves out what moves only for decoration. --ascii uses only characters that every
-                           terminal has. --from shows what `state` has written to FILE.
-                           --all shows all queues as `state --all` does, and tab chooses one.
-                           --terminal-colors uses the colors that you have chosen for your terminal, as `inbox` does
   inbox [--here]           show everything in your queues that needs you, on the whole screen, with the text of its
                            card, and answer there. A yes or no at a gate goes to pefleet, and the rest to the agent.
                            Gates at which a follower says that somebody else has the next move are only counted, and

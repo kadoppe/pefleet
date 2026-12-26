@@ -54,8 +54,23 @@ fn main() -> ExitCode {
         say(commands::usage().trim_end());
         return ExitCode::SUCCESS;
     }
-    if let Err(why) = commands::dashboard(&given) {
-        return fail(Failure::Told(why));
+    let expected = match &given.arguments[..] {
+        [flag, home, command, ..]
+            if flag == settings::EXPECT_HOME && (command == "accept" || command == "review") =>
+        {
+            let home = home.to_string_lossy().into_owned();
+            given.arguments.drain(..2);
+            Some(home)
+        }
+        _ => None,
+    };
+    let words: Vec<String> = given
+        .arguments
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    if let Err(failure) = commands::check_command(&words) {
+        return fail(failure);
     }
     match Sandbox::of(&given) {
         Ok(None) => {}
@@ -67,16 +82,6 @@ fn main() -> ExitCode {
         }
         Err(why) => return fail(Failure::Told(why)),
     }
-    let expected = match &given.arguments[..] {
-        [flag, home, command, ..]
-            if flag == settings::EXPECT_HOME && (command == "accept" || command == "review") =>
-        {
-            let home = home.to_string_lossy().into_owned();
-            given.arguments.drain(..2);
-            Some(home)
-        }
-        _ => None,
-    };
     let loaded = match settings::load_for(&given, daemon::kept, expected) {
         Ok(loaded) => loaded,
         Err(Stop::Failure(why)) => return fail(Failure::Told(why)),
@@ -100,11 +105,6 @@ fn main() -> ExitCode {
     if let Some(note) = &loaded.note {
         complain(note);
     }
-    let words: Vec<String> = given
-        .arguments
-        .iter()
-        .map(|word| word.to_string_lossy().into_owned())
-        .collect();
     match commands::run(loaded.settings, &words) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => fail(failure),

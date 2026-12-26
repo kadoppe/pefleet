@@ -645,21 +645,26 @@ fn texts_of_workers_come_only_if_asked_for() {
     );
     assert_eq!(object["wire"].as_array().unwrap().len(), 4);
 
-    for work in [false, true] {
+    for (all, work) in [(true, false), (true, true), (false, false), (false, true)] {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
         let mut command = stage.command(common::executable(), "herdr");
-        command.args(["state", "--all", "--stream"]);
+        command.args(["state", "--stream"]);
+        if all {
+            command.arg("--all");
+        }
         if work {
             command.arg("--work");
         }
         let mut child = common::Started(command.stdout(Stdio::piped()).spawn().unwrap());
-        let line = BufReader::new(child.0.stdout.take().unwrap())
-            .lines()
-            .next()
-            .unwrap()
-            .unwrap();
+        let mut lines = BufReader::new(child.0.stdout.take().unwrap()).lines();
+        if all {
+            assert_eq!(parsed(&lines.next().unwrap().unwrap())["stream"], "queues");
+        }
+        let line = lines.next().unwrap().unwrap();
+        drop(lines);
         assert!(child.wait().unwrap().success());
+        assert_eq!(parsed(&line)["span"], 10800);
         assert_eq!(line.contains("SECRET"), work);
         assert!(!line.contains("PROMPT"));
         assert_eq!(
@@ -774,12 +779,12 @@ fn a_damaged_queue_has_a_problem_and_its_goals() {
 fn wrong_arguments_are_explained() {
     let stage = Stage::new();
     put(&stage, &json!([]));
-    let usage = "usage: state [--span 3h] [--work] [--all [--stream]] | state --html";
+    let usage = "usage: state [--span 3h] [--work] [--all] [--stream]";
     let span = "--span has to be a time such as 30m, 3h or 7d";
     for (words, why) in [
         (&["state", "a"][..], usage),
         (&["state", "--every"], usage),
-        (&["state", "--stream"], usage),
+        (&["state", "--stream", "--no-text"], usage),
         (&["state", "--html", "--work"], usage),
         (&["state", "--all", "--html"], usage),
         (&["state", "--span", "3"], span),
