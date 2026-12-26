@@ -116,10 +116,12 @@ fn the_review_request_respects_a_rule_against_delegation() {
         has(step, "Only if delegation is allowed");
         has(step, "start nobody");
         has(step, "review the changes yourself");
+        has(step, "This step requires an independent review");
         has(
             step,
-            "If independent review is required, ask for a human decision",
+            "If the reviewer never replies or you cannot get the review",
         );
+        has(step, "ask for a human decision before declaring completion");
     });
 }
 

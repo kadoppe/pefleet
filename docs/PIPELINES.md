@@ -122,7 +122,7 @@ If a worker is only reminded that it has stopped, it gets a short text of peflee
 
 **An independent review in `impl`.** The shipped prompt asks the worker to give a fresh reviewer the purpose, the changes to look at and only the limits that apply. These include the sandbox, what to leave alone, what you approved, which tests may run and whose processes may be stopped. The reviewer should consider concurrent edits, interruptions and missing or late replies where they could affect the change.
 
-The worker's tool decides what context the reviewer inherits. pefleet cannot guarantee isolation. The worker must keep private material out of the request and respect any rule against delegation. If the worker cannot get a required independent review safely, it should ask you for a decision. Its own review cannot replace that review. `review/ran` checks the transcript for an agent call. It cannot tell what instructions the reviewer got or whether it replied.
+The worker's tool decides what context the reviewer inherits. pefleet cannot guarantee isolation. The worker must keep private material out of the request and respect any rule against delegation. If it cannot delegate safely or the reviewer never replies, the shipped prompt tells it to ask you for a decision before declaring completion. Its own review cannot replace the independent review. `review/ran` checks the transcript for an agent call. It cannot tell what instructions the reviewer got or whether it replied.
 
 ### Prompt files and rules
 
