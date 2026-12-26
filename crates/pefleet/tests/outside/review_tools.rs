@@ -1169,6 +1169,20 @@ fn preview_y(view: &mut Pty, s: &Scene) {
 
 #[test]
 fn inbox_action_typed_y_can_still_be_sent_or_edited() {
+    play_on_one_terminal(|s| {
+        action_gate(s);
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.narrow_inbox();
+        view.wait_for(crate::common::pty::BEGIN);
+        press(&mut view, "\r");
+        compose_y(&mut view);
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Enlarge the terminal");
+        press(&mut view, "L");
+        press(&mut view, "\x1b");
+        view.wait_until_it_shows("Enter to choose");
+        assert!(!s.home().join("inbox-actions").exists());
+    });
     for extra in ["", "es", " ", "review", "dirty"] {
         play_on_one_terminal(|s| {
             action_gate(s);
@@ -1183,7 +1197,10 @@ fn inbox_action_typed_y_can_still_be_sent_or_edited() {
             } else {
                 preview_y(&mut view, s);
             }
-            if extra == "review" {
+            if extra.is_empty() {
+                // A pasted L must never confirm an action.
+                press(&mut view, "\x1b[200~L\x1b[201~");
+            } else if extra == "review" {
                 s.run("review a --wait");
                 view.wait_until_it_shows("The stop or evidence changed");
             } else if matches!(extra, "es" | " ") {
@@ -1204,6 +1221,18 @@ fn inbox_action_typed_y_can_still_be_sent_or_edited() {
 
 #[test]
 fn inbox_action_typed_y_explains_missing_review() {
+    play_on_one_terminal(|s| {
+        action_gate(s);
+        let (mut view, _inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("Land locally?");
+        assert!(!screen.contains("L approves local landing"));
+        press(&mut view, "L");
+        compose_y(&mut view);
+        view.wait_until_it_shows("Start the daemon for local landing");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        assert!(s.run("card --take --goal a").contains("\"y\""));
+    });
     play_on_one_terminal(|s| {
         local_gate(s);
         let _daemon = waiting_daemon(s);

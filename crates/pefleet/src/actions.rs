@@ -278,7 +278,11 @@ fn checked<'a>(
         return Err(changed.into());
     }
     if action == Action::Land {
-        if !reviewed(&reviews::known(s, g), &o.commit) {
+        let known = reviews::known(s, g);
+        if known.change == Change::Silent {
+            return Err("Git did not answer. Cannot verify the review.".into());
+        }
+        if !reviewed(&known, &o.commit) {
             return Err("Review the whole change against the usual base.".into());
         }
         if !clean(s, g, &o.commit) {

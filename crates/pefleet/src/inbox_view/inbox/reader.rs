@@ -324,6 +324,10 @@ impl Reader {
                         .into(),
                 );
             }
+            (Mode::Ask(held, Say::Land), Some(at)) if !held.current_land(&entries[at]) => {
+                self.mode = Mode::Look;
+                self.note = Some("Local landing is no longer available. Nothing recorded.".into());
+            }
             (Mode::Ask(held, Say::Yes), Some(at))
                 if entries[at].value["verdict"]["next"] != held.value["verdict"]["next"] =>
             {

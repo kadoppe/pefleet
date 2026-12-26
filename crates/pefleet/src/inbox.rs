@@ -561,6 +561,8 @@ fn of_queue(
                 entry["land_unavailable"] = "Cannot verify the current commit.".into();
             }
             if !gates.has_daemon && entry["keys"]["land"] == true {
+                entry["keys"]["land"] = false.into();
+                entry["land"] = Value::Null;
                 entry["land_unavailable"] = "Start the daemon for local landing.".into();
             }
         }
