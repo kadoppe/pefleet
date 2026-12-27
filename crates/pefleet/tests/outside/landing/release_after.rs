@@ -129,9 +129,20 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         s.run("tick");
         assert_eq!(s.step("proposal"), "2/2 release-decision");
         assert_eq!(s.run("inbox").matches("Keep this proposal?").count(), 1);
+        // With no commits of its own, the proposal needs a final approval
+        // strictly later than the worker's start, measured in whole seconds.
+        s.began_long_ago("proposal");
         s.run("approve proposal");
-        s.run("tidy");
-        assert!(s.has_left("proposal"));
+        let goal = s.goal("proposal");
+        let tidy = s.run("tidy");
+        assert!(
+            s.has_left("proposal"),
+            "proposal started_at={}, done_at={}, tidy: {tidy:.512}",
+            goal["started_at"],
+            goal["done_at"]
+        );
+        assert!(!s.worktree("proposal").exists());
+        assert!(!s.has_branch("pefleet/proposal"));
         assert_eq!(read(&notes), report);
         s.refused(&add);
         assert_eq!(s.tip("main"), candidate);

@@ -414,6 +414,80 @@ pub fn request_within(
 ) -> io::Result<Output> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::piped());
+    piped(command, input, limit)
+}
+
+pub fn in_queue(
+    program: &OsStr,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> io::Result<Output> {
+    let mut command = Command::new(program);
+    command
+        .current_dir(cwd)
+        .env("PWD", cwd)
+        .env("PEFLEET_HOME", home)
+        .args(args)
+        .stdin(Stdio::piped());
+    piped(command, input, Duration::from_secs(50))
+}
+
+/// Only a complete ready line on the child's private pipe requests a final
+/// check. Retain the caller's guard until the command has returned.
+pub fn guarded_add(
+    program: &OsStr,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+    name: &str,
+    input: &str,
+    verify: impl FnOnce() -> Option<std::fs::File>,
+) -> io::Result<bool> {
+    let mut command = Command::new(program);
+    command
+        .current_dir(cwd)
+        .env("PWD", cwd)
+        .env("PEFLEET_HOME", home)
+        .args(["add", "--from-card", name])
+        .stdin(Stdio::piped());
+    let mut running = Running::spawn(command)?;
+    let mut pipe = running.child.stdin.take().expect("piped input");
+    let confirm = || -> Option<std::fs::File> {
+        writeln!(pipe, "{input}").ok()?;
+        let deadline = Instant::now() + Duration::from_secs(50);
+        let mut data = Vec::new();
+        while !data.contains(&b'\n') && data.len() < 6 {
+            data.extend(
+                running
+                    .out
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .ok()?,
+            );
+        }
+        if data != b"ready\n" {
+            return None;
+        }
+        let guard = verify()?;
+        writeln!(pipe, "proceed").ok()?;
+        Some(guard)
+    };
+    let held = confirm();
+    drop(pipe);
+    let result = running.wait_within(Duration::from_secs(10))?;
+    Ok(held.is_some() && result.succeeded())
+}
+
+pub fn transport(node: &OsStr, script: &str, input: Vec<u8>) -> io::Result<Output> {
+    let mut command = Command::new(node);
+    command
+        .env_clear()
+        .args(["-e", script])
+        .stdin(Stdio::piped());
+    piped(command, input, Duration::from_secs(12))
+}
+
+fn piped(command: Command, input: Vec<u8>, limit: Duration) -> io::Result<Output> {
     let mut running = Running::spawn(command)?;
     let mut stdin = running.child.stdin.take().expect("piped input");
     let (send, done) = mpsc::channel();

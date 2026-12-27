@@ -1,0 +1,6 @@
+#!/bin/sh
+# For a person: propose requests from direct mentions in public channels.
+# pefleet-needs: node
+# pefleet-changes: asks privately and adds a checked issue only after approval
+# It is written in Rust: crates/pefleet-extensions/src/slack.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" slack/mentions "$@"

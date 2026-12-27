@@ -25,6 +25,7 @@ mod inbox;
 mod issues;
 mod landing;
 mod limits;
+mod mentions;
 mod orca;
 mod orchestrate;
 mod pipelines;

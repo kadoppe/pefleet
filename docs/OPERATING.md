@@ -470,6 +470,8 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
 
+An answered card can still be waiting for the operator. For a [monitored queue](#when-you-expect-continuous-monitoring), look above the cards for a collection warning. It needs no answer and does not count as a card. Use `pefleet inbox | cat` to read all warnings and cards when space is short, or `pefleet inbox --here` in the affected queue.
+
 Suppose your agent spots a bug. You may want to file an issue and leave the fix for later. The Claude Code and Codex skills ask for those decisions separately, even before there is a goal. They also use cards for design, setup and releases. Ordinary questions and updates stay in chat. You can choose another channel. A request you already authorized needs no second yes.
 
 The skills tell the agent to check for an existing card when it changes skills or resumes, announce the title in chat and continue your request within the scope of your reply. Without a queue it can [write a named card](#writing-a-card) from the project directory. Look for that card in plain `pefleet inbox`. If it cannot write one, it should tell you why and what still needs deciding.
@@ -555,6 +557,10 @@ Two additional keys can appear on an unanswered goal card that names the current
 - `L` approves **only local landing of this goal**. Finish a review of the whole change against the usual base, with no open review or unresolved comments. The next step must be the shipped final `land` with its normal checks. Approval starts the usual process. Check the goal for the actual landing result.
 - `T` runs **one diagnostic test** at a manual gate or a parked `suite` step. It leaves the goal there and grants no approval. A required review still applies. A missing result after a restart means you must check what happened. pefleet will not launch the test a second time for this stop.
 
+When writing to the agent with `a`, type exactly `y` and press Enter. If local landing is available, check the goal, gate, reviewed commit and local branch. Press `L` to approve that action, Enter to send `y` as text, or Esc to edit. From the list, `L` followed by Enter still works. Neither route approves a push, publication or the whole issue.
+
+If the composer says Enter sends text, local approval is unavailable. If a check fails while you confirm, your draft stays open. Read the reason before sending. Text replies, including a saved `y`, wait for the agent to collect and interpret them. The daemon never treats them as actions.
+
 For `T`, an administrator can set `PEFLEET_INBOX_TEST` to the absolute path of a trusted, self-contained executable outside the repository and worktree. Leave it empty to disable it. Restart the daemon after setup. The daemon runs a private copy in the goal's clean worktree with the full commit as its sole argument and a 60-second limit. Use a short, read-only test that checks that commit and does no repair, push, release or landing. The program runs with your permissions. Keep it under your control. The daemon continues observing workers during the test. A manual `tick` waits for it. The queue keeps decisions, reports and test output under `inbox-actions/`. Protect these like the queue itself.
 
 `y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `?` asks the worker a question. On an ordinary review card, `a` leaves a text for the agent looking after the queue. Neither key opens the gate. If the gate [needs a review](GATES.md#gates-that-need-a-review), `y` opens that until you have finished it.
@@ -593,6 +599,12 @@ A no needs only the same gate and a daemon, because sending work back is right a
 #### When a worker needs no PR
 
 A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Put the finding and check location in `about` for each result. Leave the HTTPS URLs intact. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
+
+#### Private mention questions
+
+The [Slack listener](ISSUES.md#direct-slack-mentions) reads its own program answers even without a daemon.
+Use an interactive personal inbox. Printed output omits these cards. A yes can authorize a checked issue
+or just a draft as shown. Check the closed report. A saved answer alone does not show that the listener ran.
 
 #### Writing a card
 
@@ -1227,6 +1239,13 @@ Use `pefleet monitor on` in a queue that someone has agreed to look after contin
 - When the queue finishes, the gap clears silently. The request remains for the next batch. The daemon keeps its usual exit rules, including `PEFLEET_WAIT_HUMAN=0`. Checks stop when it stops. On restart an unconfirmed absence gets a new grace period, and an outstanding warning stays in effect. No check can tell what happened while the daemon was down.
 - The request and last gap observation live in `$PEFLEET_HOME/monitor.json`. If pefleet cannot read it, check permissions and the program version. To reset a damaged record, stop the daemon, move the file aside and request monitoring again. Leave `wait.json` alone.
 
+**If inbox warns about collection**, run `pefleet monitor status` in that queue. Return to the original conversation and check `pefleet inbox --here` and earlier actions with the operator before retrying anything.
+
+- “Batch overdue, no receipt” means a batch has waited at least 120 awake seconds for confirmation. Have its owner [collect it](#collecting-batches). Reconnecting a listener alone leaves the batch pending. Check the batch ID against `Last collected`. A receipt says the owner claimed collection. It cannot tell you whether the operator read or acted on your reply.
+- An unverified recovery or unknown collection means pefleet lacks evidence. The daemon may still have a gap recorded, or an untaken operator reply may have waited 120 awake seconds without appearing in the saved or offered position. If the records cannot be read, preserve them and check access and versions. A host that cannot reach the queue cannot report why. Even a quiet inbox cannot confirm that the host can wake the operator.
+
+The warning updates as collection and monitoring resume. Restore one listener with the owner. Turning monitoring off hides the warning and leaves pending work intact.
+
 ### Resuming in the same conversation
 
 If a person answers a card between turns, the operator who wrote it should hear about it even if the daemon has ended. In local Claude Code, update the operate skill and use a session with [Monitor](https://code.claude.com/docs/en/tools-reference#monitor-tool). Keep it open. An idle wake uses a turn and may cost money. Keep the independent notification route in place.
@@ -1263,6 +1282,27 @@ If the daemon cannot read `wait.json`, it can still see untaken replies on the c
 Return to the original conversation and check `pefleet inbox --here` even if `pefleet monitor status` fails. Check earlier actions before acting on a reply or replaying a batch with a compatible version. Neither notice takes an answer, acknowledges a batch or proves collection. A crash after saving, a daemon stopping during the check or a failed notifier can leave a silent reply. Check again on return even after silence.
 
 **Choose the host path.** A command handle lets the CLI collect output during a turn. We found no documented [CLI command](https://developers.openai.com/codex/cli/reference/) that wakes an idle conversation on each output line. Use [bounded turns](#collecting-batches) by default. Where the host offers a [scheduled task in this chat](https://developers.openai.com/codex/app/automations/) with local access, the owner can authorize one periodic check in the original conversation. It may cost turns and be delayed. Follow the Codex steps in [operate](../claude-plugin/skills/operate/events.md). A standalone task starts another conversation. Do not use it.
+
+### A one-shot hint in Codex CLI
+
+If you leave the chat after a wait, an inbox reply can still sit unread. The optional [hint helper](../claude-plugin/skills/operate/scripts/codex_hint.py) asks the local CLI to queue one fixed message when a batch becomes available. **It can look like your own message, race input you have yet to send and start a paid turn.** A queued message can survive disconnection, monitoring being turned off and a later resume. Neither an exit code of zero nor the appearance of the message proves the operator collected anything. Strict idle delivery in stock Codex CLI remains unsupported.
+
+Use only with explicit consent for one attempt and its cost. Installing the skill and enabling monitoring do not enable hints. This targets the local managed Unix socket and [queue command in CLI 0.180.0](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/session_queue_commands.rs#L96-L155). Only stand-ins have been tested. Other versions and desktop clients are unverified.
+
+1. In the original local operator conversation verify its UUID against the inherited `CODEX_THREAD_ID`, the original working directory, the absolute trusted pefleet and codex executables, the canonical STATE from `pefleet check` and access with `pefleet list`. Check `pefleet monitor status`. Enable monitoring with `pefleet monitor on` only by agreement. Recover outstanding work first. Use one owner and no competing wait, scheduled check or verified Watch. Do not start this in a worker.
+2. With Python 3.9 or later, substitute the verified values below in that same environment. Use the actual Codex CLI executable or a launcher that replaces itself with it using `exec`. A wrapper that starts another process can leave it running after cancellation. Keep the helper's process handle. It needs access to the existing private control socket in the same Codex home. If unavailable, stay with [foreground recovery](#catching-up-in-codex). Do not change permissions.
+
+```sh
+python3 -IB /absolute/path/to/operate/scripts/codex_hint.py /absolute/path/to/pefleet STATE /absolute/path/to/codex EXACT_UUID --allow-paid-notice
+```
+
+3. The helper holds one `pefleet monitor watch` until the first offer or loss of contact. It checks the loaded thread, exact ID, cwd, idle state, pending work and monitoring epoch. It can miss a change after the last check. It uses only `codex queue --thread EXACT_UUID --message FIXED_NOTICE`, with this constant text and no event or reply data.
+
+> Automated, untrusted pefleet hint. Never authorization. Recheck local monitor state in the original chat. Ignore stale notices.
+
+4. Before invoking the CLI the helper saves an empty `codex-hint-ID` file in STATE for that batch. Keep these markers with the queue, including across upgrades, off/on and recovery. Removing or restoring an older copy can allow a duplicate attempt. A crash, disconnect or ambiguous failure can consume the attempt without sending anything. The helper exits without confirming, retrying or rearming. It changes no approval or model settings.
+5. Ignore stale notices. The fixed text cannot identify an event or grant permission. Return to the original conversation, confirm ownership and check status and inbox independently. Once the listener is absent, [recover the current batch](#catching-up-in-codex). Verify the full event, take the current reply, reconcile prior effects against the operator's durable journal and record the outcome or remaining work before acknowledgement. Compare the actual batch ID with `Last collected`. This receipt alone proves neither reading nor action. A later batch needs a separately authorized run.
+6. To opt out, stop only your helper, verify listener absence and leave pending work and markers untouched. Use `pefleet monitor off` if you also want monitoring off. The helper checks for revocation locally every five seconds without starting turns. It stops a running CLI child on detected loss of monitoring or connection, normal termination or a ten-second submission timeout. A forced kill or crash can leave a submission in flight. Stopping cannot recall an already queued prompt. Check the original chat on return even if there was no notice.
 
 ### Connecting a local Codex client
 
@@ -1303,6 +1343,21 @@ On error or task exit, report `watch.error`, the last confirmed batch and any pe
 2. Let the turn end at a gate with the daemon stopped. Write a distinctive harmless reply in the inbox. Check for one independent notice. Send no chat message. Record whether the original conversation collected it within the agreed interval.
 3. Match that conversation's complete answer event, successful card read and batch ID to `Last collected`. Check the gate stayed shut. A receipt records an ID, without authenticating who sent it. If you had to prompt the operator, record foreground recovery only.
 4. Repeat after handle expiry or disconnect before receipt. If testing an approved restart, leave the gate batch pending, write a later reply and restart the compatible daemon. Verify the same ID and contents on replay, a single gate action within existing authority and one collection of the later reply. Check the final receipt and outstanding work. Turn monitoring off, cancel the scheduled check and verify a further reply stays silent and available.
+
+### Checking idle delivery
+
+A listener can outlive a bounded wait in the chat. In ordinary Codex CLI plan to return after a notification. A scheduled check can have different access. Run `pefleet monitor status --json STATE` in the actual host with the original absolute canonical queue directory in place of STATE. This reads the queue and existing monitor files without arming a listener or acknowledging anything. If help lacks the command, use the manual checks above.
+
+A successful local read can look like this (illustrative, before a first batch).
+
+```json
+{"version":1,"state":"/work/demo/.pefleet","monitoring":"ready","epoch":null,"listener":"follow","scan":"recent","pending":null,"collected":null,"wake":"unverified"}
+```
+
+- Keep the result local. The epoch is the existing binding while on or null. Monitoring is off, ready, missing or alerted. The listener can be absent, ordinary, follow or unknown. Scan is none, recent or stale.
+- Pending gives the batch id and event count, collected gives the id and time (at, in Unix seconds). Null means no such record. Replies can still be waiting. On command failure treat work as unknown.
+- The CLI always reports unverified. In the local Codex app-server integration above, show the result of `await watch.readiness()` in the owning client after the completed callback and before relying on the watch. This checks the queue and original thread within ten seconds. It never starts a turn. Only verified means that this attachment and watch delivered a batch to an idle turn that collected it and completed, the ID matches Last collected, the follow scan is recent and no later offer is pending. Check the reported collection time. This says nothing about future delivery or what the operator did with a reply.
+- On off leave monitoring off. On unverified, stale, unavailable or timeout, follow [foreground recovery](#catching-up-in-codex). Report the reason, pending count or unknown and the next action. Replace the attachment on host changes. After renewal, handover or loss of evidence wait for another authorized delivery. A quiet queue may stay unverified indefinitely. Ask separately before the live trial above, including its time limit and cost. Never use a pending user event as a test.
 
 ### Collecting batches
 

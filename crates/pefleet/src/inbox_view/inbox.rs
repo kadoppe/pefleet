@@ -84,6 +84,7 @@ pub type Submit<'a> = &'a dyn Fn(&Value) -> Result<(String, Vec<Value>), String>
 /// What the caller does with the answers
 #[derive(Clone, Copy)]
 pub struct Answering<'a> {
+    pub preview_land: &'a dyn Fn(&Value) -> Result<(), String>,
     pub choices: &'a dyn Fn(&Value) -> Result<Value, String>,
     pub submit: Submit<'a>,
     pub give: Give<'a>,
@@ -144,8 +145,12 @@ fn show(
             sandbox,
             here,
         };
+        let choosing = matches!(reader.mode, Mode::Landing(..));
         if screen.show(draw(&objects, &look, &mut reader)).is_err() {
             return Ok(why_gone(&screen));
+        }
+        if choosing && !matches!(reader.mode, Mode::Landing(..)) {
+            seen_since = None;
         }
         let since = *seen_since.get_or_insert_with(Instant::now);
         // Nothing moves here, so a picture each second is enough, a bit after the looks at the queues. Keys come at once.
@@ -254,6 +259,13 @@ fn show(
                     seen_since = None;
                     break;
                 }
+                Act::PreviewLand => {
+                    if let Some(answering) = answering {
+                        reader.preview_land(answering.preview_land);
+                    }
+                    seen_since = None;
+                    break;
+                }
                 Act::Give(back) => {
                     if let Some(answering) = answering {
                         reader.give(&entries, back, answering.give);
@@ -311,6 +323,12 @@ fn in_words(objects: &[&Value], now: i64) -> String {
     let problems = problems(objects, &names, now);
     let mut lines = vec![how_many(&entries, &problems, false, usize::MAX)];
     lines.extend(problems.into_iter().map(|(text, _)| format!("! {text}")));
+    for warning in entries::recoveries(objects) {
+        lines.push(format!(
+            "! {}. Run pefleet monitor status. {}",
+            warning.summary, warning.action
+        ));
+    }
     for entry in &entries.shown {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.

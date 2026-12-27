@@ -11,6 +11,7 @@ description = "An orchestrator that drives parallel coding agents from a queue o
 workspace = true
 
 [dependencies]
+sha2 = "0.10"
 libc = "0.2"
 pefleet-kernel = { path = "../pefleet-kernel" }
 # The order of the keys in queue.json stays as it is.

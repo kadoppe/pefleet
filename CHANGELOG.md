@@ -4,6 +4,19 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.25.0 - 2026-12-27
+
+### Added
+
+- In `pefleet inbox`, submitting a lone `y` in a reply now offers reviewed local landing when available. Press `L` to approve, Enter to send text or Esc to keep editing.
+- With explicit consent, the operate skill can try one local Codex CLI hint for a pending batch. It can cost a turn and appear as a user message. Delivery remains unverified.
+- `pefleet insights` shows how long goal replies wait for a decision and for work to start. Use `--from-answer` before the goal ID to link an operator decision to a reply from `pefleet card --take`.
+- The operator can queue a release proposal after a fixed list of goals lands, with a separate decision before publication.
+- `pefleet inbox` shows one warning per monitored queue when a batch is overdue or recovery is uncertain. It tells you where to check without adding a card.
+- `pefleet monitor status --json STATE` checks local queue access and shows
+  listener and receipt evidence. The optional Codex app-server helper can
+  verify an idle delivery in the original conversation.
+
 ## 0.24.0 - 2026-12-26
 
 ### What you have to do

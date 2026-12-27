@@ -315,6 +315,63 @@ pub fn queue_names(objects: &[&Value]) -> Vec<String> {
     whole_names(&queues)
 }
 
+pub struct Recovery {
+    pub summary: String,
+    pub compact: &'static str,
+    pub action: &'static str,
+}
+
+/// Unlike whole_names, never expand a repeated project name to its path.
+pub fn recoveries(objects: &[&Value]) -> Vec<Recovery> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut warnings = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        let collect = "Collect the batch in the original conversation.";
+        let check = "Check the owner and pefleet inbox --here.";
+        let preserve = "Preserve pending events and check access and version.";
+        let (reason, action) = match text_of(object, "recovery") {
+            "state" => ("Monitoring state unknown", preserve),
+            "cursor" => ("Collection unknown", preserve),
+            "overdue" => ("Batch overdue, no receipt", collect),
+            "pending" => ("Batch pending, recovery unverified", collect),
+            "gap" => ("Monitoring recovery unverified", check),
+            "reply" => ("Reply collection unknown", check),
+            _ => continue,
+        };
+        let queue = &object["queue"];
+        let home = text_of(queue, "home");
+        if home.is_empty() || !seen.insert(home) {
+            continue;
+        }
+        let name = text_of(queue, "name");
+        let number = index + 1;
+        let label = if name.trim().is_empty()
+            || name.contains(['/', '\\'])
+            || name.contains(char::is_control)
+        {
+            format!("Queue #{number}")
+        } else if objects.iter().any(|other| {
+            let q = &other["queue"];
+            text_of(q, "name") == name && text_of(q, "home") != home
+        }) {
+            format!("{name} #{number}")
+        } else {
+            name.to_string()
+        };
+        let compact = match text_of(object, "recovery") {
+            "overdue" => "Overdue",
+            "pending" => "Pending",
+            _ => "Unverified",
+        };
+        warnings.push(Recovery {
+            summary: format!("{label}: {reason}"),
+            compact,
+            action,
+        });
+    }
+    warnings
+}
+
 // --- What an entry says -----------------------------------------------------------
 
 /// Rows of text, as they are collected for one entry

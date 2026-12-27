@@ -75,6 +75,23 @@ impl Held {
             || (entry.stop() == self.entry().stop() && entry.value["no_pr"] == self.value["no_pr"])
     }
 
+    pub fn can_offer_land(&self) -> bool {
+        self.writes == Writes::Answer
+            && self.entry().offers("land")
+            && self.value["land_unavailable"].is_null()
+    }
+
+    fn current_land(&self, entry: &Entry) -> bool {
+        entry.key == self.key
+            && entry.offers("land")
+            && entry.value["land_unavailable"].is_null()
+            && entry.stop() == self.entry().stop()
+            && entry.work() == self.entry().work()
+            && ["id", "card", "land"]
+                .iter()
+                .all(|k| entry.value[*k] == self.value[*k])
+    }
+
     pub fn entry(&self) -> Entry<'_> {
         Entry {
             key: self.key.clone(),
@@ -115,6 +132,7 @@ pub enum Mode {
     /// Is this really the answer?
     Ask(Held, Say<'static>),
     Write(Held, Field),
+    Landing(Held, Field),
     /// Which of these parts does the person want to review? With why there can be more
     Pick(Held, Vec<String>, Option<String>),
     /// Does the person want to end the review that is open? With the question
@@ -128,6 +146,7 @@ impl Mode {
             Mode::Look => None,
             Mode::Ask(held, _)
             | Mode::Write(held, _)
+            | Mode::Landing(held, _)
             | Mode::Pick(held, ..)
             | Mode::Again(held, ..) => Some(held),
         }
@@ -135,7 +154,25 @@ impl Mode {
 
     /// Does one key decide something here?
     pub fn asks(&self) -> bool {
-        matches!(self, Mode::Ask(..) | Mode::Pick(..) | Mode::Again(..))
+        matches!(
+            self,
+            Mode::Ask(..) | Mode::Landing(..) | Mode::Pick(..) | Mode::Again(..)
+        )
+    }
+
+    fn no_landing(&mut self, why: String) {
+        self.edit_again();
+        if let Mode::Write(held, _) = self {
+            held.value["land_unavailable"] = why.into();
+        }
+    }
+
+    fn edit_again(&mut self) {
+        if matches!(self, Mode::Landing(..))
+            && let Mode::Landing(held, field) = std::mem::take(self)
+        {
+            *self = Mode::Write(held, field);
+        }
     }
 }
 
@@ -153,6 +190,7 @@ pub struct Order {
 /// What has to be done outside of the view after a key
 #[derive(Debug, PartialEq)]
 pub enum Act {
+    PreviewLand,
     Select,
     Nothing,
     Leave,
@@ -249,6 +287,12 @@ impl Reader {
         }
         let here = |key: &String| entries.iter().position(|entry| entry.key == *key);
         let found = self.chosen.as_ref().and_then(here);
+        if let Mode::Landing(held, _) = &self.mode
+            && !found.is_some_and(|at| held.current_land(&entries[at]))
+        {
+            self.mode
+                .no_landing("The stop or evidence changed. Nothing sent.".into());
+        }
         match (&mut self.mode, found) {
             (Mode::Write(held, _), found) => {
                 held.is_gone = !found.is_some_and(|at| held.may_go_to(&entries[at]));
@@ -279,6 +323,10 @@ impl Reader {
                     "The work has changed, or git does not answer any more. Nothing was approved."
                         .into(),
                 );
+            }
+            (Mode::Ask(held, Say::Land), Some(at)) if !held.current_land(&entries[at]) => {
+                self.mode = Mode::Look;
+                self.note = Some("Local landing is no longer available. Nothing recorded.".into());
             }
             (Mode::Ask(held, Say::Yes), Some(at))
                 if entries[at].value["verdict"]["next"] != held.value["verdict"]["next"] =>
@@ -368,7 +416,11 @@ impl Reader {
     /// With `may_send`, enter sends a text. Otherwise it is a new line in it.
     pub fn press(&mut self, key: Key, entries: &Entries, may_send: bool) -> Act {
         // The last picture can be of other entries, or of none if the terminal was too small.
+        let choosing = matches!(self.mode, Mode::Landing(..));
         self.settle(entries);
+        if choosing && !matches!(self.mode, Mode::Landing(..)) {
+            return Act::Again;
+        }
         if matches!(self.mode, Mode::Look) {
             self.note = None;
             return self.look(key, entries);
@@ -380,6 +432,15 @@ impl Reader {
         self.note = None;
         match &mut self.mode {
             Mode::Look => {}
+            Mode::Landing(..) => match key {
+                Key::Escape => self.mode.edit_again(),
+                Key::Char('L') if self.reads && may_send => return Act::Give(false),
+                Key::Enter if may_send => {
+                    self.mode.edit_again();
+                    return Act::Give(false);
+                }
+                _ => {}
+            },
             Mode::Ask(..) if key == Key::Enter => return Act::Give(false),
             Mode::Ask(..) => {
                 self.mode = Mode::Look;
@@ -420,6 +481,18 @@ impl Reader {
                     Typed::Editor => return Act::Edit,
                     Typed::Send if held.is_gone => {
                         self.note = Some("It is not open any more, so nothing was sent.".into());
+                    }
+                    Typed::Send if held.can_offer_land() && field.text() == "y" => {
+                        if !self.has_changed
+                            && entries
+                                .shown
+                                .get(self.at)
+                                .is_some_and(|e| held.current_land(e))
+                        {
+                            return Act::PreviewLand;
+                        }
+                        self.mode
+                            .no_landing("The stop or evidence changed. Nothing sent.".into());
                     }
                     Typed::Send => return Act::Give(false),
                     Typed::Close => {
@@ -633,6 +706,19 @@ impl Reader {
         Act::Nothing
     }
 
+    pub fn preview_land(&mut self, check: &dyn Fn(&Value) -> Result<(), String>) {
+        if let Mode::Write(held, _) = &self.mode {
+            match check(&held.value) {
+                Err(why) => self.mode.no_landing(why),
+                Ok(()) => {
+                    if let Mode::Write(held, field) = std::mem::take(&mut self.mode) {
+                        self.mode = Mode::Landing(held, field);
+                    }
+                }
+            }
+        }
+    }
+
     /// Send what was asked or written, or take back the last answer.
     pub fn give(&mut self, all: &Entries, back: bool, give: Give) {
         let entries = &all.shown[..];
@@ -644,6 +730,7 @@ impl Reader {
             },
             Mode::Look | Mode::Pick(..) | Mode::Again(..) => return,
             Mode::Ask(held, say) => give(&held.value, *say),
+            Mode::Landing(held, _) => give(&held.value, Say::Land),
             Mode::Write(held, field) => {
                 let text = field.text();
                 let text = text.trim();
@@ -655,6 +742,13 @@ impl Reader {
                 give(&held.value, say)
             }
         };
+        if matches!(self.mode, Mode::Landing(..)) {
+            self.mode.edit_again();
+            if let Err(why) = result {
+                self.mode.no_landing(why);
+                return;
+            }
+        }
         if result.is_ok() {
             self.kept = match &self.mode {
                 Mode::Look => to_take_back.map(|entry| entry.key.clone()),

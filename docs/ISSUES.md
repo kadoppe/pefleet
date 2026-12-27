@@ -597,3 +597,115 @@ Only to authorize closing a complete issue as well, add `--approve-close` immedi
 Keep using the same directory. The tool reserves each action before sending it and checks the public comments on retry. One issue gets at most one comment per tag under these conditions. A different directory or writer, deleting records or changing comments can defeat recovery. GitHub can change between a check and a write.
 
 Exit 0 reports the result, including `skipped`. Exit 1 means bad input. For 30, a read failed, so try again later. For 20, inspect the issue and the JSON record named for the repository ID, issue ID and tag. A pending action may have succeeded even if no answer arrived. Retry with the same records to reconcile the public comment or closure. If no evidence appears, check with the maintainer before any manual action. Never clear a reservation to force another attempt. A leftover temporary file after a crash also needs inspection. No automatic correction, deletion or reopening follows.
+
+## Direct Slack mentions
+
+Use this only if `pefleet help` lists `add --from-card`. This optional listener asks in
+`pefleet inbox` about direct mentions of your member ID, including replies. No agent session
+or running queue daemon is needed. A mention alone cannot start a worker.
+
+### Before connecting
+
+Use an existing Slack app only if it already permits local, unattended, read-only access
+as you. A Slack, Codex or Claude Code sign-in alone does not provide this. Do not copy
+session credentials or another client's token. Without an authorized user token, leave this off.
+The listener requires exactly these user scopes, checked on [auth.test](https://docs.slack.dev/reference/methods/auth.test/):
+
+- `search:read` for [search.messages](https://docs.slack.dev/reference/methods/search.messages/).
+  This permission can reach **outside** the allowlist. Searches are limited by current channel
+  name and date. Even unrelated results can reach local memory. Channel IDs are checked again.
+- `channels:read` for public channel and membership checks.
+- `channels:history` for [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/).
+  Only the matching timestamp is requested. No model reads the results.
+
+Use a trusted installation outside the repository, Node.js 22.4 or newer with built-in fetch, a trusted PATH and a private local account. The listener starts the configured pefleet
+in each selected working directory. Trust its configuration, tracker and issue check as for manual
+intake. Never let a repository or worker choose the programs, state directory or configuration.
+Other code running as you can read these files and change cards. Use separate accounts for untrusted code.
+
+1. Create `$XDG_STATE_HOME/pefleet/mentions` (default `~/.local/state/pefleet/mentions`) with
+   mode 700 under private, real directories. Have the approved local source supply the
+   OAuth user token in `user.token`, one line. Use mode 600 for it and `config.json`. No links. Keep these files out of queues, shell history, synced folders and prompts.
+2. Write `config.json` like this, replacing the example IDs and absolute paths. Copy the account owner's
+   own Slack member ID. It must match the authenticated user. Each channel has one
+   destination. Use distinct, recognizable queue names. The optional repository limits issue matching.
+   The listener asks in English. Requests without a recognized English action or with non-ASCII text go to private clarification unless they match a verified issue.
+
+```json
+{
+  "version": 2, "team": "T111", "user": "U333",
+  "host": "example.slack.com", "node": "/usr/local/bin/node",
+  "channels": {
+    "C555": {
+      "queue": "tools", "cwd": "/work/tools", "home": "/work/tools/.pefleet",
+      "repository": "example/tools"
+    }
+  }
+}
+```
+
+3. Set `PEFLEET_PROGRAM` to the absolute path of the matching pefleet executable. From the installed
+   files directory containing `extensions`, use the following commands. For a source build use
+   the repository's extensions with the absolute debug program path. Start from a trusted shell,
+   outside an agent. Use the same user, state root and settings when reading inbox.
+
+```sh
+export PEFLEET_PROGRAM=/opt/pefleet/pefleet
+extensions/slack/mentions enable
+extensions/slack/mentions status
+extensions/slack/mentions run
+```
+
+`enable` checks your identity, permissions and channels. Only `run` polls. Keep it in the foreground
+or supervise that command with your user service manager. In another terminal check `status`
+again for each channel’s last completed scan. A running process alone proves no coverage. Use `pefleet inbox`
+on a personal terminal. The printed view and agent sessions omit these private questions.
+An older reader can still display them. Update all readers before enabling intake.
+
+### Decisions and limits
+
+The listener searches about every five minutes starting at activation, including a separate
+thread search. It overlaps scans by 30 minutes and looks back at most 24 hours after a gap.
+Slack search filters, indexing delays and nearby matches collapsed into one can hide requests.
+Edits to older posts can go unnoticed. **Keep checking Slack yourself even after a complete scan.**
+Pending sources are read again independently of search. Outstanding answers are checked every
+15 seconds plus processing time. Slack may include the parent, which is ignored.
+Missing access or an inconclusive reply read cannot authorize work. Verify search coverage
+and exact reply reads in your workspace before relying on it.
+Private, shared and direct messages, group-only mentions, bots, self and code-only examples
+are outside the intended scope. Detection is conservative and cannot infer all human intent.
+Use separate lines for independent requests. Vague requests can become clarification drafts.
+
+For a direct request such as implement followed by one exact issue URL in the bound repository,
+the listener compares the URL locally with tracker candidates. It checks identity, trust, current
+text and edits, the issue check, queue policy and prior admissions. If eligible, yes adds that issue
+with the queue defaults and `--ask-person` so gates cannot open automatically. Only issue data goes to the goal.
+A running daemon may start the worker immediately. Check the scope and possible overlaps yourself.
+A taken issue is skipped. No automatic repeat or override is available. If the issue is missing,
+untrusted, unclear, needs a policy reason or cannot be checked, yes keeps only a private draft.
+Use `extensions/slack/mentions drafts` privately and follow [triage](#triage-before-adding-a-goal)
+before separately authorizing work. Neither path posts anything. No dismisses the same request.
+A changed request gets a fresh decision. A text correction cannot approve an add.
+Look for the report in inbox. Remote edits just after the last read can race with a decision.
+
+### Stop and recover
+
+Run `extensions/slack/mentions disable` from the same installation. Stop automatic restarts too.
+If a commit is busy, wait for the result and retry disable. Check `status` for disabled and stopped.
+Run `extensions/slack/mentions repair` while disabled to finish interrupted retirement.
+Restore the original configuration first if the mapping changed. Disable before editing mappings.
+Keep the private state. It holds pending message coordinates, digests and decision codes, plus
+drafts you chose to save with their issue reference or permalink. To inspect one while stopped use `extensions/slack/mentions review ID`.
+Append `--discard` to remove that draft while retaining duplicate protection.
+Cards and their reports have the [usual retention](OPERATING.md#writing-a-card).
+Disabling does not withdraw admitted goals, remove credentials or revoke the app.
+
+After interruption restart `run`. Check `status` for a possible gap, a retry time or an access
+error. Times are Unix seconds, zero means unknown. Per channel, `attempt` and `complete` are scan times,
+`possible_gap` marks the earliest known gap since activation and `blocked` counts unavailable
+sources. A partial scan retries without advancing the last complete time. Check missed requests
+manually after a gap. Respect method retry deadlines. Restore authorized access locally and restart.
+If upgrading from a preview using a dedicated app, first disable and repair with the old version.
+Keep the decision history, replace the configuration and enable explicitly.
+After an uncertain add check `pefleet list` and `pefleet issues` before doing anything manually.
+Restore damaged state from a protected backup. Removing it can lose dismissal history.

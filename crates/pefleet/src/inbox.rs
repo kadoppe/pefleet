@@ -29,7 +29,7 @@ use crate::reviews::{self, How, Outlook, Review};
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, in_words, next_move};
 use crate::verdicts::{Does, Fate, Files, Own};
-use crate::{daemon, facts, files, stop};
+use crate::{daemon, facts, files, monitor, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
 const LOOK_AGAIN: i64 = 30;
@@ -161,6 +161,55 @@ pub struct Watcher {
     works: Works,
 }
 
+/// What this queue can verify without hearing from the operator.
+fn recovery(settings: &Settings, queue: &Queue, own: &[Card]) -> Option<&'static str> {
+    use monitor::AnswerPosition;
+    use pefleet_kernel::monitor::{GRACE, State};
+
+    let home = &settings.home;
+    let state = match monitor::read(home) {
+        Ok(State::Off) => return None,
+        Err(_) => return Some("state"),
+        Ok(state) => state,
+    };
+    let Ok(cursor) = monitor::delivery::load(home) else {
+        return Some("cursor");
+    };
+    let at_read = now();
+    let overdue = |at: Time| queue.sleeps().awake(at.max(0), at_read) >= GRACE;
+    // A daemon holding its lock may have stopped between observations.
+    let gap = matches!(state, State::Alerted { .. })
+        || matches!(state, State::Missing { since } if queue.has_unfinished_goals() && overdue(since));
+    if let Some(offer) = &cursor.1.pending {
+        if offer.at > at_read {
+            return Some("cursor");
+        }
+        if overdue(offer.at) {
+            return Some("overdue");
+        }
+        if gap {
+            return Some("pending");
+        }
+    } else if gap && queue.has_unfinished_goals() {
+        return Some("gap");
+    }
+    // A reply notice sent without a daemon does not establish collection.
+    let mut warning = None;
+    for card in own {
+        if let Some(answer) = card.waiting_answer()
+            && overdue(answer.at)
+            && unresolved(card, Some(queue))
+        {
+            match monitor::answer_position(&cursor, &crate::cards::answer_key(card, answer)) {
+                AnswerPosition::Committed => (),
+                AnswerPosition::Offered => return Some("pending"),
+                AnswerPosition::Neither => warning = Some("reply"),
+            }
+        }
+    }
+    warning
+}
+
 impl Watcher {
     pub fn new(settings: Arc<Settings>, home: String, cards: Cards) -> Watcher {
         Watcher {
@@ -203,6 +252,7 @@ impl Watcher {
         // The questions whose goal is over, and whether it has left the queue. Without the queue, nobody knows.
         let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
         let read = self.queue.read();
+        let mut warning = None;
         let (problem, is_open, follower, mut entries) = match read {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
@@ -255,7 +305,11 @@ impl Watcher {
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
                 let follower = why_doubtful(settings, queue, &entries, now);
-                (queue.check_usable().err(), is_open, follower, entries)
+                let problem = queue.check_usable().err();
+                if problem.is_none() {
+                    warning = recovery(settings, queue, &own);
+                }
+                (problem, is_open, follower, entries)
             }
         };
         let questions = own.iter().filter(|card| card.goal.is_none());
@@ -317,6 +371,7 @@ impl Watcher {
             // Without open goals, nobody needs one.
             "no_daemon": is_open && !has_daemon,
             "follower": follower,
+            "recovery": warning,
             "entries": entries,
         })
     }
@@ -552,10 +607,19 @@ fn of_queue(
         } else if entry["needs_person"]["why"] == "park" && !settings.review_tool().is_empty() {
             add_parked(&mut entry, settings, goal, work, gates.home);
         }
-        if let (Some(card), Some(work)) = (card, work)
-            && let Some(tip) = work.tip.as_deref()
-        {
-            crate::actions::show(settings, goal, card, tip, &work.files, &mut entry);
+        if let Some(card) = card {
+            if let Some(work) = work
+                && let Some(tip) = work.tip.as_deref()
+            {
+                crate::actions::show(settings, goal, card, tip, &work.files, &mut entry);
+            } else {
+                entry["land_unavailable"] = "Cannot verify the current commit.".into();
+            }
+            if !gates.has_daemon && entry["keys"]["land"] == true {
+                entry["keys"]["land"] = false.into();
+                entry["land"] = Value::Null;
+                entry["land_unavailable"] = "Start the daemon for local landing.".into();
+            }
         }
         entries.push(entry);
     }

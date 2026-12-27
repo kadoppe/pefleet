@@ -19,6 +19,34 @@ use crate::flock;
 /// Saved with the answer when the inbox takes responsibility for notification.
 pub const FALLBACK: &str = "notified_without_daemon";
 
+pub(crate) enum AnswerPosition {
+    Committed,
+    Offered,
+    Neither,
+}
+
+/// An offer includes older keys from the committed position too.
+pub(crate) fn answer_position(
+    cursor: &(Option<delivery::Position>, delivery::Delivery),
+    key: &str,
+) -> AnswerPosition {
+    let (position, delivery) = cursor;
+    if position
+        .as_ref()
+        .is_some_and(|p| p.answers.contains_key(key))
+    {
+        AnswerPosition::Committed
+    } else if delivery
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.next.answers.contains_key(key))
+    {
+        AnswerPosition::Offered
+    } else {
+        AnswerPosition::Neither
+    }
+}
+
 fn outstanding(
     engine: &Engine,
     cursor: Option<&(Option<delivery::Position>, delivery::Delivery)>,
@@ -36,18 +64,13 @@ fn outstanding(
             return false;
         }
         // The card still shows an untaken reply even if collection is unknown.
-        let Some((position, delivery)) = cursor else {
+        let Some(cursor) = cursor else {
             return true;
         };
-        // An offered answer may already be in the owner's hands. A later
-        // answer on the same card has a different key.
-        let key = cards::answer_key(card, answer);
-        let told = |pos: &delivery::Position| pos.answers.contains_key(&key);
-        !position.as_ref().is_some_and(told)
-            && !delivery
-                .pending
-                .as_ref()
-                .is_some_and(|offer| told(&offer.next))
+        matches!(
+            answer_position(cursor, &cards::answer_key(card, answer)),
+            AnswerPosition::Neither
+        )
     })?;
     Some((cards, card))
 }
@@ -63,6 +86,58 @@ pub fn listener(home: &Path) -> Result<Listener, String> {
         Ok(false) => Ok(Listener::Absent),
         Err(error) => Err(format!("cannot check {}: {error}", path.display())),
     }
+}
+
+pub fn listener_kind(home: &Path) -> Result<&'static str, String> {
+    match listener(home)? {
+        Listener::Present => {
+            if flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())? {
+                Ok("follow")
+            } else {
+                Ok("ordinary")
+            }
+        }
+        Listener::Absent => Ok("absent"),
+        _ => Ok("unknown"),
+    }
+}
+
+/// Queue evidence only. Reading it must never create a host binding.
+pub struct Observation {
+    pub state: State,
+    pub epoch: Option<String>,
+    pub listener: &'static str,
+    pub delivery: delivery::Delivery,
+    pub recent: Option<bool>,
+}
+
+pub fn observe(engine: &Engine) -> Result<Observation, String> {
+    let home = &engine.settings.home;
+    let sample = || -> Result<_, String> {
+        let state = read(home)?;
+        let epoch = if state == State::Off {
+            None
+        } else {
+            saved_epoch(home)?
+        };
+        Ok((state, epoch))
+    };
+    let (state, epoch) = sample()?;
+    let queue = engine.store.read()?;
+    queue.check_usable()?;
+    let listener = listener_kind(home).unwrap_or("unknown");
+    let (_, delivery) = delivery::load(home)?;
+    let recent = delivery.scan.map(|at| monitor::fresh(&queue, at, now()));
+    if sample()? != (state, epoch.clone()) || engine.has_lost_its_home() {
+        return Err("Monitoring changed. Check the original queue again".into());
+    }
+    Ok(Observation {
+        state,
+        epoch,
+        listener,
+        delivery,
+        recent,
+    })
 }
 
 pub fn read(home: &Path) -> Result<State, String> {

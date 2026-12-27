@@ -1882,7 +1882,7 @@ the yes, which waits until the errand has ended. Without a daemon nobody can ans
 until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
 compares only the stop, since more work does not make it wrong.
 
-The separate local landing and test keys record the exact action a person confirmed. No words in a reply can invoke them. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
+The separate local landing and test keys record the exact action a person confirmed. A lone y in a draft can show the same local landing offer before the answer is saved. Only L in that choice requests approval, so pressing Enter twice still sends text. No words in a saved reply can invoke either action. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
 
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
@@ -2367,6 +2367,8 @@ A command ending helps only if the host can wake its operator. A successful writ
 
 An operator's local client can tie collection to a particular turn. It must serialize input with the person and bind the queue before that turn. A later on can look just like an earlier on. So a host can also ask for an epoch. It lives apart from monitor.json because gap reports replace that file. Off invalidates it under the lock that commits a guarded receipt. This prevents an old reader confirming work after a restart of monitoring. Trusted clients still have to verify the recipient. A receipt cannot undo an effect that happened before a disconnect.
 
+The queue knows the last batch collected. Only the original client knows which idle conversation received it and which turn completed. The status check reads any existing epoch without creating it. The client compares the queue observation with its own confirmation in memory. Changing the watch or losing contact costs another delivery before the client can verify wake again. This keeps thread identifiers out of queue files.
+
 The daemon must be able to read an offer while it waits for a receipt. Delivery version 1 checks that reading and writing the offer again preserves every field. This includes condition revisions in the proposed position. A 0.22.0 reader would drop them and therefore refuses the offer. Before publishing, the listener checks the features the offer needs against the running daemon's private copy of the shipped files. The daemon puts its reader description there before announcing itself. The listener checks the instance again just before the rename. No check can stop a person starting an older daemon afterwards.
 
 For older releases without a description, a recent start in the history can identify a known format only when the local lock owner, announced PID, startup time and snapshot agree. Missing evidence leaves support for conditions unknown. This can interrupt a listener even with a compatible old daemon. Ordinary batches still work. An absent daemon does not prevent collection. No check of a new offer changes an existing one, and the reader still validates the entire delivery.
@@ -2410,6 +2412,15 @@ repository would be an extension point for a single case. The fact has to outlas
 nothing to merge and is cleaned up soon, before the next goal from its issue is added. So the kernel notes it in the
 record of taken issues when the goal leaves the queue, as it keeps the gates that opened unseen. A person can still add
 the second goal: a design may have turned out to be a plan for other work.
+
+### A mention before admission
+
+A direct mention can identify a request, but only the person can choose to work on it.
+The listener keeps pending source identities outside the queue. It compares exact message
+versions before acting and remembers normalized outcomes separately, so an edit invalidates
+approval while a repeated delivery cannot undo a dismissal. Only a verified issue can supply
+a brief. The ordinary taken record outlives a lost response to an add. Other requests can wait
+as private drafts without sending the conversation to a model or filing an issue.
 
 ### When the board starts work
 

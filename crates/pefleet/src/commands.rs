@@ -350,6 +350,13 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     };
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
     let is_of_agent = engine.is_of_agent();
+    let private = screen::has_terminal() && !is_of_agent;
+    let visible_entries = move |mut view: Value| {
+        if !private && let Some(entries) = view["entries"].as_array_mut() {
+            entries.retain(|entry| entry["card"]["private_intake"] != true);
+        }
+        view
+    };
     let sandbox = engine.settings.sandbox().cloned();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
@@ -399,7 +406,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         eyes.push(inbox_view::Eye {
             name,
             home,
-            look: Box::new(move || watcher.look()),
+            look: Box::new(move || visible_entries(watcher.look())),
         });
     }
     // The extra watcher includes every card outside the known homes.
@@ -409,7 +416,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         eyes.push(inbox_view::Eye {
             name: String::new(),
             home: String::new(),
-            look: Box::new(move || inbox::others(&all, &homes)),
+            look: Box::new(move || visible_entries(inbox::others(&all, &homes))),
         });
     }
     if screen::has_terminal() {
@@ -428,8 +435,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         };
         let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
         let via = format!("inbox {terminal} (pid {})", std::process::id());
-        let give = |entry: &Value, say: inbox_view::Say| {
-            use inbox_view::Say;
+        let check_entry = |entry: &Value| -> Result<(), String> {
             check()?;
             // Answers to ordinary questions go straight to the shared card store.
             if let Some((home, _)) = selected {
@@ -439,6 +445,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                     }
                 }
             }
+            Ok(())
+        };
+        let give = |entry: &Value, say: inbox_view::Say| {
+            use inbox_view::Say;
+            check_entry(entry)?;
             let say = match say {
                 Say::Land => answer::Say::Action(crate::actions::Action::Land),
                 Say::Retry => answer::Say::Action(crate::actions::Action::Retry),
@@ -485,7 +496,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             check()?;
             answer::selection::submit(&places, shown, &via)
         };
+        let preview_land = |entry: &Value| {
+            check_entry(entry)?;
+            answer::preview_land(&places, entry)
+        };
         let answering = (!is_of_agent).then_some(inbox_view::Answering {
+            preview_land: &preview_land,
             choices: &choices,
             submit: &submit,
             give: &give,
@@ -1941,7 +1957,7 @@ fn stop_daemon(engine: &Engine) -> Done {
 
 fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     use crate::monitor;
-    use pefleet_kernel::monitor::{Listener, State};
+    use pefleet_kernel::monitor::State;
 
     let home = &engine.settings.home;
     need_queue(engine)?;
@@ -1967,12 +1983,39 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
-        ["binding", expected] => {
+        ["binding", expected] | ["status", "--json", expected] => {
             engine.need_own_home().map_err(failure)?;
             if home.canonicalize().map_err(|e| e.to_string())? != std::path::Path::new(expected) {
                 return told("Wrong monitoring directory");
             }
-            say(&monitor::binding(engine)?.to_string());
+            if words[0] == "binding" {
+                say(&monitor::binding(engine)?.to_string());
+            } else {
+                let sample = monitor::observe(engine).map_err(|why| {
+                    format!("{why}. Check pefleet monitor status in the original conversation")
+                })?;
+                let phase = match sample.state {
+                    State::Off => "off",
+                    State::Ready => "ready",
+                    State::Missing { .. } => "missing",
+                    State::Alerted { .. } => "alerted",
+                };
+                let scan = match sample.recent {
+                    Some(true) => "recent",
+                    Some(false) => "stale",
+                    None => "none",
+                };
+                let pending = sample
+                    .delivery
+                    .pending
+                    .map(|p| serde_json::json!({"id":p.id,"count":p.events.len()}));
+                say(&serde_json::json!({
+                    "version":1, "state":expected, "monitoring":phase, "epoch":sample.epoch,
+                    "listener":sample.listener, "scan":scan, "pending":pending,
+                    "collected":sample.delivery.collected, "wake":"unverified"
+                })
+                .to_string());
+            }
             return Ok(());
         }
         ["ack", id] | ["ack", id, "--if-on", _] => {
@@ -1982,7 +2025,7 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         }
         _ => {
             return told(
-                "usage: monitor on|off|status|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
+                "usage: monitor on|off|status [--json STATE]|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
             );
         }
     };
@@ -1995,20 +2038,18 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         }
     };
     say(&format!("Monitoring (last recorded): {phase}"));
-    let listener = match monitor::listener(home) {
-        Ok(Listener::Present) => {
-            if crate::flock::exclusive(&home.join(monitor::WAITING)).map_err(|e| e.to_string())? {
-                "present (follow)"
-            } else {
-                "present (ordinary, collection unknown)"
-            }
-            .to_string()
-        }
-        Ok(Listener::Absent) => "absent".to_string(),
-        Ok(_) => "unknown".to_string(),
+    let listener = match monitor::listener_kind(home) {
+        Ok("follow") => "present (follow)".to_string(),
+        Ok("ordinary") => "present (ordinary, collection unknown)".to_string(),
+        Ok(kind) => kind.to_string(),
         Err(why) => format!("unknown ({why})"),
     };
     say(&format!("Queue listener now: {listener}"));
+    if words == ["status"] {
+        say(
+            "Idle wake: queue evidence alone cannot verify delivery. Check the original conversation.",
+        );
+    }
     if daemon::running(home).is_some() {
         say("Daemon: running");
     } else {

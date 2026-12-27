@@ -1,5 +1,6 @@
 //! Manual add, Planned intake and continuations build and settle goals here.
 
+mod from_card;
 use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::{Again, Spot};
@@ -271,6 +272,9 @@ fn pull_request_here(settings: &Settings, cwd: &str, branch: &str, address: &str
 
 pub(super) fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
+    if let ["--from-card", name] = words {
+        return from_card::run(engine, name);
+    }
     if let ["--planned-next", rest @ ..] = words {
         return planned::next::add(engine, rest);
     }
