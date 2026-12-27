@@ -117,7 +117,7 @@ pub(super) fn run(e: &Engine, name: &str) -> Done {
         if q.to.as_deref() != Some(reader)
             || q.rest.get("private_intake") != Some(&Value::Bool(true))
             || (input["revision"] != revision(&q)
-                && !(op == "retire"
+                && !(matches!(op, "retire" | "dismiss")
                     && input["revision"] == ""
                     && input["evidence"].is_string()
                     && q.rest.get("source_revision") == Some(&input["evidence"])))
@@ -170,7 +170,12 @@ pub(super) fn run(e: &Engine, name: &str) -> Done {
     }
     if op == "receipt" {
         let q = c.last_closed(&key)?.ok_or("missing receipt".to_string())?;
-        if revision(&q) != input["revision"] {
+        if revision(&q) != input["revision"]
+            && !(input["revision"] == ""
+                && input["evidence"].is_string()
+                && q.rest.get("source_revision") == Some(&input["evidence"])
+                && q.rest.get("intake_result") == Some(&json!("dismiss")))
+        {
             return told("different receipt");
         }
         say(&json!({"result":q.rest.get("intake_result")}).to_string());
@@ -246,6 +251,11 @@ pub(super) fn run(e: &Engine, name: &str) -> Done {
     match op {
         "dismiss" => check(&q, Kind::No)?,
         "draft" if input["basis"]["route"] == "draft" => check(&q, Kind::Yes)?,
+        // A No may arrive while a slow preview invalidates the offer.
+        // Leave it for the normal dismissal pass instead of losing it.
+        "retire" if matches!(q.answers.as_slice(),[a] if a.answer==Kind::No) => {
+            return told("dismissal pending");
+        }
         "retire" => {}
         _ => return told("unknown intake action"),
     }

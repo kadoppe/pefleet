@@ -62,6 +62,7 @@ struct Listener {
     binding: String,
     generation: String,
     start: u64,
+    stop: &'static std::sync::atomic::AtomicBool,
     token: std::cell::RefCell<Vec<u8>>,
 }
 
@@ -72,6 +73,12 @@ struct State {
     serial: u64,
     #[serde(default)]
     scans: BTreeMap<String, search::Scan>,
+    #[serde(default)]
+    last_read: String,
+    #[serde(default)]
+    last_search: String,
+    #[serde(skip)]
+    deferred: BTreeMap<String, reconcile::Candidate>,
     pending: BTreeMap<String, Source>,
     open: BTreeMap<String, Offer>,
     decisions: BTreeMap<String, String>,
@@ -94,6 +101,9 @@ struct Offer {
 
 impl Listener {
     fn active(&self) -> bool {
+        if self.stop.load(Ordering::Relaxed) {
+            return false;
+        }
         let Ok(a) = local::load::<Value>(&self.dir.join("enabled.json")) else {
             return false;
         };
@@ -128,12 +138,14 @@ impl Listener {
         self.recover(state)?;
         self.dismissals(state)?;
         self.auth()?;
-        let scan = self.discover(state);
-        if matches!(scan, Err("wrong installation" | "disabled")) {
-            return scan;
-        }
+        self.resume(state)?;
+        let scan = self.discover(state)?;
         let review = self.reconcile(state);
-        review.and(scan.map_err(|_| "one or more sources unavailable"))
+        review.and(if scan {
+            Ok(())
+        } else {
+            Err("one or more sources unavailable")
+        })
     }
 }
 
@@ -277,7 +289,7 @@ fn command(w: &World) -> ResultOf<String> {
         if enabled.exists() || !state.open.is_empty() || !state.pending.is_empty() {
             return Err("disable and repair before enabling");
         }
-        (local::secret()?, now())
+        (local::secret()?, 0)
     } else if enabled.exists() {
         let a: Value = local::load(&enabled)?;
         if a["binding"] != binding {
@@ -298,6 +310,7 @@ fn command(w: &World) -> ResultOf<String> {
         binding,
         generation,
         start,
+        stop: run::listen(),
         token: Default::default(),
     };
     if op == "enable" {
@@ -324,7 +337,7 @@ fn command(w: &World) -> ResultOf<String> {
     if !once && op != "run" {
         return Err("use run, status, drafts or disable");
     }
-    let signal = run::listen();
+    let signal = l.stop;
     while l.active() && !signal.load(Ordering::Relaxed) {
         let result = l.process(&mut state);
         state.last_check = l.clock();

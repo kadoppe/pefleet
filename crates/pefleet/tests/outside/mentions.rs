@@ -347,3 +347,82 @@ fn mentions_poll_pages_recheck_without_hits_and_reject_missing_scope() {
         assert!(!call(s, "drafts").contains("CSV"));
     });
 }
+
+#[test]
+fn mentions_one_read_per_interval_allows_an_answer_and_other_channels() {
+    play_on_one_terminal(|s| {
+        setup(s);
+        let a = message("C1", "<@U1> fix CSV export");
+        let b = message("C2", "<@U1> add JSON import");
+        let tick = |now: u64| {
+            save(
+                s,
+                "fixture.json",
+                json!({"now":now,"hits":[a,b],"messages":[a,b],"one_read":true,"one_search":true}),
+            )
+        };
+        tick(1798000100);
+        call(s, "once");
+        assert_eq!(open(s).len(), 1);
+        answer(s, "yes");
+        let mut command = s
+            .stage
+            .command(s.shipped().join("extensions/slack/mentions"), s.terminal);
+        command.env("PEFLEET_PROGRAM", under_test()).arg("run");
+        let mut listener = command.spawn().unwrap();
+        for t in [1798000200, 1798000300, 1798000400, 1798000500] {
+            tick(t);
+            s.wait_until("poll", || {
+                call(s, "status").contains(&format!("last_check={t}"))
+            });
+        }
+        let before = call(s, "status");
+        let questions = open(s);
+        let accepted = call(s, "drafts");
+        call(s, "disable");
+        s.wait_until("stop", || listener.try_wait().unwrap().is_some());
+        assert!(accepted.contains("CSV export"), "{before}");
+        assert_eq!(questions.len(), 1, "{before}");
+        assert!(
+            before.contains("C2 attempt=") && !before.contains(" complete=0 "),
+            "{before}"
+        );
+    });
+}
+
+#[test]
+fn mentions_retirement_preserves_a_no_and_migration_keeps_its_receipt() {
+    use std::os::unix::fs::MetadataExt;
+    play_on_one_terminal(|s| {
+        setup(s);
+        let mut e = message("C1", "<@U1> fix CSV export");
+        e["thread_ts"] = Value::Null;
+        pass(s, &e);
+        let state = || serde_json::from_str::<Value>(&read(&root(s).join("state.json"))).unwrap();
+        let before = state();
+        let offer = before["open"].as_object().unwrap().values().next().unwrap();
+        let name = offer["name"].as_str().unwrap();
+        let home = fs::metadata(s.home()).unwrap();
+        let request = json!({"op":"retire","report":"Changed.","revision":offer["revision"],"home":[home.dev(),home.ino()]});
+        save(s, "retire.json", request);
+        // A competing retirement prepared before the No must leave it for collection.
+        answer(s, "no");
+        let result = s
+            .pefleet(&format!("add --from-card {name}"))
+            .stdin(fs::File::open(root(s).join("retire.json")).unwrap())
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&result.stderr).contains("dismissal pending"));
+        pass(s, &e);
+        assert!(open(s).is_empty());
+        call(s, "disable");
+        let mut legacy = state();
+        legacy["version"] = json!(1);
+        save(s, "state.json", legacy);
+        save(s, "fixture.json", json!({"now":1797999900}));
+        call(s, "enable");
+        pass(s, &e);
+        assert!(open(s).is_empty());
+        assert_eq!(state()["version"], 2);
+    });
+}

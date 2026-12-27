@@ -2,7 +2,7 @@
 use super::*;
 use rules::field;
 
-struct Candidate {
+pub(super) struct Candidate {
     source: Source,
     versions: BTreeMap<String, String>,
     request: rules::Request,
@@ -62,9 +62,6 @@ impl Listener {
     // cannot answer. A later yes is never acted on here.
     pub(super) fn dismissals(&self, state: &mut State) -> ResultOf<()> {
         for (key, o) in state.open.clone() {
-            if o.revision.is_empty() {
-                continue;
-            }
             let q = self
                 .config
                 .channels
@@ -89,7 +86,7 @@ impl Listener {
             self.action(
                 q,
                 &o.name,
-                json!({"op":"dismiss","revision":o.revision,"report":"Dismissed. No work added."}),
+                json!({"op":"dismiss","revision":o.revision,"evidence":o.evidence,"report":"Dismissed. No work added."}),
             )?;
             state.open.remove(&key);
             state.decisions.insert(key, format!("{}.dismiss", o.reason));
@@ -110,8 +107,11 @@ impl Listener {
             let status = self.call(q, &["card", "--state", &o.name], Value::Null)?;
             match field(&status, "state") {
                 "closed" => {
-                    let receipt =
-                        self.action(q, &o.name, json!({"op":"receipt","revision":o.revision}))?;
+                    let receipt = self.action(
+                        q,
+                        &o.name,
+                        json!({"op":"receipt","revision":o.revision,"evidence":o.evidence}),
+                    )?;
                     if receipt["result"] == action {
                         if let Some(draft) = o.draft {
                             state.drafts.insert(o.name, draft);
@@ -129,15 +129,48 @@ impl Listener {
         }
         Ok(())
     }
+    // If a provider budget allowed only the first read, use the next
+    // interval for the final check. Never persist a request body or use
+    // cached evidence to create a question or to authorize an action.
+    pub(super) fn resume(&self, state: &mut State) -> ResultOf<()> {
+        for (key, c) in std::mem::take(&mut state.deferred) {
+            if !self.active() {
+                return Err("disabled");
+            }
+            if state.open.contains_key(&key)
+                && c.versions.keys().all(|k| state.pending.contains_key(k))
+            {
+                match self.review(state, &key, &c, true) {
+                    Err("rate") => {
+                        state.deferred.insert(key, c);
+                    }
+                    Err(e @ ("wrong installation" | "disabled")) => return Err(e),
+                    _ => {}
+                }
+                self.store(state)?;
+            }
+        }
+        Ok(())
+    }
     fn candidates(
         &self,
         state: &mut State,
         blocked: &mut BTreeMap<String, &'static str>,
     ) -> ResultOf<BTreeMap<String, Candidate>> {
         let mut groups = BTreeMap::new();
-        for (key, mut s) in state.pending.clone() {
+        let mut sources: Vec<_> = state.pending.clone().into_iter().collect();
+        let n = sources.partition_point(|(key, _)| key <= &state.last_read);
+        sources.rotate_left(n);
+        for (key, mut s) in sources {
+            if !self.active() {
+                return Err("disabled");
+            }
             let message = match self.fetch(&s) {
-                Ok(Some(m)) => m,
+                Ok(Some(m)) => {
+                    state.last_read = key.clone();
+                    m
+                }
+                Err(e @ ("wrong installation" | "disabled")) => return Err(e),
                 Ok(None) => {
                     *state.ignored.entry("v2.source.missing".into()).or_default() += 1;
                     state.pending.remove(&key);
@@ -182,10 +215,11 @@ impl Listener {
             }
             if !needed
                 && (requests_empty
-                    || self
-                        .clock()
-                        .saturating_sub(s.ts[..10].parse().unwrap_or_default())
-                        > 86400)
+                    || self.clock().saturating_sub(
+                        s.ts.get(..10)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or_default(),
+                    ) > 86400)
             {
                 state.pending.remove(&key);
             }
@@ -218,18 +252,25 @@ impl Listener {
                 state.open.remove(&k);
             }
         }
-        for (key, candidate) in groups {
+        for (key, mut candidate) in groups {
             if !self.active() {
                 return Err("disabled");
             }
-            if let Err(e) = self.review(state, &key, candidate) {
+            if let Err(e) = self.review(state, &key, &candidate, false) {
+                if matches!(e, "wrong installation" | "disabled") {
+                    return Err(e);
+                }
+                if e == "rate" && state.open.contains_key(&key) {
+                    candidate.request.material.clear();
+                    state.deferred.insert(key, candidate);
+                }
                 problem = Some(e);
             }
             self.store(state)?;
         }
         problem.map_or(Ok(()), Err)
     }
-    fn review(&self, state: &mut State, key: &str, c: Candidate) -> ResultOf<()> {
+    fn review(&self, state: &mut State, key: &str, c: &Candidate, resuming: bool) -> ResultOf<()> {
         let s = &c.source;
         let q = &self.config.channels[&s.channel];
         let r = &c.request;
@@ -264,6 +305,14 @@ impl Listener {
             c.versions,
             basis
         ]));
+        if resuming
+            && state
+                .open
+                .get(key)
+                .is_none_or(|o| o.evidence != evidence || o.revision.is_empty())
+        {
+            return Ok(());
+        }
         if let Some(o) = state.open.get(key)
             && o.evidence != evidence
         {
@@ -403,14 +452,25 @@ impl Listener {
         self.store(state)?;
         let request = json!({"op":action,"revision":o.revision,"basis":basis,"report":report,"url":r.url,"home":local::identity(&q.home)?});
         let result = if action == "add" {
-            match run::guarded_add(
+            let mut refused = None;
+            let result = run::guarded_add(
                 self.program.as_os_str(),
                 &q.cwd,
                 &q.home,
                 name,
                 &request.to_string(),
-                || verify().ok(),
-            ) {
+                || match verify() {
+                    Ok(g) => Some(g),
+                    Err(e) => {
+                        refused = Some(e);
+                        None
+                    }
+                },
+            );
+            if let Some(e) = refused {
+                return Err(e);
+            }
+            match result {
                 Ok(true) => Ok(Value::Null),
                 _ => Err("not confirmed"),
             }

@@ -4,6 +4,11 @@ use rules::{Source, field};
 const SCOPES: &str = "channels:history,channels:read,search:read";
 impl Listener {
     pub(super) fn api(&self, method: &str, fields: Value) -> ResultOf<Value> {
+        if self.stop.load(Ordering::Relaxed)
+            || (!self.generation.is_empty() && self.start != 0 && !self.active())
+        {
+            return Err("disabled");
+        }
         let retry = self.dir.join(format!("retry-{method}.json"));
         if retry.exists() && local::load::<u64>(&retry)? > self.clock() {
             return Err("rate");
@@ -38,6 +43,15 @@ impl Listener {
             || (fields["channel"].is_string() && f["deny_channel"] == fields["channel"])
         {
             return Err("access");
+        }
+        if (method == "conversations.replies" && f["one_read"] == true)
+            || (method == "search.messages" && f["one_search"] == true)
+        {
+            let path = self.dir.join(format!("fixture-{method}.json"));
+            if local::load::<u64>(&path).ok() == Some(self.clock()) {
+                return Ok(json!({"retry":30}));
+            }
+            local::save(&path, &self.clock())?;
         }
         let c = &self.config;
         Ok(match method {
@@ -112,9 +126,7 @@ impl Listener {
             return Err("token file");
         }
         let digest = Sha256::digest(token).to_vec();
-        if method == "auth.test" {
-            self.token.replace(digest);
-        } else if *self.token.borrow() != digest {
+        if method != "auth.test" && *self.token.borrow() != digest {
             return Err("wrong installation");
         }
         let input = json!({"token":token,"method":method,"fields":fields});
@@ -127,11 +139,20 @@ impl Listener {
         if !output.succeeded() {
             return Err("unavailable");
         }
-        serde_json::from_slice(&output.out).map_err(|_| "unavailable")
+        let body: Value = serde_json::from_slice(&output.out).map_err(|_| "unavailable")?;
+        if method == "auth.test" && body["ok"] == true {
+            self.validate_auth(&body)?;
+            self.token.replace(digest);
+        }
+        Ok(body)
     }
     pub fn auth(&self) -> ResultOf<()> {
+        self.token.borrow_mut().clear();
         let a = self.api("auth.test", json!({}))?;
-        let mut scopes: Vec<_> = field(&a, "scopes").split(',').map(str::trim).collect();
+        self.validate_auth(&a)
+    }
+    fn validate_auth(&self, a: &Value) -> ResultOf<()> {
+        let mut scopes: Vec<_> = field(a, "scopes").split(',').map(str::trim).collect();
         scopes.sort_unstable();
         if scopes.join(",") != SCOPES
             || a["url"] != format!("https://{}/", self.config.host)

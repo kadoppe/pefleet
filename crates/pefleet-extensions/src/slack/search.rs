@@ -32,9 +32,12 @@ impl Listener {
         now()
     }
 
-    pub(super) fn discover(&self, state: &mut State) -> ResultOf<()> {
-        let mut error = None;
-        for channel in self.config.channels.keys() {
+    pub(super) fn discover(&self, state: &mut State) -> ResultOf<bool> {
+        let mut ok = true;
+        let mut channels: Vec<_> = self.config.channels.keys().collect();
+        let n = channels.partition_point(|ch| *ch <= &state.last_search);
+        channels.rotate_left(n);
+        for channel in channels {
             if !self.active() {
                 return Err("disabled");
             }
@@ -43,23 +46,36 @@ impl Listener {
             let last = scan.complete.max(self.start);
             if scan.window.is_some() || scan.complete == 0 || time < last || time - last >= 300 {
                 scan.attempt = time;
+                if time < self.start && self.start - time == 1 {
+                    state.scans.insert(channel.clone(), scan);
+                    continue;
+                }
                 match self.advance(state, &mut scan, channel, last, time) {
-                    Ok(true) => scan.error.clear(),
+                    Ok(true) => {
+                        scan.error.clear();
+                        state.last_search = channel.clone();
+                    }
                     Ok(false) => scan.error = "scan.pending".into(),
                     Err(e) => {
                         if scan.gap == 0 {
                             scan.gap = last;
                         }
                         scan.error = if e == "access" { "scope.denied" } else { e }.into();
-                        scan.window = None;
-                        error = Some(e)
+                        if e != "rate" && e != "unavailable" {
+                            scan.window = None;
+                        }
+                        if matches!(e, "wrong installation" | "disabled") {
+                            state.scans.insert(channel.clone(), scan);
+                            return Err(e);
+                        }
+                        ok = false;
                     }
                 }
             }
             state.scans.insert(channel.clone(), scan);
             self.store(state)?;
         }
-        error.map_or(Ok(()), Err)
+        Ok(ok)
     }
 
     fn advance(
@@ -90,14 +106,23 @@ impl Listener {
         if window.name != name || time < window.upper || time - window.upper > 1800 {
             return Err("scan.partial");
         }
-        let mut hints = BTreeMap::new();
+
         let mut complete = false;
         for _ in 0..10 {
             if !self.active() {
                 return Err("disabled");
             }
             let suffix = if window.replies { " is:thread" } else { "" };
-            let data=self.api("search.messages",json!({"query":format!("in:#{name}{suffix}"),"after":window.lower.saturating_sub(86400),"count":100,"sort":"timestamp","sort_dir":"desc","cursor":window.cursor}))?;
+            let fields = json!({
+                "query":format!("in:#{name}{suffix}"),
+                "after":window.lower.saturating_sub(86400),
+                "count":100,"sort":"timestamp","sort_dir":"desc","cursor":window.cursor
+            });
+            let data = self.api("search.messages", fields)?;
+            if self.member(ch)? != name {
+                return Err("scan.partial");
+            }
+            let mut hints = BTreeMap::new();
             let rows = &data["messages"];
             let matches = rows["matches"].as_array().ok_or("scan.partial")?;
             let mut past = false;
@@ -118,6 +143,9 @@ impl Listener {
                         }
                     }
                 }
+            }
+            for (key, s) in hints {
+                state.pending.entry(key).or_insert(s);
             }
             let next = data["response_metadata"]["next_cursor"]
                 .as_str()
@@ -147,12 +175,6 @@ impl Listener {
             window.replies = true;
             window.cursor = "*".into();
             window.seen.clear();
-        }
-        if self.member(ch)? != name {
-            return Err("scan.partial");
-        }
-        for (key, s) in hints {
-            state.pending.entry(key).or_insert(s);
         }
         if complete {
             scan.complete = window.upper;
