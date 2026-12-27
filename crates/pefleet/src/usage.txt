@@ -156,6 +156,8 @@ Usage: pefleet <command> [arguments]
   clarification --pending  list current decision and exchange handles in this queue
   clarification --record HANDLE LABEL...  record an operator assessment only
   monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
+  monitor status --json STATE
+                           check local access and report queue evidence for the original host
   monitor watch            wake the host with one short line per batch until monitoring stops
   monitor pending ID       read the matching pending batch as JSON without confirming it
   monitor binding STATE    verify the canonical queue directory and show its monitoring epoch while on

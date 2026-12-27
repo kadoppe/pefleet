@@ -1957,7 +1957,7 @@ fn stop_daemon(engine: &Engine) -> Done {
 
 fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     use crate::monitor;
-    use pefleet_kernel::monitor::{Listener, State};
+    use pefleet_kernel::monitor::State;
 
     let home = &engine.settings.home;
     need_queue(engine)?;
@@ -1983,12 +1983,39 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
-        ["binding", expected] => {
+        ["binding", expected] | ["status", "--json", expected] => {
             engine.need_own_home().map_err(failure)?;
             if home.canonicalize().map_err(|e| e.to_string())? != std::path::Path::new(expected) {
                 return told("Wrong monitoring directory");
             }
-            say(&monitor::binding(engine)?.to_string());
+            if words[0] == "binding" {
+                say(&monitor::binding(engine)?.to_string());
+            } else {
+                let sample = monitor::observe(engine).map_err(|why| {
+                    format!("{why}. Check pefleet monitor status in the original conversation")
+                })?;
+                let phase = match sample.state {
+                    State::Off => "off",
+                    State::Ready => "ready",
+                    State::Missing { .. } => "missing",
+                    State::Alerted { .. } => "alerted",
+                };
+                let scan = match sample.recent {
+                    Some(true) => "recent",
+                    Some(false) => "stale",
+                    None => "none",
+                };
+                let pending = sample
+                    .delivery
+                    .pending
+                    .map(|p| serde_json::json!({"id":p.id,"count":p.events.len()}));
+                say(&serde_json::json!({
+                    "version":1, "state":expected, "monitoring":phase, "epoch":sample.epoch,
+                    "listener":sample.listener, "scan":scan, "pending":pending,
+                    "collected":sample.delivery.collected, "wake":"unverified"
+                })
+                .to_string());
+            }
             return Ok(());
         }
         ["ack", id] | ["ack", id, "--if-on", _] => {
@@ -1998,7 +2025,7 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         }
         _ => {
             return told(
-                "usage: monitor on|off|status|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
+                "usage: monitor on|off|status [--json STATE]|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
             );
         }
     };
@@ -2011,20 +2038,18 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         }
     };
     say(&format!("Monitoring (last recorded): {phase}"));
-    let listener = match monitor::listener(home) {
-        Ok(Listener::Present) => {
-            if crate::flock::exclusive(&home.join(monitor::WAITING)).map_err(|e| e.to_string())? {
-                "present (follow)"
-            } else {
-                "present (ordinary, collection unknown)"
-            }
-            .to_string()
-        }
-        Ok(Listener::Absent) => "absent".to_string(),
-        Ok(_) => "unknown".to_string(),
+    let listener = match monitor::listener_kind(home) {
+        Ok("follow") => "present (follow)".to_string(),
+        Ok("ordinary") => "present (ordinary, collection unknown)".to_string(),
+        Ok(kind) => kind.to_string(),
         Err(why) => format!("unknown ({why})"),
     };
     say(&format!("Queue listener now: {listener}"));
+    if words == ["status"] {
+        say(
+            "Idle wake: queue evidence alone cannot verify delivery. Check the original conversation.",
+        );
+    }
     if daemon::running(home).is_some() {
         say("Daemon: running");
     } else {

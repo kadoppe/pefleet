@@ -323,6 +323,12 @@ fn in_words(objects: &[&Value], now: i64) -> String {
     let problems = problems(objects, &names, now);
     let mut lines = vec![how_many(&entries, &problems, false, usize::MAX)];
     lines.extend(problems.into_iter().map(|(text, _)| format!("! {text}")));
+    for warning in entries::recoveries(objects) {
+        lines.push(format!(
+            "! {}. Run pefleet monitor status. {}",
+            warning.summary, warning.action
+        ));
+    }
     for entry in &entries.shown {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.

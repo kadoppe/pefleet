@@ -312,7 +312,7 @@ fn monitor_warns_once_per_gap_and_leaves_the_news_for_the_owner() {
         s.set("CODEX_THREAD_ID", "first");
         s.run("add a A");
         s.behave("a", "human");
-        let daemon = s.daemon();
+        let mut daemon = s.daemon();
         s.wait_until("parked", || s.log().contains("RUN waiting"));
         assert_eq!(news(s), "park a");
         s.run("monitor on");
@@ -336,7 +336,11 @@ fn monitor_warns_once_per_gap_and_leaves_the_news_for_the_owner() {
         let mut card = s.in_background("wait --card release");
         add_gated(s, "c");
         s.wait_until("unread gate", || s.status("c") == "gate");
+        daemon.signal(libc::SIGSTOP);
         s.ahead(200);
+        let shown = s.run("inbox --here");
+        daemon.signal(libc::SIGCONT);
+        assert!(shown.contains("Monitoring recovery unverified"), "{shown}");
         s.wait_until("loss without a command", || {
             s.notices_about("no queue wait") == 1
         });
@@ -565,13 +569,20 @@ fn follow_warns_for_uncollected_output_even_across_restart() {
         drop(daemon);
         let _daemon = s.daemon();
         s.ahead(200);
+        for _ in 0..2 {
+            let shown = s.run("inbox --here");
+            assert_eq!(shown.matches("Batch pending").count(), 1, "{shown}");
+        }
         assert_eq!(s.notices_about("queue wait resumed"), 0);
         ack(s, &batch);
         s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        assert!(!s.run("inbox --here").contains("pefleet monitor status"));
         add_gated(s, "d");
         s.wait_until("new offer", || lines(&read(&path)).count() >= 2);
+        assert!(!s.run("inbox --here").contains("Batch overdue"));
         s.ahead(450);
         s.wait_until("delivery warning", || s.notices_about("uncollected") == 1);
+        assert!(s.run("inbox --here").contains("Batch overdue"));
         assert!(child.is_running());
         child.signal(libc::SIGKILL);
         child.ends();
@@ -982,6 +993,61 @@ fn reply(s: &Scene, i: usize, at: i64) {
             "answer":"text", "text":"Secret answer", "at":at, "via":"inbox"
         }),
     );
+}
+
+#[test]
+fn inbox_recovery_without_a_host_distinguishes_missing_evidence_from_a_late_batch() {
+    crate::scene::play_with_fake_clock(|s| {
+        no_daemon_needed(s);
+        s.set("CODEX_THREAD_ID", "owner");
+        s.run("monitor on");
+        crate::inbox::write_card(s, "Secret title");
+        s.run("card private0 card.json");
+        reply(s, 0, now() - 180);
+        let shown = s.run("inbox --here");
+        assert!(shown.contains("Reply collection unknown"), "{shown}");
+        let batch = poll(s);
+        // The fallback gets the same offer and exits without a receipt.
+        assert_eq!(poll(s), batch);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("Batch pending, recovery unverified"),
+            "{shown}"
+        );
+        assert!(!shown.contains("Batch overdue"));
+        s.ahead(180);
+        let cursor = s.home().join("wait.json");
+        let saved = read(&cursor);
+        let card = crate::inbox::the_card(s);
+        let monitor = s.home().join("monitor.json");
+        let state = read(&monitor);
+        for command in ["inbox", "inbox --here"] {
+            let shown = s.run(command);
+            let mut warnings = shown
+                .lines()
+                .filter(|line| line.contains("pefleet monitor status"));
+            let line = warnings.next().expect("one recovery line");
+            assert!(line.contains("Batch overdue, no receipt"), "{shown}");
+            assert!(warnings.next().is_none());
+            for secret in ["Secret", "private0", batch["batch"].as_str().unwrap(), "/"] {
+                assert!(!line.contains(secret), "{line}");
+            }
+        }
+        assert_eq!(card, crate::inbox::the_card(s));
+        assert_eq!(state, read(&monitor));
+        assert_eq!(saved, read(&cursor));
+        write(&cursor, "broken");
+        assert!(s.run("inbox").contains("Collection unknown"));
+        write(&cursor, &saved);
+        s.run("monitor off");
+        assert!(!s.run("inbox").contains("Batch overdue"));
+        s.run("monitor on");
+        assert!(s.run("inbox").contains("Batch overdue"));
+        ack(s, &batch);
+        let shown = s.run("inbox");
+        assert!(!shown.contains("pefleet monitor status"), "{shown}");
+        assert!(shown.contains("Operator: read"), "{shown}");
+    });
 }
 
 fn gated_owner(s: &mut Scene) -> crate::scene::Daemon {

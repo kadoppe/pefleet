@@ -9,8 +9,8 @@ use super::super::signs::Signs;
 use super::super::{DIFF, LEAST, too_small};
 use super::Say;
 use super::entries::{
-    CLOSED, Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, entries, how_many, pages, problems,
-    queue_names,
+    CLOSED, Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, Recovery, entries, how_many, pages,
+    problems, queue_names, recoveries,
 };
 use super::reader::{Held, Mode, Reader, Writes};
 use crate::screen::{Grid, Style, columns};
@@ -252,13 +252,25 @@ pub fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
             return grid;
         }
         reader.settle(&entries);
-        picture(&entries, &problems(objects, &names, look.now), look, reader)
+        picture(
+            &entries,
+            &problems(objects, &names, look.now),
+            &recoveries(objects),
+            look,
+            reader,
+        )
     };
     look.signs.replace(&mut grid);
     grid
 }
 
-fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut Reader) -> Grid {
+fn picture(
+    all: &Entries,
+    problems: &[(String, bool)],
+    warnings: &[Recovery],
+    look: &Look,
+    reader: &mut Reader,
+) -> Grid {
     let (width, height) = look.size;
     let entries = &all.shown[..];
     let mut grid = Grid::new(width, height, BG);
@@ -286,6 +298,27 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
         y = 2;
     }
     let prompt = prompt(reader, look.size);
+    let both = width >= BOTH.0 && height >= BOTH.1;
+    let min_body = if both && width < WIDE { 5 } else { 1 };
+    if !warnings.is_empty() && height >= y + prompt.rows.len() + 2 + min_body {
+        let message = match warnings {
+            [one] => {
+                let short = format!("pefleet monitor status · {}", one.summary);
+                let full = format!("{short}. {}", one.action);
+                if columns(&full) <= width - 4 {
+                    full
+                } else if columns(&short) <= width - 4 {
+                    short
+                } else {
+                    format!("{}: pefleet monitor status", one.compact)
+                }
+            }
+            many => format!("{} gaps: pefleet inbox | cat", many.len()),
+        };
+        grid.put(1, y, "!", Style::bold(AMBER));
+        grid.put(3, y, &cut(&message, width - 4), INK);
+        y += 1;
+    }
     let body = Place {
         x: 0,
         y,
@@ -293,7 +326,6 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
         height: height - y - 1 - prompt.rows.len(),
     };
     // From the whole size, so that nothing jumps when the person begins to write
-    let both = width >= BOTH.0 && height >= BOTH.1;
     let (beside, text) = if !both {
         let text = reader.open.then_some(Place {
             x: 1,

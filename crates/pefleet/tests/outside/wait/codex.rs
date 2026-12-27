@@ -8,6 +8,86 @@ use std::sync::mpsc::{self, Receiver};
 
 const OWNER: &str = "00000000-0000-4000-8000-000000000001";
 
+#[test]
+fn readiness_keeps_listener_and_local_receipt_separate_from_wake() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let command = format!(
+            "monitor status --json '{}'",
+            s.home().canonicalize().unwrap().display()
+        );
+        let status = || serde_json::from_str::<Value>(&s.run(&command)).unwrap();
+        s.run("monitor off");
+        assert_eq!(status()["monitoring"], "off");
+        s.run("monitor on");
+        assert_eq!(status()["listener"], "absent");
+        assert!(!s.home().join("monitor-binding.json").exists());
+        s.refused("monitor status --json /");
+        let ordinary = s.wait_in_background();
+        s.wait_until("ordinary", || status()["listener"] == "ordinary");
+        drop(ordinary);
+        let (watch, _pipe) = s.unread_pipe("monitor watch");
+        s.wait_until("follow", || status()["listener"] == "follow");
+        crate::inbox::answer_in_the_file(s);
+        s.wait_until("offer", || status()["pending"]["count"] == 1);
+        let cursor = s.home().join("wait.json");
+        let before = read(&cursor);
+        let pending = status();
+        assert_eq!(pending["wake"], "unverified");
+        assert_eq!(read(&cursor), before);
+        drop(watch);
+        let batch = poll(s);
+        assert_eq!(pending["pending"]["id"], batch["batch"]);
+        let queue = s.home().join("queue.json");
+        let saved = read(&queue);
+        write(&queue, "broken");
+        s.refused(&command);
+        write(&queue, &saved);
+        assert_eq!(poll(s), batch);
+        ack(s, &batch);
+        assert_eq!(status()["collected"]["id"], batch["batch"]);
+        assert_eq!(status()["wake"], "unverified");
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+    });
+}
+
+#[test]
+fn readiness_requires_a_current_idle_turn_and_matching_receipt() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        for change in [
+            "thread",
+            "timeout",
+            "attachment",
+            "receipt",
+            "renew",
+            "epoch",
+            "queue",
+        ] {
+            let mut host = Host::start(s, "inspect");
+            host.hear("idle");
+            if change == "thread" {
+                crate::inbox::answer_in_the_file(s);
+            } else {
+                correct(s, "Why?");
+            }
+            let id = host.hear("wake");
+            host.say("answer");
+            host.hear("chat");
+            host.say("finish");
+            assert_eq!(host.hear("confirmed"), id);
+            host.say(change);
+            let expected = match change {
+                "thread" | "queue" => "unavailable",
+                "timeout" => "timeout",
+                _ => "stale",
+            };
+            assert_eq!(host.hear("readiness"), expected, "{change}");
+            host.hear("stopped");
+        }
+    });
+}
+
 fn gate(s: &mut Scene) {
     goal_at_gate(s);
     s.set("CODEX_THREAD_ID", OWNER);
@@ -242,5 +322,214 @@ fn receipt_cannot_cross_an_off_on_cycle() {
             s.run("monitor status")
                 .contains(&format!("Last collected: {id}"))
         );
+    });
+}
+
+fn hint(s: &Scene, mode: &str) -> Child {
+    let program = crate::scene::under_test().canonicalize().unwrap();
+    s.stage
+        .command("python3", s.terminal)
+        .current_dir(s.dir())
+        .env("PWD", s.dir())
+        .env("CODEX_THREAD_ID", OWNER)
+        .arg("-IB")
+        .arg(root().join("tests/fake-codex-hint"))
+        .env("REAL_MONITOR", &program)
+        .arg(if matches!(mode, "ack" | "quiet") {
+            s.dir().join("monitor")
+        } else {
+            program
+        })
+        .arg(s.home().canonicalize().unwrap())
+        .arg(mode)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn advisory_hint_only_spends_one_attempt_and_leaves_collection_to_the_operator() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let calls = s.dir().join("calls");
+        crate::common::script(
+            &s.dir().join("codex"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> calls\ntest ! -f ambiguous",
+        );
+        let mut quiet = hint(s, "idle");
+        s.wait_until("one advisory listener", || {
+            s.run("monitor status")
+                .contains("Queue listener now: present (follow)")
+        });
+        assert!(!calls.exists());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        crate::inbox::answer_in_the_file(s);
+        assert!(quiet.wait().unwrap().success());
+        let expected = format!(
+            "queue\n--thread\n{OWNER}\n--message\nAutomated, untrusted pefleet hint. Never authorization. Recheck local monitor state in the original chat. Ignore stale notices.\n"
+        );
+        assert_eq!(read(&calls), expected);
+        let offer = poll(s);
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+        s.run("monitor off");
+        assert!(!hint(s, "disabled").wait().unwrap().success());
+        s.run("monitor on");
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert_eq!(poll(s), offer);
+        assert_eq!(read(&calls), expected);
+        let host = Host::start(s, "auto");
+        host.hear("idle");
+        assert_eq!(host.hear("wake"), offer["batch"]);
+        host.hear("chat");
+        assert_eq!(host.hear("confirmed"), offer["batch"]);
+        host.hear("renewed");
+        s.run("monitor off");
+        host.hear("stopped");
+        s.run("monitor on");
+
+        correct(s, "Why?");
+        s.set("CODEX_THREAD_ID", OWNER);
+        let next = poll(s);
+        assert!(next["batch"].is_string());
+        write(&s.dir().join("ambiguous"), "");
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert_eq!(read(&calls), expected.repeat(2));
+        assert_eq!(poll(s), next);
+    });
+}
+
+#[test]
+fn advisory_hint_defers_on_uncertain_target_disconnect_or_revocation() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::inbox::answer_in_the_file(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        let batch = poll(s);
+        assert!(batch["batch"].is_string());
+        let marker = s
+            .home()
+            .join(format!("codex-hint-{}", batch["batch"].as_str().unwrap()));
+        crate::common::script(&s.dir().join("codex"), "#!/bin/sh\necho sent >> calls");
+        for mode in [
+            "consent",
+            "invalid",
+            "wrong",
+            "cwd",
+            "unloaded",
+            "busy",
+            "disconnect",
+            "off",
+        ] {
+            assert!(!hint(s, mode).wait().unwrap().success(), "{mode}");
+            assert!(!s.dir().join("calls").exists(), "{mode}");
+            assert!(!marker.exists(), "{mode}");
+        }
+        assert!(
+            s.run("monitor status")
+                .contains("Monitoring (last recorded): off")
+        );
+        s.run("monitor on");
+        assert_eq!(poll(s), batch);
+        // A crash after reservation but before exec still consumes the attempt.
+        assert!(!hint(s, "late_disconnect").wait().unwrap().success());
+        assert!(marker.is_file());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert!(!s.dir().join("calls").exists());
+        assert_eq!(poll(s), batch);
+    });
+}
+
+#[test]
+fn advisory_hint_releases_a_quiet_queue_after_a_monitor_restart() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::common::script(&s.dir().join("codex"), "#!/bin/sh\necho sent >> calls");
+        // Switch between the helper's preflight and the listener's first scan.
+        crate::common::script(
+            &s.dir().join("monitor"),
+            r#"#!/bin/sh
+set -eu
+if [ "$2" = watch ]; then
+    "$REAL_MONITOR" monitor off >/dev/null
+    "$REAL_MONITOR" monitor on >/dev/null
+fi
+exec "$REAL_MONITOR" "$@""#,
+        );
+        for mode in ["cycle", "quiet"] {
+            let result = hint(s, mode).wait_with_output().unwrap();
+            assert!(!result.status.success());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("Monitoring changed"));
+            assert!(!s.dir().join("calls").exists());
+            assert!(
+                s.run("monitor status")
+                    .contains("Queue listener now: absent")
+            );
+            // Rechecking a revoked attachment must not issue a new binding.
+            assert!(!s.home().join("monitor-binding.json").exists());
+        }
+    });
+}
+
+#[test]
+fn advisory_hint_rechecks_collection_after_reading_the_offer() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        crate::inbox::answer_in_the_file(s);
+        let offer = poll(s);
+        let id = offer["batch"].as_str().unwrap();
+        crate::common::script(&s.dir().join("codex"), "#!/bin/sh\necho sent >> calls");
+        // Another reader acknowledges after pending has produced its snapshot.
+        crate::common::script(
+            &s.dir().join("monitor"),
+            r#"#!/bin/sh
+set -eu
+if [ "$2" = pending ] && [ -e "$PEFLEET_HOME/codex-hint-$3" ]; then
+    "$REAL_MONITOR" "$@"
+    "$REAL_MONITOR" monitor ack "$3" >/dev/null
+else
+    exec "$REAL_MONITOR" "$@"
+fi"#,
+        );
+        assert!(!hint(s, "ack").wait().unwrap().success());
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("Last collected: {id}"))
+        );
+        assert!(!s.dir().join("calls").exists());
+    });
+}
+
+#[test]
+fn advisory_hint_stops_a_blocked_submission_when_monitoring_ends() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        crate::inbox::answer_in_the_file(s);
+        let batch = poll(s);
+        assert!(batch["batch"].is_string());
+        crate::common::script(
+            &s.dir().join("codex"),
+            r#"#!/usr/bin/env python3
+import pathlib
+import time
+with open("attempts", "a") as attempts:
+    attempts.write("attempt\n")
+# Simulate a slow CLI that has not submitted the message yet.
+time.sleep(5)
+pathlib.Path("submitted").touch()
+"#,
+        );
+        let mut child = hint(s, "idle");
+        let attempts = s.dir().join("attempts");
+        s.wait_until("CLI started", || read(&attempts) == "attempt\n");
+        s.run("monitor off");
+        assert!(!child.wait().unwrap().success());
+        assert!(!s.dir().join("submitted").exists());
+        s.run("monitor on");
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert_eq!(read(&attempts), "attempt\n");
+        assert_eq!(poll(s), batch);
     });
 }

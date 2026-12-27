@@ -2,6 +2,8 @@
 
 For a monitored queue, use the listener's trusted launcher, directory and queue settings for `pefleet inbox --here` when available and for all card commands. Verify STATE before taking an answer.
 
+If inbox warns about collection, follow [the recovery instructions](events.md) in the original conversation. Leave existing replies in place. A queue warning needs no vote and a batch receipt does not settle a card.
+
 ## Before asking
 
 If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Check scan times and retry deadlines. Even a complete scan can miss nearby messages and replies. Never collect the private drafts or forward Slack content.
