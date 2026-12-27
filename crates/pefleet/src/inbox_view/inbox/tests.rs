@@ -170,6 +170,15 @@ fn the_list_is_beside_the_text_above_it_or_alone() {
     let both = format!("{alone}{}", small.press(Key::Enter));
     let expected = include_str!("../../../tests/texts/inbox-50x14.txt");
     assert_picture("inbox-50x14.txt", &both, expected);
+    let next = small.press(Key::Char(' '));
+    assert!(
+        next.contains("[1] https://example.com/web/issues/12"),
+        "{next}"
+    );
+    assert!(
+        next.find("[1]").unwrap() < next.find("CHOICES").unwrap(),
+        "{next}"
+    );
     assert_eq!(small.press(Key::Escape), alone);
 }
 
@@ -478,7 +487,7 @@ fn doubts_about_a_card_stand_above_its_text() {
         text.find(what)
             .unwrap_or_else(|| panic!("no {what} in\n{text}"))
     };
-    assert!(at("! The work has changed since this was written.") < at("WHY NOW AND CURRENT STATE"));
+    assert!(at("! The work has changed since this was written.") < at("WHY NOW / EVIDENCE"));
     // Yellow is hard to read on white, so only the mark has it.
     let grid = view.draw();
     let shown = grid.text();
@@ -589,7 +598,9 @@ fn as_text_it_has_everything_and_steers_no_terminal() {
     let mut objects = objects();
     let card = &mut objects[0]["entries"][0]["card"];
     card["unsure"] = "red \u{1b}[31mtext\u{7}\u{202e}".into();
-    card["more"] = json!([format!("https://example.com/{}", "a".repeat(200))]);
+    let url = format!("https://example.com/{}?view=diff#L42", "a".repeat(200));
+    card["more"] = json!(["review notes.md", url]);
+    objects[0]["entries"][0]["next"] = json!({"text":"Inspect the diff", "url":url});
     let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
     assert!(
         text.starts_with("4 need you, 2 first\n! api: no daemon is running\n"),
@@ -605,6 +616,11 @@ fn as_text_it_has_everything_and_steers_no_terminal() {
     ] {
         assert!(text.contains(what), "no {what:?} in\n{text}");
     }
+    assert_eq!(text.matches(&url).count(), 1);
+    assert!(
+        text.contains(&format!("[1] review notes.md\n  [2] {url}\nCHOICES")),
+        "{text}"
+    );
     let odd = |ch: char| ch.is_control() && ch != '\n' || ch == '\u{202e}';
     assert!(!text.contains(odd), "{text:?}");
 }
@@ -1584,7 +1600,10 @@ fn what_became_of_a_review_is_above_the_card() {
         address,
         &["REVIEW", "http://localhost:1", "is open in crit for 12m"],
     );
-    assert!(text.find("REVIEW") < text.find("DECIDE"), "{text}");
+    assert!(
+        text.find("REVIEW").unwrap() < text.find("WHY NOW / EVIDENCE").unwrap(),
+        "{text}"
+    );
     let older = json!({"address": "http://localhost:1", "commit": "1a2b3c4", "has_moved": true});
     let words = [
         "http://localhost:1",
@@ -2016,7 +2035,7 @@ fn inbox_here_keeps_the_scope_on_a_narrow_screen() {
 }
 
 #[test]
-fn card_context_precedes_links_even_on_a_narrow_screen() {
+fn a_followers_link_stays_with_its_next_move_without_a_card_reference() {
     let mut view = View::new((50, 60));
     let entry = &mut view.entries(0)[0];
     let url = "https://example.org/review";
@@ -2032,14 +2051,13 @@ fn card_context_precedes_links_even_on_a_narrow_screen() {
             "Let search include tags?",
             "The work has changed",
             "Changes requested",
-            "WHY NOW AND CURRENT STATE",
+            url,
+            "WHY NOW / EVIDENCE",
             "Tags are ignored.",
-            "DECIDE AND CONSEQUENCES",
+            "CHOICES",
             "May this go onto main?",
             "RECOMMENDED",
             "NOT SURE",
-            "MORE",
-            url,
             "pefleet approve search",
         ];
         let positions = order.map(|s| text.find(s).unwrap_or_else(|| panic!("no {s} in\n{text}")));

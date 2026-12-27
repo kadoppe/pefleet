@@ -16,6 +16,74 @@ use crate::follow::{at_gate, says};
 use crate::scene::{Scene, play_on_one_terminal};
 
 #[test]
+fn inbox_evidence_stays_with_the_question_through_both_verdicts() {
+    for approve in [false, true] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            s.steps(&json!([
+                {"name":"impl","prompt":"I"},
+                {"name":"look","type":"gate"},
+                {"name":"land","type":"gate"}
+            ]));
+            s.run("add layout 'Show evidence in inbox' --steps-file steps.json");
+            s.behave("layout", "commit:work.txt");
+            s.run("tick");
+            s.run("tick");
+            let tip = s.tip("pefleet/layout");
+            let source = "crates/pefleet/src/inbox_view/inbox/entries.rs";
+            let title = "Send the inbox evidence layout to the land gate?";
+            let card = json!({
+                "title": title,
+                "about": "Readers can check the source before choosing.\n[1] pages now shows more immediately before decide.",
+                "more": [source],
+                "decide": "Yes waits for approval at land. No returns to impl with feedback. Waiting blocks progress at look.",
+                "recommend": "Approve. Both views put the source beside the finding.",
+                "unsure": "CI has not been checked."
+            });
+            write(&s.dir().join("layout.json"), &card.to_string());
+            s.run(&format!(
+                "card --goal layout --commit {} layout.json",
+                tip.trim()
+            ));
+            let _daemon = waiting_daemon(s);
+            let (mut view, _inbox) = s.view("inbox");
+            let screen = view.wait_until_it_shows("NOT SURE");
+            for text in [inbox(s), screen] {
+                let order = [
+                    title,
+                    "[1] pages",
+                    &format!("[1] {source}"),
+                    "Yes waits",
+                    "No returns",
+                    "Waiting blocks",
+                    "Approve. Both views",
+                    "CI",
+                ];
+                let positions = order.map(|word| {
+                    text.find(word)
+                        .unwrap_or_else(|| panic!("no {word} in {text}"))
+                });
+                assert!(positions.is_sorted(), "{text}");
+                assert_eq!(text.matches(source).count(), 1);
+            }
+            assert_eq!(s.step("layout"), "2/3 look");
+            if approve {
+                say_yes(&mut view, "Next: land.");
+                s.wait_until("next gate", || s.step("layout") == "3/3 land");
+            } else {
+                s.behave("layout", "working");
+                view.wait_until_it_shows("y yes");
+                send(&mut view, "n");
+                view.wait_until_it_shows("Send layout back to impl");
+                send_later(&mut view, "Check CI");
+                send_later(&mut view, "\r");
+                s.wait_until("returned", || s.step("layout") == "1/3 impl");
+            }
+        });
+    }
+}
+
+#[test]
 fn a_text_typed_in_the_view_reaches_the_agent_and_its_report_comes_back() {
     play_on_one_terminal(|s| {
         let (mut view, _inbox) = view_with_question(s);

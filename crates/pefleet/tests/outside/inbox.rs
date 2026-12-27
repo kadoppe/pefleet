@@ -413,7 +413,7 @@ pub fn write_as_the_request_says(s: &Scene, tip: &str) -> String {
 /// `before` is what the shell of the worker does first.
 fn write_with(s: &Scene, tip: &str, before: &str) -> String {
     let command = card_command(s).replace("SHA", tip).replace(
-        "title: the question, on one line of at most 100 characters",
+        "title: one concrete question about the action and scope, on one line of at most 100 characters",
         &format!("title: {TITLE}"),
     );
     // A worker does not get the variable. The request has to say it.
@@ -816,6 +816,7 @@ fn a_choice_is_no_news_but_a_different_question_in_the_same_second_is() {
         s.run("card timing card.json --from notes");
         let (mut view, _inbox) = s.view("inbox");
         view.wait_until_it_shows("Which format?");
+        view.wait_until_it_shows("2  JSON");
         send(&mut view, "1");
         view.wait_until_it_shows("Answer 1, \"CSV\", to");
         send_later(&mut view, "\r");
@@ -1447,9 +1448,9 @@ esac"#,
 #[test]
 fn card_context_keeps_both_old_forms_and_their_choices() {
     play_on_one_terminal(|s| {
-        let lines = "title: Keep the sample?\nabout: Demo ended.\ndecide: Choose its fate.\noptions: Keep it\nDelete it\nyes: 1\nrecommend: Reuse it.\nunsure: Date unknown.";
+        let lines = "title: Keep the sample?\nabout: Demo ended. CI did not run.\ndecide: Choose its fate.\noptions: Keep it\nDelete it\nyes: 1\nrecommend: Reuse it.\nunsure: Date unknown.";
         let card = json!({
-            "title": "Keep the sample?", "about": "Demo ended.", "decide": "Choose its fate.",
+            "title": "Keep the sample?", "about": "Demo ended. CI did not run.", "decide": "Choose its fate.",
             "options": ["Keep it", "Delete it"], "yes": 1,
             "recommend": "Reuse it.", "unsure": "Date unknown."
         });
@@ -1457,11 +1458,12 @@ fn card_context_keeps_both_old_forms_and_their_choices() {
             write(&s.dir().join("sample"), &input);
             s.run("card demo sample");
             let text = inbox(s);
+            assert!(!text.contains("[1]"), "{text}");
             let order = [
                 "Keep the sample?",
-                "WHY NOW AND CURRENT STATE",
-                "Demo ended.",
-                "DECIDE AND CONSEQUENCES",
+                "WHY NOW / EVIDENCE",
+                "Demo ended. CI did not run.",
+                "CHOICES",
                 "Choose its fate.",
                 "CHOOSE",
                 "1  Keep it",

@@ -1813,9 +1813,10 @@ When a person needs an explanation the operator can compare the card and the exc
 
 A person who looks after several projects does not read along. When a goal reaches a gate, they have forgotten
 why it exists, and the chat in which an agent explained it has scrolled away. So what they have to decide is
-written down once, as a card: what it is about, what to decide, what the agent recommends, and what it has not
-checked. The last two are required, because a person can weigh a recommendation only if they know what it
-rests on.
+written down once as a question, the evidence, the consequences of each choice and a recommendation with its risks.
+The reader needs the finding even when they cannot open a link. The author gives the place to check and the finding
+in `about`. The view numbers the targets in `more` in that order. This keeps the links usable by programs that read
+them and lets the view show old cards without guessing what a link proves.
 
 A card decides nothing, with one exception: at a gate with `only_if_asked`, the worker says whether there is a question
 at all. Only the clear statement that there is none lets the goal pass. A missing, damaged or old one stops it. The

@@ -11,12 +11,10 @@ If `github/conflicts` or `follow/github` warns about a stale base or a larger di
 1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it. If `look` is not `null`, the goal has been here before, and a check of a later step wants a person to look again: show them what it names. Approving then also approves what the worker has added since. If `fits` is not `null`, it says why the goal was added. If `STATE/policy.md` says something else by now, tell the person.
 2. **Look at the result yourself,** against the purpose and not only against the list of conditions. What the worker says about its work is a claim, not a finding.
 3. **Check in proportion.** Do not repeat what a step or CI has done. Look at its record. Then try the one thing that would hurt most if it were wrong.
-4. Report so that the person only has to say yes or no:
-   - what changes, in two or three sentences
-   - what you looked at and tried, with the result, and what you did not check
-   - what is doubtful, with your opinion
-   - what approving does here. In some pipelines it moves a local branch
-   - your recommendation, and **one question**
+4. Ask one short question about this gate and its scope. A yes or no should suffice for a binary decision. For a [gate for questions](#a-gate-for-questions) keep the individual choices.
+   - Give the current impact in a sentence. Pair each reference with the exact check, section or changed symbol and what it shows.
+   - Explain what approval, rejection with feedback and waiting each mean here. Identify any local branch that would move and what still needs permission.
+   - Recommend one choice based on your own review. Separate local results, CI, unresolved comments and untested behavior.
 
    If your version has [cards](cards.md), put these points in the card. If the person has already given [written consent to land locally](#written-consent-to-land-locally), report your findings without repeating the question.
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.

@@ -779,6 +779,23 @@ fn a_gate_that_needs_a_review_opens_only_after_one_of_this_commit() {
             &tip(s)[..7]
         );
         assert!(said.contains(&words), "{said}");
+        write_card(s, "Approve this revision?");
+        s.run(&format!("card --goal a --commit {} card.json", tip(s)));
+        let shown = s.run("inbox");
+        let order = [
+            "REVIEW",
+            "It is about",
+            "opens it anew",
+            "WHY NOW / EVIDENCE",
+            "RECOMMENDED",
+        ];
+        assert!(
+            order
+                .map(|word| shown
+                    .find(word)
+                    .unwrap_or_else(|| panic!("no {word} in {shown}")))
+                .is_sorted()
+        );
 
         // With another base, it does not show the whole change.
         finish(s, &tip(s), "0\n");

@@ -28,19 +28,19 @@ const PROGRAM: usize = 60;
 const REQUIRED: [(&str, &str); 5] = [
     (
         "title",
-        "the question in short, on one line, such as \"Let search include tags?\"",
+        "the question in short, naming the action and scope on one line",
     ),
     (
         "about",
-        "what this is about, for somebody who has forgotten it: why it exists, who wanted it, and what changes",
+        "what this is about, why now and where to verify the evidence, or what check is missing",
     ),
     (
         "decide",
-        "what the person has to decide, and what happens after a yes",
+        "what the person has to decide, what each choice changes and the cost of waiting",
     ),
     (
         "recommend",
-        "what you would do, and why. \"No opinion, because ...\" is an answer too",
+        "what you would do and which fact supports that choice",
     ),
     (
         "unsure",

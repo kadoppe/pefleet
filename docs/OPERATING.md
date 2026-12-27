@@ -592,7 +592,7 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 #### When a worker needs no PR
 
-A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
+A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Put the finding and check location in `about` for each result. Leave the HTTPS URLs intact. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
 
 #### Writing a card
 
@@ -614,13 +614,16 @@ A person returning to a project should be able to decide from the card alone. Pu
 
 | Field | What the reader needs |
 | --- | --- |
-| `title` | One plain question about the outcome |
-| `about` (WHY NOW AND CURRENT STATE) | Who asked, why now, what works and what is done or blocked. Tell a request, an observation, an outside idea and a hypothetical example apart. Say when evidence is missing |
-| `decide` (DECIDE AND CONSEQUENCES) | What agreeing allows now and what still needs a decision. Compare the benefit and cost of each choice on the same terms, including waiting or declining when that matters |
-| `recommend` | Your choice and the fact behind it |
-| `unsure` | The main uncertainty and what could go wrong |
+| `title` | One short question naming the work, action and scope. A yes or no should settle a binary choice |
+| `about` (WHY NOW / EVIDENCE) | Give the impact and why now in one sentence. Then give the strongest evidence first. Say where to look, what to verify and what you found |
+| `more` | One safe target per line or list entry in the order cited in `about`. Keep paths and URLs intact |
+| `decide` (CHOICES) | Give the effect of each choice, what stays unchanged, what still needs approval and the cost of waiting |
+| `recommend` (RECOMMENDED) | Pick one choice and explain the deciding fact. Distinguish local tests, CI and unresolved review findings |
+| `unsure` (NOT SURE) | What remains untested or uncertain and what could go wrong |
 
-For a simple choice, a short line per field is enough. Give exact commands and limits after the decision in `decide` if they define what is allowed. Put links and files in `more`. The card can point to longer evidence. Keep the reason for deciding on the card itself. Read the action labels in the inbox. For example, `y` may open a required review first. Rejecting at a gate can send work back, while leaving it unanswered keeps it waiting.
+Use [1], [2] in `about` to match the numbers that `inbox` shows beside the targets. Name the section, check, diff hunk or file and symbol or lines. Keep the finding on the card so the reader can decide without opening a link. Without a target, give the observation or say which check is missing. Leave out private details. Older cards still show their references in order. The view adds no claims about them.
+
+Keep simple fields to a line. Include exact commands and limits in `decide` when they define the scope. Ask independent questions separately. Use `options` for alternatives outside gates, and keep the numbered answers at a gate for questions. Read the action labels in the inbox. For example, `y` may open a required review first. Rejecting at a gate can send work back, while leaving it unanswered keeps it waiting.
 
 **Writing in the reader's language.** The worker request and the [operate skill](../claude-plugin/skills/operate/cards.md) give the same advice without project rules. Lead with what approval changes here and what remains unresolved, especially if the reader's app cannot do it. Use the request or observed events and their effects. Leave out examples when the facts suffice. Never make up dialogue or history or repeat an illustration the reader rejected. Localize the prose and check every product name, command, subcommand, feature name and UI label against the original after each edit, including capitalization.
 
@@ -650,22 +653,19 @@ After
 ```text
 Draft a way to select individual review fixes?
 
-WHY NOW AND CURRENT STATE
+WHY NOW / EVIDENCE
   We are planning the next review update.
   Today the worker gets all comments together.
   Raycast Agents’ Fix Selected inspired this idea.
   Two fixes might conflict. We have no report of it.
-
-DECIDE AND CONSEQUENCES
+CHOICES
   Yes requests a design only. Choosing fixes could
   save rework but adds a selection step.
   No keeps one handoff and leaves any conflicts
   for the worker to sort out.
-
 RECOMMENDED
   Keep one handoff. We have no evidence that
   rework costs more than the extra step.
-
 NOT SURE
   We do not know how often people want a subset.
 ```
@@ -677,22 +677,19 @@ After
 ```text
 Allow one test fixture outside scratch/?
 
-WHY NOW AND CURRENT STATE
+WHY NOW / EVIDENCE
   Retries are already allowed. Setup stopped
   before the test ran. It could only write in
   scratch/ and tried to create fixtures/sample.csv.
-
-DECIDE AND CONSEQUENCES
+CHOICES
   Yes allows creating only fixtures/sample.csv
   once. It would have prevented this refusal.
   No keeps writes in scratch/ and delays the test
   until setup can use that directory.
   A retry alone hits the same limit.
-
 RECOMMENDED
   Decline for now. Checking for a path setting
   could avoid expanding write access.
-
 NOT SURE
   Setup may require the fixed path. Allowing
   the write does not guarantee a passing test.
@@ -700,20 +697,23 @@ NOT SURE
 
 Here the person controls the directory restriction. If a tool also needs permission, say so. An inbox answer cannot change the tool's permissions.
 
-**Writing the same card in two forms.** Here is the JSON:
+**Writing the same card in two forms.** Suppose the gate before local landing asks about the inbox layout. Here is the JSON:
 
 ```json
 {
-  "title": "Let search include tags?",
-  "about": "You asked for tag search on Monday. Search checks only page text. The change is ready.",
-  "decide": "Yes lands tag search on main now. No sends it back and keeps text-only search.",
-  "recommend": "Yes. The tests pass with the setting on and off.",
-  "unsure": "Nobody has tried it on a site with more than 10,000 pages."
+  "title": "Approve the inbox evidence layout for local landing?",
+  "about": "Readers can check the evidence before choosing.\n[1] In pages, check that more appears above decide in both views.",
+  "decide": "Yes starts local landing only. No sends the layout back for changes. Waiting keeps the old order and blocks landing.",
+  "recommend": "Yes. The two views share the same rendering path, so readers see the same order.",
+  "unsure": "CI is unverified. Long links can still require scrolling.",
+  "more": [
+    "crates/pefleet/src/inbox_view/inbox/entries.rs"
+  ]
 }
 ```
 
 ```bash
-pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate or at the step before it, or a parked one
+pefleet card --goal layout --commit 3f2a9c1 card.json   # a goal at a gate or at the step before it, or a parked one
 pefleet card release-date card.json                     # a question that is about no goal
 pefleet card --close release-date --say "It is out."    # what came of the answer
 pefleet card --goal search --nothing-open               # the worker asks nothing before a gate for questions
@@ -722,12 +722,14 @@ pefleet card --goal search --nothing-open               # the worker asks nothin
 The same without JSON, for an agent that writes it into the command. Each text begins on a line of its own with its key, and goes on until the next key. `more` and `options` have one entry on each line:
 
 ```bash
-pefleet card --goal search --commit 3f2a9c1 - <<'CARD'
-title: Let search include tags?
-about: You asked for tag search on Monday. Search checks only page text. The change is ready.
-decide: Yes lands tag search on main now. No sends it back and keeps text-only search.
-recommend: Yes. The tests pass with the setting on and off.
-unsure: Nobody has tried it on a site with more than 10,000 pages.
+pefleet card --goal layout --commit 3f2a9c1 - <<'CARD'
+title: Approve the inbox evidence layout for local landing?
+about: Readers can check the evidence before choosing.
+[1] In pages, check that more appears above decide in both views.
+decide: Yes starts local landing only. No sends the layout back for changes. Waiting keeps the old order and blocks landing.
+recommend: Yes. The two views share the same rendering path, so readers see the same order.
+unsure: CI is unverified. Long links can still require scrolling.
+more: crates/pefleet/src/inbox_view/inbox/entries.rs
 CARD
 ```
 

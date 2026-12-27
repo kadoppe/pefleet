@@ -11,24 +11,22 @@
  Let search include tags?
  web/search · at await-review for 2h00 · 3f2a9c1 · by the session "web"
 
- WHY NOW AND CURRENT STATE
+ WHY NOW / EVIDENCE
    The search only looks at the text of a page, so nobody finds one by its tag.
    You asked for this on Monday.
 
    ＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。
    「ＬＩＮＥ」ｎｏ１２３４５ｍｏＮＥＸＴｎｉＳＴＡＹｓｕｒｕ。 Without
    SEARCH_TAGS, all is as before.
-
- DECIDE AND CONSEQUENCES
+   [1] https://example.com/web/issues/12
+ CHOICES
    1. May this go onto main?
    2. May the setting be on from the start?
 
    After a yes, it lands at once.
-
  RECOMMENDED
    Yes to both. I read the diff, and the tests pass with the setting on and
    off.
-
  NOT SURE
    Nobody has tried it on a site with more than 10,000 pages. If something gets
    slow, it is the first search.
@@ -36,5 +34,7 @@
  WAITING FOR THIS
    web/filter, web/suggest, web/docs
 
- MORE
+ HOW
+   pefleet approve search
+
  j/k choose   y yes   n no   a write   p pause   space more   d diff   q quit

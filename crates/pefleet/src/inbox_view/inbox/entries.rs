@@ -348,6 +348,14 @@ impl Pages {
         self.put(2, text, style);
     }
 
+    /// The fields of a card share one block, even on a short screen.
+    fn field(&mut self, title: &str, text: &str) {
+        if !text.trim().is_empty() {
+            self.put(0, title, Style::bold(GREEN));
+            self.put(2, text, INK);
+        }
+    }
+
     fn heading(&mut self, title: &str) {
         self.rows.push(Vec::new());
         self.put(0, title, Style::bold(GREEN));
@@ -484,15 +492,22 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         };
         pages.put(2, next, MID);
     }
-    pages.part("NEXT MOVE", &next_move(value, now), INK);
+    let more = words(card, "more");
+    pages.part("NEXT MOVE", &next_move(value, now, &more), INK);
     if card.is_object() {
-        pages.part("WHY NOW AND CURRENT STATE", text_of(card, "about"), INK);
-        pages.part("DECIDE AND CONSEQUENCES", text_of(card, "decide"), INK);
+        pages.rows.push(Vec::new());
+        pages.field("WHY NOW / EVIDENCE", text_of(card, "about"));
+        for (number, target) in (1..).zip(more) {
+            if !target.trim().is_empty() {
+                pages.put(2, &format!("[{number}] {target}"), MID);
+            }
+        }
+        pages.field("CHOICES", text_of(card, "decide"));
         let options = words(card, "options").into_iter().zip(1..);
         let options: Vec<String> = options.map(|(text, n)| format!("{n}  {text}")).collect();
-        pages.part("CHOOSE", &options.join("\n"), INK);
-        pages.part("RECOMMENDED", text_of(card, "recommend"), INK);
-        pages.part("NOT SURE", text_of(card, "unsure"), INK);
+        pages.field("CHOOSE", &options.join("\n"));
+        pages.field("RECOMMENDED", text_of(card, "recommend"));
+        pages.field("NOT SURE", text_of(card, "unsure"));
     } else if !entry.waits_elsewhere() {
         pages.part("DECIDE", what_to_do(entry), INK);
         if value["can_have_card"] == true {
@@ -521,12 +536,6 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     let waiting: Vec<String> = waiting.map(|goal| entry.other(goal)).collect();
     pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
     pages.part("WAITING FOR THIS", text_of(card, "blocks"), INK);
-    let mut more = words(card, "more");
-    let url = text_of(&value["next"], "url");
-    if card.is_object() && !url.is_empty() && !more.contains(&url) {
-        more.push(url);
-    }
-    pages.part("MORE", &more.join("\n"), INK);
     if card.is_object() {
         put_where(&mut pages, entry, reading);
     } else {
@@ -759,17 +768,20 @@ fn put_refused(pages: &mut Pages, refused: &Value, now: i64) {
 }
 
 /// What is known about who has the next move, since when, and where. Empty if nobody has said it
-fn next_move(value: &Value, now: i64) -> String {
+fn next_move(value: &Value, now: i64, more: &[&str]) -> String {
     let next = &value["next"];
     let mut text = text_of(next, "text").to_string();
     if let Some(since) = number(next, "since") {
         text += &format!(", for {}", ago(now - since));
     }
-    if value["card"].is_object() {
-        text
-    } else {
-        format!("{text}\n{}", text_of(next, "url"))
+    let url = text_of(next, "url");
+    if !url.is_empty() && !more.contains(&url) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(url);
     }
+    text
 }
 
 /// What the person has answered, and what has become of it

@@ -151,12 +151,21 @@ fn check_card_writing(request: &str) {
     // Workers and operators can be installed separately. Both need the complete advice.
     let advice = |text: &str| {
         let (_, rest) = text.split_once("Lead with the decision").unwrap();
-        let (rules, _) = rest.split_once("approval limits.").unwrap();
+        let (rules, _) = rest
+            .split_once("Recheck each reference after edits.")
+            .unwrap();
         rules.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     let rules = advice(form);
     assert_eq!(rules, advice(writing));
     for phrase in [
+        "yes or no alone",
+        "independent decisions",
+        "file and symbol or lines",
+        "what to verify",
+        "in the order of `more`",
+        "cost of waiting",
+        "local tests, CI",
         "what yes changes",
         "current app or command",
         "what stays unresolved",
@@ -458,7 +467,7 @@ fn a_yes_in_the_view_waits_until_the_card_is_there() {
         write_as_the_request_says(s, &tip(s));
         s.finish("search");
         s.wait_until("the errand ends", || results(s, "search") == ["done"]);
-        view.wait_until_it_shows("WHY NOW AND CURRENT STATE");
+        view.wait_until_it_shows("WHY NOW / EVIDENCE");
         say_yes(&mut view, "Next: again.");
         s.wait_until("the gate opens", || s.step("search") == "3/3 again");
     });

@@ -66,7 +66,7 @@ On replay reuse matching notes and a goal card valid for this stop. A park or
 restart can invalidate the card. If it expired, recheck the saved proposal and
 restore only the missing card for this stop. Never replace an unread answer.
 Park on stale or inconsistent output, uncertain card state or a failed write.
-Follow the worker card instructions for the final gate. Confirm the card was
+Follow the worker card instructions for the final gate. Lead with the scope of acknowledgment. In about, point to the exact range and checks in the proposal and say what they establish. Keep the evidence on the card short. Explain the cost of waiting and justify one choice. Confirm the card was
 saved before declaring completion. Use the actual clean worker HEAD for
 --commit and name C separately
 if different. A yes acknowledges this exact proposal and ends the goal.
