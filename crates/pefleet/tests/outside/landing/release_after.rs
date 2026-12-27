@@ -138,7 +138,8 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         assert!(
             s.has_left("proposal"),
             "proposal started_at={}, done_at={}, tidy: {tidy:.512}",
-            goal["started_at"], goal["done_at"]
+            goal["started_at"],
+            goal["done_at"]
         );
         assert!(!s.worktree("proposal").exists());
         assert!(!s.has_branch("pefleet/proposal"));
