@@ -162,13 +162,30 @@ If the limit was `0` for a while, there is no suggestion about slots. If it cann
 
 With several agents, the bottleneck is often the person. These lines of `insights` are about the [cards](OPERATING.md#writing-a-card) of the queue, also those about no goal. Lines about nothing are left out.
 
-- **A card is answered by your first answer in [`inbox`](OPERATING.md#answering), or by a decision about its goal,** whichever comes first. A yes or no at a gate never is in the card, so there it is the moment when the goal was approved, rejected, continued, accepted, reset or set to `done`. The history does not say who did that, so a [verdict from outside](GATES.md#gate-verdicts-from-other-tools), a condition or a [follower](OPERATING.md#who-has-the-next-move) that opens the gate counts too. Only the first answer counts: if an agent has read it and nothing happens, the card is not waiting here, although `inbox` asks you again after a day.
+- **A card is answered by your first answer in [`inbox`](OPERATING.md#answering), or by a decision about its goal,** whichever comes first. A yes or no at a gate never is in the card, so there it is the moment when the goal was approved, rejected, continued, accepted, reset or set to `done`. This count includes every origin, so a [verdict from outside](GATES.md#gate-verdicts-from-other-tools), a condition or a [follower](OPERATING.md#who-has-the-next-move) that opens the gate counts too. Only the first answer counts: if an agent has read it and nothing happens, the card is not waiting here, although `inbox` asks you again after a day.
 - **If the worker wrote the card before its goal was at the gate,** it waits from the moment when the goal got there. Such a gate was never without a card.
 - **An answer in the chat to a question about no goal is not recorded.** The agent only closes the card then. It counts as ended without a recorded answer, like one whose goal was removed, or that was closed before the goal was approved. If lines are missing in the history and nobody knows when the goal left, the end of its card counts nowhere.
 - **Each thing counts in the period in which it happened,** with its whole time. A card from yesterday that you answer today is an answer of today, after a day. With a better text, a card keeps the time of the first one.
 - **The time until an agent has read an answer** is there only for answers in a card. If another session has read it again with `--take --again`, only that time is known.
 - **A gate waited without a card** if none was written until the goal left or the period ended. Each arrival counts, but a goal that comes back from an errand has not arrived again. Gates that open by themselves with `approve_if` are in it. The other gates have the time until their card was written.
 - **Cards that are over are deleted after 30 days.** If the period begins earlier than that, pefleet says that it does not know, and not that there were none.
+
+#### After an answer
+
+A short time to read can hide a long wait for approval. In `pefleet insights`, look under CARDS for goal replies. The operator takes a written reply with `pefleet card --take`. A monitor batch receipt alone says nothing about that. When the operator acts on the reply, [`--from-answer`](REFERENCE.md#commands) ties the decision to it. A direct inbox gate verdict or local landing approval goes to the daemon and skips the take.
+
+The decision counts when the queue changes. Work starts when the worker receives its request. Waiting for a resource or a slot and launching a worker all come before that. This does not tell when a change was merged. A decision that ends the goal or goes straight to another gate needs no worker start.
+
+In `insights --json`, each period's `cards.action` has these fields.
+
+| Key | Meaning |
+|---|---|
+| `saved`, `applied` | Counts by `operator` and direct `inbox`. Written replies include questions. Only linked decisions count as applied |
+| `saved_to_applied`, `taken_to_applied`, `applied_to_start`, `saved_to_start` | Each has `count`, `spread` (median_secs and longest_secs, or null with no samples), and `unknown`. Each duration counts at its end. Only operator decisions have a take. These overlap each other and goal times. Never add them to time waiting for the person |
+| `outstanding` | Count and oldest_secs at the cutoff for `take`, `disposition` (operator judgment, possibly just a question), `apply` (direct decision queued) and `start` (worker delivery), plus `unknown` for uncertain stages |
+| `superseded`, `without_start`, `unlinked`, `partial` | Corrections replacing replies, decisions needing no worker step, unknown outcomes and a flag for incomplete evidence |
+
+Use the existing `cards.taken` and `cards.to_take` for collection across all cards. Standalone questions and program cards have no goal decision timing. Older commands, missing history or a stop that changed can leave the outcome unknown. An approval alone cannot recover the time of an earlier reply. Withdrawn or lost pending files cannot be counted retrospectively. The original card time to answer still uses the gate exit for direct verdicts. Use the new intervals to identify the portion after saving. Only timing and stop information accompany the decision in history. When a continuation goes back to pending, the next launch records the reset time that links it to that continuation. No reply text or answer reference is copied there.
 
 ### Comparing two periods
 

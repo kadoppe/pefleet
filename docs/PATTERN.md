@@ -1881,7 +1881,7 @@ the yes, which waits until the errand has ended. Without a daemon nobody can ans
 until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
 compares only the stop, since more work does not make it wrong.
 
-The separate local landing and test keys record the exact action a person confirmed. No words in a reply can invoke them. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
+The separate local landing and test keys record the exact action a person confirmed. A lone y in a draft can show the same local landing offer before the answer is saved. Only L in that choice requests approval, so pressing Enter twice still sends text. No words in a saved reply can invoke either action. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
 
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
@@ -2239,6 +2239,8 @@ until the next move of each goal. A daemon that starts with one writes what it s
 has not changed since makes no line `turn`. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
 that asks for the person, or a worker that has got no errand for long, makes the gate the person's sooner there.
 
+A take can be followed by a question, a correction or no action at all. Only the operator can say which reply a command acts on. It can pass the existing answer identity. The queue and cards locks keep a correction from slipping between checking that identity and applying the decision. Direct inbox verdicts already identify their source. The decision move carries timing and the original stop, so a restart needs no new log. A worker starts only on delivery, and a later visit to the same gate cannot complete an earlier wait.
+
 ### What holds up the others
 
 Sums do not say what to change. On the afternoon for which this was worked out by hand, the step with the
@@ -2363,6 +2365,8 @@ A queue can also ask its daemon to notice when nobody waits. Only the person kno
 A command ending helps only if the host can wake its operator. A successful write may still be sitting in a pipe when the host disappears. So a host that subscribes gets an exclusive lock on the same file and one batch at a time. Before writing, the listener saves the exact batch and its proposed position alongside the old position. Only an explicit receipt can replace that position. One atomic replacement keeps a crash from separating the two. An uncollected batch excludes ordinary readers even after the lock is gone. Later news waits in the log and cards. A replay has the same ID so the owner can check what it already handled.
 
 An operator's local client can tie collection to a particular turn. It must serialize input with the person and bind the queue before that turn. A later on can look just like an earlier on. So a host can also ask for an epoch. It lives apart from monitor.json because gap reports replace that file. Off invalidates it under the lock that commits a guarded receipt. This prevents an old reader confirming work after a restart of monitoring. Trusted clients still have to verify the recipient. A receipt cannot undo an effect that happened before a disconnect.
+
+The queue knows the last batch collected. Only the original client knows which idle conversation received it and which turn completed. The status check reads any existing epoch without creating it. The client compares the queue observation with its own confirmation in memory. Changing the watch or losing contact costs another delivery before the client can verify wake again. This keeps thread identifiers out of queue files.
 
 The daemon must be able to read an offer while it waits for a receipt. Delivery version 1 checks that reading and writing the offer again preserves every field. This includes condition revisions in the proposed position. A 0.22.0 reader would drop them and therefore refuses the offer. Before publishing, the listener checks the features the offer needs against the running daemon's private copy of the shipped files. The daemon puts its reader description there before announcing itself. The listener checks the instance again just before the rename. No check can stop a person starting an older daemon afterwards.
 

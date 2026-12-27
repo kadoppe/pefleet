@@ -157,6 +157,15 @@ impl Engine {
         goal: Option<&str>,
         event: &dyn Fn(&Known) -> Event,
     ) -> Chain<Option<Settled>> {
+        self.ask_answer(goal, event, None)
+    }
+
+    pub(crate) fn ask_answer(
+        &self,
+        goal: Option<&str>,
+        event: &dyn Fn(&Known) -> Event,
+        source: Option<crate::engine::AnswerSource<'_>>,
+    ) -> Chain<Option<Settled>> {
         let mut known = Known::default();
         let mut asked: Vec<Need> = Vec::new();
         let look_again = |event: &Event| match event.is_answer() {
@@ -184,7 +193,7 @@ impl Engine {
                 Ok(decision) if decision.queue == queue && decision.effects.is_empty() => {
                     return Ok(None);
                 }
-                Ok(_) => match self.settle(&event, &mut |_| Ok(())) {
+                Ok(_) => match self.settle_answer(&event, source) {
                     Ok(settled) => return Ok(Some(settled)),
                     Err(Refused::Kernel(_)) if in_use(&look_again(&event)?, &known.token) => {
                         continue;

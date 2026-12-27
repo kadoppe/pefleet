@@ -88,6 +88,58 @@ pub fn listener(home: &Path) -> Result<Listener, String> {
     }
 }
 
+pub fn listener_kind(home: &Path) -> Result<&'static str, String> {
+    match listener(home)? {
+        Listener::Present => {
+            if flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())? {
+                Ok("follow")
+            } else {
+                Ok("ordinary")
+            }
+        }
+        Listener::Absent => Ok("absent"),
+        _ => Ok("unknown"),
+    }
+}
+
+/// Queue evidence only. Reading it must never create a host binding.
+pub struct Observation {
+    pub state: State,
+    pub epoch: Option<String>,
+    pub listener: &'static str,
+    pub delivery: delivery::Delivery,
+    pub recent: Option<bool>,
+}
+
+pub fn observe(engine: &Engine) -> Result<Observation, String> {
+    let home = &engine.settings.home;
+    let sample = || -> Result<_, String> {
+        let state = read(home)?;
+        let epoch = if state == State::Off {
+            None
+        } else {
+            saved_epoch(home)?
+        };
+        Ok((state, epoch))
+    };
+    let (state, epoch) = sample()?;
+    let queue = engine.store.read()?;
+    queue.check_usable()?;
+    let listener = listener_kind(home).unwrap_or("unknown");
+    let (_, delivery) = delivery::load(home)?;
+    let recent = delivery.scan.map(|at| monitor::fresh(&queue, at, now()));
+    if sample()? != (state, epoch.clone()) || engine.has_lost_its_home() {
+        return Err("Monitoring changed. Check the original queue again".into());
+    }
+    Ok(Observation {
+        state,
+        epoch,
+        listener,
+        delivery,
+        recent,
+    })
+}
+
 pub fn read(home: &Path) -> Result<State, String> {
     let Some(mut record) = load(home, RECORD)? else {
         return Ok(State::Off);

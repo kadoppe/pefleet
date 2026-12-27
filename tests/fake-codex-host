@@ -44,10 +44,24 @@ class Host:
         self.starts = 0
         self.busy = asyncio.Event()
         self.reads = 0
+        self.stall = False
+        self.release = asyncio.Event()
+        self.replace_receipt = False
 
     async def request(self, method, params):
         assert params["threadId"] == owner
         if method == "thread/read":
+            if self.stall:
+                try:
+                    await self.release.wait()
+                except asyncio.CancelledError:
+                    await self.release.wait()
+            if self.replace_receipt:
+                self.replace_receipt = False
+                cursor = Path(home) / "wait.json"
+                record = json.loads(cursor.read_text())
+                record["delivery"]["collected"]["id"] = "0" * 32
+                cursor.write_text(json.dumps(record))
             self.reads += 1
             if self.reads > 2 and not self.ready:
                 self.busy.set()
@@ -109,6 +123,9 @@ async def main():
             async with host.dispatch:
                 assert watch.turn == turn
             print("wake", batch)
+            if mode == "inspect":
+                initial = await watch.readiness()
+                assert initial["wake"] == "unverified" and initial["pending"] == 1, initial
             command = b"answer" if mode == "auto" else (await reader.readline()).strip()
             if command in (b"disconnect", b"off"):
                 if command == b"disconnect":
@@ -155,11 +172,53 @@ async def main():
                     break
                 assert command == b"finish"
             await watch.finish(owner, turn, batch)
+            if mode == "inspect":
+                assert (await watch.readiness())["wake"] == "unverified"
             await refused(watch.finish(owner, turn, batch))
             host.turn = None
             watch.completed(owner, turn, "completed")
             assert watch.confirmed == (owner, turn, batch)
             print("confirmed", batch)
+            if mode == "inspect":
+                while watch.phase == "completed":
+                    await asyncio.sleep(0)
+                report = await watch.readiness()
+                assert report["wake"] == "verified" and report["collected"]["id"] == batch, report
+                change = (await reader.readline()).strip()
+                if change == b"thread":
+                    host.thread = other
+                elif change == b"timeout":
+                    host.stall = True
+                elif change == b"attachment":
+                    host.attached = object()
+                elif change == b"receipt":
+                    host.replace_receipt = True
+                elif change == b"renew":
+                    await watch.renew()
+                elif change == b"epoch":
+                    run("monitor", "off")
+                    assert (await watch.readiness())["wake"] in ("off", "stale")
+                    run("monitor", "on")
+                elif change == b"queue":
+                    original = Path(home).rename(Path(home).with_name("original"))
+                    Path(home).mkdir()
+                else:
+                    raise AssertionError(change)
+                if host.stall:
+                    asyncio.get_running_loop().call_later(3, host.release.set)
+                    result = await watch.readiness(timeout=0.5)
+                    assert not host.release.is_set(), "Waited for host cancellation"
+                    host.release.set()
+                else:
+                    result = await watch.readiness()
+                if change == b"queue":
+                    Path(home).rmdir()
+                    original.rename(home)
+                assert host.starts == 1
+                print("readiness", result["wake"])
+                host.thread, host.stall = owner, False
+                assert (await watch.readiness())["wake"] != "verified"
+                break
             if answer["taken_at"] is not None:
                 break
             if mode == "auto" and host.starts == 1:

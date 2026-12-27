@@ -607,10 +607,19 @@ fn of_queue(
         } else if entry["needs_person"]["why"] == "park" && !settings.review_tool().is_empty() {
             add_parked(&mut entry, settings, goal, work, gates.home);
         }
-        if let (Some(card), Some(work)) = (card, work)
-            && let Some(tip) = work.tip.as_deref()
-        {
-            crate::actions::show(settings, goal, card, tip, &work.files, &mut entry);
+        if let Some(card) = card {
+            if let Some(work) = work
+                && let Some(tip) = work.tip.as_deref()
+            {
+                crate::actions::show(settings, goal, card, tip, &work.files, &mut entry);
+            } else {
+                entry["land_unavailable"] = "Cannot verify the current commit.".into();
+            }
+            if !gates.has_daemon && entry["keys"]["land"] == true {
+                entry["keys"]["land"] = false.into();
+                entry["land"] = Value::Null;
+                entry["land_unavailable"] = "Start the daemon for local landing.".into();
+            }
         }
         entries.push(entry);
     }

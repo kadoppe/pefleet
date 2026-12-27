@@ -79,6 +79,8 @@ Usage: pefleet <command> [arguments]
                            needs a finished review, see PEFLEET_NEEDS_REVIEW, until there is one of this commit.
                            --without-review goes on without it, and the log says so. With --whole-issue confirm at the final
                            gate that the reviewed work covers the entire linked issue
+                           For approve, reject, continue and accept, put --from-answer REF before the ID
+                           to link the decision to a taken goal reply using its answer_ref
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
   opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
@@ -153,6 +155,8 @@ Usage: pefleet <command> [arguments]
   clarification --pending  list current decision and exchange handles in this queue
   clarification --record HANDLE LABEL...  record an operator assessment only
   monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
+  monitor status --json STATE
+                           check local access and report queue evidence for the original host
   monitor watch            wake the host with one short line per batch until monitoring stops
   monitor pending ID       read the matching pending batch as JSON without confirming it
   monitor binding STATE    verify the canonical queue directory and show its monitoring epoch while on

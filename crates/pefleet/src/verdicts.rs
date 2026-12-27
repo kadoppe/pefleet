@@ -25,6 +25,7 @@ use crate::chain::{Chain, Halt, contain};
 use crate::drivers::git::is_full;
 use crate::engine::{Engine, local_time, now};
 use crate::facts::{self, At};
+use crate::files::{TAKING, claimed_by};
 use crate::reviews;
 use crate::store::{self, is_alive};
 
@@ -82,18 +83,9 @@ fn names_in(dir: &Path) -> impl Iterator<Item = String> {
     entries.filter_map(|entry| entry.file_name().into_string().ok())
 }
 
-const TAKING: &str = ".taking.";
-
 /// The name of a file while a process has it
 fn claim(dir: &Path, pid: u32, name: &str) -> PathBuf {
     dir.join(format!("{TAKING}{pid}.{name}"))
-}
-
-/// Which process has this file, and its name before that. `None` if it is no claim.
-fn claimed_by(file: &str) -> Option<(u32, &str)> {
-    let (pid, name) = file.strip_prefix(TAKING)?.split_once('.')?;
-    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
-    (name.ends_with(".json") && !name.starts_with('.')).then_some((pid, name))
 }
 
 /// Put back what a process had when it ended. This one applies one verdict after the other, so at this moment a claim
@@ -145,8 +137,8 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     }
     // There may be a newer one by now, which then counts.
     let put_back = || !file.exists() && fs::rename(&claimed, &file).is_ok();
-    let event = read(&claimed, name).map_err(Halt::Refused);
-    let settled = event.and_then(|mut event| {
+    let event = read_timed(&claimed, name).map_err(Halt::Refused);
+    let settled = event.and_then(|(mut event, saved)| {
         let queue = engine.read()?;
         match &mut event {
             // Without a comparison, a rejection does not wait for git.
@@ -193,7 +185,8 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             let kind = Kind::No;
             return Err(Halt::Refused(Refusal { kind, text }));
         }
-        let settled = engine.settle(&event, &mut |_| Ok(()))?;
+        let source = saved.map(crate::engine::AnswerSource::Inbox);
+        let settled = engine.settle_answer(&event, source)?;
         match &event {
             Event::Approve { goal, by, .. } | Event::Reject { goal, by, .. }
                 if by.source == INBOX =>
@@ -274,11 +267,18 @@ fn place_for(dir: &Path, place: &str, name: &str) -> PathBuf {
 
 /// What a file says, still without the commit, or why it counts for nothing
 fn read(file: &Path, name: &str) -> Result<Event, Refusal> {
+    read_timed(file, name).map(|(event, _)| event)
+}
+
+fn read_timed(file: &Path, name: &str) -> Result<(Event, Option<Option<Time>>), Refusal> {
     let bytes = fs::read(file).unwrap_or_default();
     let documents = Deserializer::from_slice(store::without_mark(&bytes)).into_iter::<Value>();
     let documents: Vec<Value> = documents.collect::<Result<_, _>>().unwrap_or_default();
     let verdict = match documents.as_slice() {
-        [Value::Object(verdict)] => understand(verdict, name),
+        [Value::Object(verdict)] => understand(verdict, name).map(|event| {
+            let saved = saved_at(verdict, name, &event);
+            (event, saved)
+        }),
         _ => Err("not a single JSON object"),
     };
     verdict.map_err(|why| Refusal {
@@ -410,7 +410,7 @@ pub struct Reviewed<'a> {
 /// The file with the answer for this stop. There is one for each, so nobody can say yes and no to the same one. An ID has no
 /// dot or slash in it.
 fn file_of(at: At) -> String {
-    format!("inbox-{}-{}.json", at.goal, at.since)
+    crate::files::inbox_verdict(at.goal, at.since)
 }
 
 /// What an answer from `inbox` does
@@ -525,7 +525,7 @@ pub fn put(
     reviewed: Option<&Reviewed>,
     revision: Option<&str>,
 ) -> Result<Own, String> {
-    let mut verdict = json!({"source": INBOX});
+    let mut verdict = json!({"source": INBOX,"inbox_saved_at":now()});
     if let Some(id) = revision.filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
     {
         verdict["card_revision"] = id.into();
@@ -628,4 +628,68 @@ pub fn take_back(dir: &Path, at: At, given_at: Time) -> Result<(), String> {
         ErrorKind::NotFound => LATE.into(),
         _ => format!("cannot remove {}: {error}", file.display()),
     })
+}
+
+/// None for a decision from elsewhere. An older inbox verdict has no save time.
+fn saved_at(verdict: &Map, name: &str, event: &Event) -> Option<Option<Time>> {
+    let (Event::Approve {
+        goal,
+        by,
+        stop: Some(stop),
+        ..
+    }
+    | Event::Reject {
+        goal,
+        by,
+        stop: Some(stop),
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    if by.source != INBOX
+        || name
+            != file_of(At {
+                goal,
+                gate: &stop.gate,
+                since: stop.since.as_i64()?,
+            })
+    {
+        return None;
+    }
+    Some(verdict.get("inbox_saved_at").and_then(Value::as_i64))
+}
+
+pub(crate) fn waiting_time(dir: &Path) -> impl Fn(At<'_>) -> Option<Option<Time>> + '_ {
+    let names: Vec<_> = names_in(dir).collect();
+    move |at| {
+        let file = file_of(at);
+        let mut matching = names
+            .iter()
+            .filter(|name| **name == file || claimed_by(name).is_some_and(|(_, n)| n == file));
+        let name = matching.next()?;
+        if matching.next().is_some() {
+            return Some(None);
+        }
+        let path = dir.join(name);
+        if !path.is_file() {
+            return Some(None);
+        }
+        let Ok((event, saved)) = read_timed(&path, &file) else {
+            return Some(None);
+        };
+        match &event {
+            Event::Approve {
+                stop: Some(stop),
+                by,
+                ..
+            }
+            | Event::Reject {
+                stop: Some(stop),
+                by,
+                ..
+            } if by.source == INBOX && stop.gate == at.gate && stop.since == at.since => saved,
+            _ => None,
+        }
+    }
 }

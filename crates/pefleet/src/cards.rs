@@ -352,6 +352,7 @@ impl Cards {
         Ok(Record {
             // Without the directory, nobody has ever closed one.
             since: over.map(|_| now - KEPT),
+            pending: Vec::new(),
             cards,
         })
     }
@@ -822,4 +823,14 @@ pub fn waiting(
             Some((c.clone(), view))
         })
         .collect()
+}
+
+/// Reuse the revision and per-answer identity used for clarification.
+pub(crate) fn answer_ref(card: &Card, settings: &Settings) -> Option<String> {
+    let e = Evidence::read(card)?;
+    let last = card.answers.last()?;
+    last.taken_at?;
+    last.rest.get("taken_stop")?;
+    (card.goal.is_some() && instance(&settings.home)? == e.instance)
+        .then(|| e.answer(card, card.answers.len() - 1))
 }

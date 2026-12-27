@@ -787,6 +787,13 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         return told("only the personal operator can take a Planned answer");
     }
     let fit = fit(engine, place, &found)?;
+    let stop = found.goal.as_deref().and_then(|id| {
+        let queue = queue(engine)?;
+        let goal = queue.goal(id)?;
+        (fit == Some(Fit::Now) && found.fit(Some(goal), None, None) == Fit::Now)
+            .then(|| Stop::of(goal))
+            .flatten()
+    });
     let me = engine.asker();
     let locked = lock(engine, cards)?;
     let card = locked.same(&found).filter(|card| id(card) == id(&found));
@@ -826,6 +833,9 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
     if is_first {
         (last.taken_at, last.taken_by) = (Some(now()), me.clone());
     }
+    if is_first && let Some(stop) = stop {
+        last.rest.insert("taken_stop".into(), json!(stop));
+    }
     let text = &card.text;
     let mut shown = json!({
         "name": card.name, "goal": card.goal, "with": card.with, "answer": answer.answer, "option": answer.option,
@@ -834,6 +844,11 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         "card": {"title": text.title, "about": text.about, "decide": text.decide,
             "recommend": text.recommend, "unsure": text.unsure, "options": text.options, "yes": text.yes},
     });
+    if fit == Some(Fit::Now)
+        && let Some(reference) = crate::cards::answer_ref(&card, &engine.settings)
+    {
+        shown["answer_ref"] = reference.into();
+    }
     if wish.to.is_some()
         && let Some(selection) = answer.rest.get("selection_v1")
     {
