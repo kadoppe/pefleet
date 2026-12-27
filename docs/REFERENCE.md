@@ -73,7 +73,9 @@
 | `help` | Show the usage |
 | `--version` | Print the version |
 
-`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve` and `rm`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person`, `pause` and `clean` take several IDs.
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve` and `rm` and the answer reference below. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person`, `pause` and `clean` take several IDs.
+
+When acting on a [taken goal reply](OPERATING.md#reading-an-answer), use `pefleet approve --from-answer REF ID` or put the same optional pair before the ID of `reject`, `continue` or `accept`. Copy REF from `answer_ref`. It identifies the source for [timing](REPORTS.md#how-long-decisions-wait) and grants no permission. If the reply, stop or work changed, recheck it before acting. Never drop the reference to bypass a refusal. Commands without it keep their usual behavior.
 
 A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on when the agent is Claude Code.
 

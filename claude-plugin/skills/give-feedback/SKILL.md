@@ -197,3 +197,5 @@ Mention missing, redacted or partial exchanges. Include unavailable sources in `
 Then write the file of this queue in `runs/`, also if you found nothing. `until` is the time after "until" in the first line of `sessions.sh`, or the time when you began to collect. **If the sessions or the log could not be read, leave `until` as it was,** or set it to SINCE if there was none, so that the next run looks at this time again. Sessions that you left out because of `PEFLEET_TRANSCRIPT` do not count as that.
 
 If the person wants this every day, "Feedback about pefleet" in the documentation describes scheduling for Claude Code only.
+
+When `insights --json` includes `cards.action`, separate the operator's wait after a take from the worker's wait after application. A direct inbox decision skips the take. An open reply can be a question. Keep missing links unknown and never add these overlapping times to time waiting for the person.

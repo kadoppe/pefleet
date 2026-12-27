@@ -120,6 +120,8 @@ Keep the parent out of Planned. Resolve any active overlap first. Check each chi
 
 **One feature is one goal, also across the design and the code.** Do not make one goal that ends after the design and another one that builds it: the second worker does not know what the first one learned, and the person approves the same thing twice. A gate after the design within the goal lets the person decide before any code is written.
 
+For a release decision after selected goals land, follow [the operator's release recipe](../operate/release.md) before adding anything. Save the selection once and reuse it on retry.
+
 | Between two goals | Use |
 |---|---|
 | Nothing | Nothing. They run at the same time |

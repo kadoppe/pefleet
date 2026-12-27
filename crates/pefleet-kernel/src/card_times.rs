@@ -5,6 +5,7 @@
 //! also answered by what the person does to the goal. The history knows that, and when it was. The time at which a card was
 //! closed says little about it: an old card is only closed when somebody runs `pefleet card` the next time.
 
+pub mod action;
 pub mod clarification;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -25,6 +26,7 @@ pub struct Record {
     /// Cards that were closed before this may be missing. None if no card was ever deleted
     pub since: Option<Time>,
     pub cards: Vec<Kept>,
+    pub pending: Vec<action::Pending>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +39,7 @@ pub struct Kept {
 /// What happened counts in the period in which it did, with all of the time that it took, also from before.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct CardInsights {
+    pub action: action::Report,
     #[serde(skip_serializing_if = "zero")]
     pub condition_secs: i64,
     #[serde(skip_serializing_if = "zero")]

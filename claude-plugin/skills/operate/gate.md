@@ -42,11 +42,14 @@ If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the f
 
 If `PEFLEET_INBOX_TEST` is among the settings in the documentation of their version, check inbox for a pending action or report first. Only the person uses `L` for reviewed local landing and `T` for the administrator's one diagnostic test. Never enter either key for them, change the setting or repeat an action with an uncertain result. The test grants no landing permission. Check the queue for actual completion after approval. Written replies still follow the rules below.
 
+If inbox offers local landing after the person types `y` in a reply, only the person may confirm it with `L`. Enter there sends text. A collected `y` is a written reply. Never replay it as an inbox action.
+
 Suppose the worker's card asks whether to land this change locally. Read the person's `answer` and `text` from a successful `pefleet card --take NAME` against `card.decide`. “Go ahead” or “Adelante” (Spanish for “Go ahead”) can settle that question. Judge the meaning in context. The worker's recommendation never grants permission.
 
 - “Can this land?” asks a question. Answer it. “No” rules out approval and by itself orders no rework. For “Yes, if …” verify the condition first and follow point 6 for requested changes. Ask only for what is missing. If “that one” could mean either of two goals, ask which one.
 - Do points 1–3 yourself. Check that `fit` is `now` and the goal, target branch and actual steps after approval match the question. Local consent covers no push, publication, deletion or extra permission.
 - Just before acting, compare `goal`, `gate`, `since` and `commit` in `pefleet gates` with your notes from before `--take`. Never carry a yes to another stop. Recheck the actual branch tip and files too. If the commit or files changed, review the new work and get fresh consent. Check REVIEW in `pefleet inbox` and follow [the review rules](#a-review-in-a-tool-of-the-person). Wait for required reviews, open reviews, pending comments or an errand to be resolved. If you cannot verify a fact, wait.
+- When acting on a taken reply, follow the [answer reference rule](cards.md#writing-a-card) if `pefleet help` lists `--from-answer`. Keep the approval limits below.
 - Check the queue, inbox and chat for a later correction (“Wait” cancels “Go ahead”) or a decision already pending or applied. Never repeat it. If the person clearly agreed and all checks pass, follow [scope at the final review](#scope-at-the-final-review) and approve once. Use `pefleet approve ID --whole-issue` for explicit confirmation of the entire linked issue at that review, or `pefleet approve ID` for local landing alone. Neither the wording nor the worker's authorship calls for another card or a yes in chat.
 
 ## A gate for questions

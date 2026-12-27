@@ -676,3 +676,36 @@ pub fn remove_reports(settings: &Settings, id: &str) {
         let _ = fs::remove_dir_all(settings.workers().join(id));
     }
 }
+
+pub(crate) const TAKING: &str = ".taking.";
+
+/// Which process has this file, and its name before that. `None` if it is no claim.
+pub(crate) fn claimed_by(file: &str) -> Option<(u32, &str)> {
+    let (pid, name) = file.strip_prefix(TAKING)?.split_once('.')?;
+    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
+    (name.ends_with(".json") && !name.starts_with('.')).then_some((pid, name))
+}
+
+pub(crate) fn inbox_verdict(goal: &str, since: i64) -> String {
+    format!("inbox-{goal}-{since}.json")
+}
+
+/// Under the cards lock a new inbox verdict cannot appear. A round
+/// may still rename an existing one, so check both names.
+pub(crate) fn has_verdict(dir: &Path, goal: &str, since: i64) -> io::Result<bool> {
+    let name = inbox_verdict(goal, since);
+    let path = dir.join(&name);
+    if path.try_exists()? {
+        return Ok(true);
+    }
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        other => other?,
+    };
+    for entry in entries {
+        if claimed_by(&entry?.file_name().to_string_lossy()).is_some_and(|(_, n)| n == name) {
+            return Ok(true);
+        }
+    }
+    path.try_exists()
+}

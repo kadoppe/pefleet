@@ -38,8 +38,9 @@ On return use `pefleet recap --since TIME [--until TIME]` if listed in `pefleet 
 | Read | When |
 |---|---|
 | [withdraw.md](withdraw.md) | Before acting on a refusal, deferral, withdrawal or request to close an issue |
-| [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, when the person remarks on one, asks about it or reviews it, before you judge a design, and when reviewers may have to be asked again |
-| [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
+| [release.md](release.md) | Preparing a release after selected goals land |
+| [gate.md](gate.md) | Before inspecting, discussing or acting on a gate, judging a design or requesting another review |
+| [parked.md](parked.md) | Before handling a parked goal, including after `ready` |
 | [cards.md](cards.md) | Before decisions, on replies, follow-ups, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |

@@ -1881,7 +1881,7 @@ the yes, which waits until the errand has ended. Without a daemon nobody can ans
 until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
 compares only the stop, since more work does not make it wrong.
 
-The separate local landing and test keys record the exact action a person confirmed. No words in a reply can invoke them. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
+The separate local landing and test keys record the exact action a person confirmed. A lone y in a draft can show the same local landing offer before the answer is saved. Only L in that choice requests approval, so pressing Enter twice still sends text. No words in a saved reply can invoke either action. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
 
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
@@ -2238,6 +2238,8 @@ there. The line of a daemon that starts without a follower ends every word, beca
 until the next move of each goal. A daemon that starts with one writes what it says at each gate, because a word that
 has not changed since makes no line `turn`. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
 that asks for the person, or a worker that has got no errand for long, makes the gate the person's sooner there.
+
+A take can be followed by a question, a correction or no action at all. Only the operator can say which reply a command acts on. It can pass the existing answer identity. The queue and cards locks keep a correction from slipping between checking that identity and applying the decision. Direct inbox verdicts already identify their source. The decision move carries timing and the original stop, so a restart needs no new log. A worker starts only on delivery, and a later visit to the same gate cannot complete an earlier wait.
 
 ### What holds up the others
 

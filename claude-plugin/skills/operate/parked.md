@@ -1,6 +1,6 @@
 # A parked goal
 
-Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`.
+Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`. When acting on a taken reply, follow the [answer reference rule](cards.md#writing-a-card) if `pefleet help` lists `--from-answer`.
 
 For `changes/private-history`, give only the redacted reason. Leave the settings, commit contents and any exception to the person. See “Check history for private text” in EXTENSIONS.md. Before `accept`, explain which checks would follow and wait for explicit permission. Never bypass the check with `done`.
 

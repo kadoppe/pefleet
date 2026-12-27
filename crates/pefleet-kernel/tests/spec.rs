@@ -857,6 +857,7 @@ fn record_of(case: &History) -> Record {
     });
     Record {
         since: case.cards_since,
+        pending: Vec::new(),
         cards: cards.collect(),
     }
 }

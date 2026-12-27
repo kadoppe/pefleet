@@ -272,6 +272,22 @@ cd /path/to/repository && claude -p "/pefleet:give-feedback unattended" \
 - Use one job for each repository. If `pefleet check` names a directory for the state that is not in the directory where the job starts, add it with `--add-dir`.
 - Each run uses tokens, also if it finds nothing.
 
+## Preparing a release after selected goals land
+
+Ask the operator to prepare a release decision after the goals you name, or after those in the queue now. The operator records that list once. A later goal can change what would ship, but it cannot extend the wait. The local daemon and a worker with access to the checkout, queue evidence, notes and cards do the work. You can close the chat. After a stop, restart [the daemon](#the-daemon) in the same queue.
+
+Follow the [operator recipe](../claude-plugin/skills/operate/release.md) for the brief and two steps. Keep the request ID, selected goals, target branch and previous release commit in a private directory outside the worktrees. Set `request_dir` to its absolute path. With the recipe's files, for goals `a` and `b` targeting local `main`, run this in the queue:
+
+```sh
+pefleet add proposal --prompt-file "${request_dir:?}/brief" --base main --after a,b --steps-file "${request_dir:?}/steps.json" --ask-person
+```
+
+Use a fresh ID for a new request. If interrupted, look up the original goal and its saved notes before retrying. Keep the same ID. [Cleanup](WORKTREES.md#cleaning-up) can remove a worktree before you finish adding the goal. Check the archived result and landing evidence before leaving that ID out of `--after`. Keep it in the brief. If a goal was removed or the proof is missing, stop and identify the gap. While waiting, check `pefleet state` for a blocked prerequisite.
+
+`--after` waits for completion. `--base` starts the worker from the named target. The worker checks what actually landed and lists other changes since the previous release, including those that landed while it worked. These checks and reuse of an existing proposal depend on the worker following the brief. The queue cannot prove a squash or detect every reverted change for you.
+
+In `inbox`, approving `release-decision` acknowledges the proposal and ends the goal. Nothing is published. The card can outlive a change to the target. Check the proposed commit and range again before separately authorizing any release.
+
 ## Changing a goal in the queue
 
 ```text
@@ -538,6 +554,10 @@ Two additional keys can appear on an unanswered goal card that names the current
 
 - `L` approves **only local landing of this goal**. Finish a review of the whole change against the usual base, with no open review or unresolved comments. The next step must be the shipped final `land` with its normal checks. Approval starts the usual process. Check the goal for the actual landing result.
 - `T` runs **one diagnostic test** at a manual gate or a parked `suite` step. It leaves the goal there and grants no approval. A required review still applies. A missing result after a restart means you must check what happened. pefleet will not launch the test a second time for this stop.
+
+When writing to the agent with `a`, type exactly `y` and press Enter. If local landing is available, check the goal, gate, reviewed commit and local branch. Press `L` to approve that action, Enter to send `y` as text, or Esc to edit. From the list, `L` followed by Enter still works. Neither route approves a push, publication or the whole issue.
+
+If the composer says Enter sends text, local approval is unavailable. If a check fails while you confirm, your draft stays open. Read the reason before sending. Text replies, including a saved `y`, wait for the agent to collect and interpret them. The daemon never treats them as actions.
 
 For `T`, an administrator can set `PEFLEET_INBOX_TEST` to the absolute path of a trusted, self-contained executable outside the repository and worktree. Leave it empty to disable it. Restart the daemon after setup. The daemon runs a private copy in the goal's clean worktree with the full commit as its sole argument and a 60-second limit. Use a short, read-only test that checks that commit and does no repair, push, release or landing. The program runs with your permissions. Keep it under your control. The daemon continues observing workers during the test. A manual `tick` waits for it. The queue keeps decisions, reports and test output under `inbox-actions/`. Protect these like the queue itself.
 
@@ -840,6 +860,7 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 | `own` | Has this session written the card? |
 | `worker` | The goal whose worker has written it, or `null` |
 | `at`, `via` | When and where the person has answered |
+| `answer_ref` | Optional reference for a current goal reply. When that reply calls for a decision you have verified, pass it with [`--from-answer`](REFERENCE.md#commands). Keep all review and scope checks. A question alone calls for no approval |
 | `taken_at` | When this session has read it before, or `null`. Then it may have begun already |
 | `name`, `goal`, `card` | What the question was |
 | `with` | The goal with which the question ends, or `null` |
