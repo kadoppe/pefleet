@@ -1320,9 +1320,15 @@ fn inbox_action_retries_once_even_if_a_round_lost_its_result() {
 #[test]
 fn inbox_action_applies_the_reviewed_gate_once_across_restart() {
     for key in ["typed", "L"] {
-        play_on_one_terminal(|s| {
+        crate::scene::play_with_fake_clock(|s| {
             action_gate(s);
             choose_action(s, key, "Land locally on main");
+            s.ahead(30);
+            let before: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+            assert_eq!(
+                before["cards"]["action"]["outstanding"]["apply"]["count"], 1,
+                "{before}"
+            );
             let dir = s.home().join("inbox-actions");
             let pending = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
             let original = read(&pending);
@@ -1345,6 +1351,16 @@ fn inbox_action_applies_the_reviewed_gate_once_across_restart() {
             assert_eq!(goal["approvals"].as_array().unwrap().len(), 1);
             assert_eq!(goal["approvals"][0]["reviewed"]["commit"], tip(s));
             assert!(s.run("inbox").contains("Local landing approved"));
+            s.ahead(45);
+            let after: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+            let a = &after["cards"]["action"];
+            assert_eq!(a["applied"]["inbox"], 1, "{a}");
+            assert!(
+                a["saved_to_applied"]["spread"]["median_secs"]
+                    .as_i64()
+                    .unwrap()
+                    >= 30
+            );
         });
     }
 }

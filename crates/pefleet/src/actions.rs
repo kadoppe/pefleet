@@ -35,6 +35,8 @@ pub(crate) enum Action {
 #[derive(PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Offer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_at: Option<Value>,
     action: Action,
     goal: String,
     step: String,
@@ -194,6 +196,7 @@ fn offer(
     };
     let records: Vec<_> = history.iter().map(|r| json!([r.dir, r.record])).collect();
     Ok(Offer {
+        saved_at: None,
         action,
         goal: g.id().into(),
         step,
@@ -255,7 +258,13 @@ pub(crate) fn show(s: &Settings, g: &Goal, card: &Card, tip: &str, files: &str, 
 }
 
 fn unchanged(s: &Settings, o: &Offer, g: &Goal) -> bool {
-    offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action).as_ref() == Ok(o)
+    offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action)
+        .map(|mut current| {
+            current.saved_at.clone_from(&o.saved_at);
+            current
+        })
+        .as_ref()
+        == Ok(o)
 }
 
 fn checked<'a>(
@@ -317,8 +326,9 @@ pub(crate) fn record(
     entry: &Value,
     action: Action,
 ) -> Result<Value, String> {
-    let (o, _held) = checked(s, cards, entry, action)?;
+    let (mut o, _held) = checked(s, cards, entry, action)?;
     files::create_dir(&dir(s))?;
+    o.saved_at = (action == Action::Land).then(|| json!(now()));
     save(&o.pending(s), &json!(o)).map_err(|e| e.to_string())?;
     Ok(json!({"said":"Recorded for the next round. Write a correction before it runs to cancel."}))
 }
@@ -521,7 +531,8 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
                 whole_issue: None,
                 without_review: false,
             };
-            let result = engine.settle_in(&lock, &event, &mut |_| Ok(()));
+            let result =
+                engine.settle_inbox_in(&lock, &event, o.saved_at.as_ref().and_then(Value::as_i64));
             drop((held, lock, review_lock));
             match result {
                 Ok(settled) => {
@@ -573,4 +584,30 @@ fn unchanged_reviews(s: &Settings, o: &Offer) -> bool {
     let all = reviews::of_stop(s, o.at());
     let records: Vec<_> = all.iter().map(|r| json!([r.dir, r.record])).collect();
     !all.iter().any(|r| r.is_open) && json!(records) == o.reviews
+}
+
+pub(crate) fn waiting_time(
+    s: &Settings,
+    at: At<'_>,
+    record: &pefleet_kernel::card_times::Record,
+) -> Option<Option<i64>> {
+    let path = dir(s).join(format!("{}.json", name(at)));
+    if !path.is_file() {
+        return None;
+    }
+    let Some(o) = fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Offer>(&b).ok())
+    else {
+        return Some(None);
+    };
+    if o.action != Action::Land || o.pending(s) != path || o.result(s).exists() {
+        return None;
+    }
+    Some(o.saved_at.as_ref().and_then(Value::as_i64).filter(|_| {
+        record
+            .cards
+            .iter()
+            .any(|c| c.closed_at.is_none() && c.card == o.card)
+    }))
 }

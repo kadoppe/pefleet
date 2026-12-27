@@ -2239,6 +2239,8 @@ until the next move of each goal. A daemon that starts with one writes what it s
 has not changed since makes no line `turn`. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
 that asks for the person, or a worker that has got no errand for long, makes the gate the person's sooner there.
 
+A take can be followed by a question, a correction or no action at all. Only the operator can say which reply a command acts on. It can pass the existing answer identity. The queue and cards locks keep a correction from slipping between checking that identity and applying the decision. Direct inbox verdicts already identify their source. The decision move carries timing and the original stop, so a restart needs no new log. A worker starts only on delivery, and a later visit to the same gate cannot complete an earlier wait.
+
 ### What holds up the others
 
 Sums do not say what to change. On the afternoon for which this was worked out by hand, the step with the

@@ -720,7 +720,8 @@ fn both_plugins_ship_the_same_skills() {
         expected.insert(file);
     }
     for topic in [
-        "cards", "events", "gate", "merge", "parked", "repair", "slow", "update", "withdraw",
+        "cards", "events", "gate", "merge", "parked", "release", "repair", "slow", "update",
+        "withdraw",
     ] {
         expected.insert(format!("operate/{topic}.md"));
     }

@@ -406,6 +406,7 @@ pub fn find(
         .filter(|_| !known)
         .map(|r| Record {
             since: r.since,
+            pending: Vec::new(),
             cards: r
                 .cards
                 .iter()
@@ -449,6 +450,10 @@ pub fn find(
         themes: Vec::new(),
         suggestions: Vec::new(),
     };
+    if let (Some(record), Some(card_report)) = (cards, found.cards.as_mut()) {
+        card_report.action =
+            card_times::action::report(record, &halts, past, &now, period, as_of, queue);
+    }
     let mut steps = Steps::default();
     walk(past, &stays, config, period, &mut found, &mut steps);
     let at_end = |stay: &Stay| Whose::of(stay.next_at((period.to - 1).max(stay.from)));
