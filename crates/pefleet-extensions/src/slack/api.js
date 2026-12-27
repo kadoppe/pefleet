@@ -2,7 +2,12 @@
 const fs = require('node:fs')
 async function call() {
   const {method, token, fields} = JSON.parse(fs.readFileSync(0, 'utf8'))
-  const post = method === 'auth.test' || method === 'apps.connections.open'
+  const post = method === 'auth.test'
+  if (method === 'search.messages') {
+    const after = new Date(fields.after * 1000).toISOString().slice(0, 10)
+    fields.query += ' after:' + after
+    delete fields.after
+  }
   const url = new URL('https://slack.com/api/' + method)
   if (!post) url.search = new URLSearchParams(fields)
   const response = await fetch(url, {
@@ -20,6 +25,8 @@ async function call() {
     if (bytes > 2097152) throw Error()
     chunks.push(chunk)
   }
-  return JSON.parse(Buffer.concat(chunks).toString())
+  const body = JSON.parse(Buffer.concat(chunks).toString())
+  if (post) body.scopes = response.headers.get('x-oauth-scopes')
+  return body
 }
 call().then(value => process.stdout.write(JSON.stringify(value))).catch(() => process.exit(1))

@@ -1,4 +1,4 @@
-//! v1. No clocks, storage, network or generated text in these decisions.
+//! v2. No clocks, storage, network or generated text in these decisions.
 use super::*;
 
 pub fn id(value: &str, prefix: &str) -> bool {
@@ -8,7 +8,7 @@ pub fn id(value: &str, prefix: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
-fn time(s: &str) -> bool {
+pub fn time(s: &str) -> bool {
     s.len() == 17
         && s.as_bytes()[10] == b'.'
         && s.bytes()
@@ -35,7 +35,6 @@ fn human(c: &Config, m: &Value) -> bool {
     let who = field(m, "user");
     id(who, "UW")
         && who != c.user
-        && who != c.bot
         && who != "USLACKBOT"
         && m["bot_id"].is_null()
         && m["bot_profile"].is_null()
@@ -73,66 +72,49 @@ fn direct(c: &Config, m: &Value) -> bool {
         })
 }
 
-fn event<'a>(c: &Config, frame: &'a Value) -> Result<&'a Value, &'static str> {
-    let p = &frame["payload"];
-    let e = &p["event"];
-    let channel = field(e, "channel");
-    if frame["type"] != "events_api"
-        || p["type"] != "event_callback"
-        || p["team_id"] != c.team
-        || p["api_app_id"] != c.app
-        || p["is_ext_shared_channel"] == true
+// Search can omit the thread root or give stale sender details. Use
+// only the channel and message timestamp until an exact read confirms both.
+pub fn hint(c: &Config, channel: &str, hit: &Value, lower: u64, upper: u64) -> ResultOf<Source> {
+    if hit["channel"]["id"] != channel
         || !c.channels.contains_key(channel)
-        || e["type"] != "message"
-        || e["channel_type"].as_str().is_some_and(|v| v != "channel")
+        || hit["team"].as_str().is_some_and(|team| team != c.team)
+        || hit["channel"]["is_private"] == true
     {
         return Err("scope.deny");
     }
-    Ok(e)
-}
-
-// A delete need not include the old message. Only use the exact coordinate.
-pub fn removal(c: &Config, frame: &Value) -> Option<(String, bool)> {
-    let e = event(c, frame).ok()?;
-    let deleted = e["subtype"] == "message_deleted";
-    let ts = if deleted {
-        field(e, "deleted_ts")
-    } else if e["subtype"] == "message_changed" && !direct(c, &e["message"]) {
-        field(&e["message"], "ts")
-    } else {
-        return None;
-    };
-    time(ts).then(|| (format!("{}-{ts}", field(e, "channel")), deleted))
-}
-
-pub fn hint(c: &Config, frame: &Value) -> Result<Source, &'static str> {
-    let e = event(c, frame)?;
-    let channel = field(e, "channel");
-    let (m, ts) = match field(e, "subtype") {
-        "message_changed" => (&e["message"], field(&e["message"], "ts")),
-        _ if e["channel_type"] == "channel" => (e, field(e, "ts")),
-        _ => return Err("channel.deny"),
-    };
-    let root = m["thread_ts"].as_str().unwrap_or(ts);
-    if !time(ts) || !time(root) || root > ts {
+    let ts = field(hit, "ts");
+    if !time(ts) {
         return Err("source.invalid");
     }
-    if !human(c, m) || !direct(c, m) {
+    let t = ts[..10].parse::<u64>().map_err(|_| "source.invalid")?;
+    if !(lower..=upper).contains(&t) {
+        return Err("source.outside");
+    }
+    if let Some(text) = hit["text"].as_str()
+        && !text.contains(&format!("<@{}>", c.user))
+        && !text.contains('@')
+        && hit["blocks"].is_null()
+    {
         return Err("mention.absent");
     }
     Ok(Source {
         channel: channel.into(),
-        root: root.into(),
         ts: ts.into(),
-        author: field(m, "user").into(),
+        root: String::new(),
+        author: String::new(),
     })
 }
 
 pub fn valid(c: &Config, s: &Source, m: &Value) -> bool {
     m["type"] == "message"
         && m["ts"] == s.ts
-        && m["user"] == s.author
-        && m["thread_ts"].as_str().unwrap_or(&s.ts) == s.root
+        && (s.author.is_empty() || m["user"] == s.author)
+        && (s.root.is_empty() || m["thread_ts"].as_str().unwrap_or(&s.ts) == s.root)
+        && (m["thread_ts"].is_null()
+            || m["thread_ts"]
+                .as_str()
+                .is_some_and(|v| time(v) && v <= s.ts.as_str()))
+        && m["team"].as_str().is_none_or(|v| v == c.team)
         && m["channel"].as_str().is_none_or(|v| v == s.channel)
         && m["channel_type"].as_str().is_none_or(|v| v == "channel")
         && human(c, m)
@@ -279,7 +261,7 @@ mod tests {
     use super::*;
     #[test]
     fn stable_clauses_and_direct_mentions() {
-        let c:Config=serde_json::from_value(json!({"team":"T1","app":"A1","bot":"U2","user":"U1","host":"example.slack.com","channels":{"C1":{"queue":"tools","cwd":"/","home":"/"}}})).unwrap();
+        let c:Config=serde_json::from_value(json!({"team":"T1","version":2,"user":"U1","host":"example.slack.com","channels":{"C1":{"queue":"tools","cwd":"/","home":"/"}}})).unwrap();
         let m = json!({"user":"U3","text":"<@U1> fix CSV export\n- add JSON import"});
         let ask = || requests(&c, &c.channels["C1"], &m);
         assert_eq!(ask(), ask());
@@ -288,10 +270,10 @@ mod tests {
         for t in ["<@U11>", "&lt;@U1&gt;", "`<@U1>`", "> <@U1>", "<!here>"] {
             assert!(!direct(&c, &json!({"text":t})))
         }
-        for user in ["U1", "U2", "USLACKBOT", ""] {
+        for user in ["U1", "USLACKBOT", ""] {
             assert!(!human(&c, &json!({"user":user})))
         }
         assert!(!human(&c, &json!({"user":"U3","bot_id":"B1"})));
-        assert_eq!(hint(&c, &Value::Null), Err("scope.deny"));
+        assert_eq!(hint(&c, "C1", &Value::Null, 0, 1), Err("scope.deny"));
     }
 }

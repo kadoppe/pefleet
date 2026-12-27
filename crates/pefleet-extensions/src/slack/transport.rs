@@ -1,62 +1,121 @@
 //! Provider I/O. A sandbox has no path to a live token or host.
 use super::*;
 use rules::{Source, field};
-use std::io::{BufRead, BufReader, Write};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-use std::time::Duration;
-
+const SCOPES: &str = "channels:history,channels:read,search:read";
 impl Listener {
-    fn api(&self, method: &str, fields: Value) -> ResultOf<Value> {
-        let retry = self.dir.join("retry.json");
-        if retry.exists() && local::load::<u64>(&retry)? > now() {
+    pub(super) fn api(&self, method: &str, fields: Value) -> ResultOf<Value> {
+        let retry = self.dir.join(format!("retry-{method}.json"));
+        if retry.exists() && local::load::<u64>(&retry)? > self.clock() {
             return Err("rate");
         }
-        if self.fixture.is_some() {
-            let f: Value = local::load(&self.dir.join("fixture.json"))?;
-            if f["error"] == "rate" {
-                return Err("rate");
-            }
-            if f["error"] == "denied"
-                || (fields["channel"].is_string() && f["deny_channel"] == fields["channel"])
-            {
-                return Err("access");
-            }
-            let c = &self.config;
-            return Ok(match method {
-                "auth.test" => json!({"user_id":c.bot,"team_id":c.team}),
-                "conversations.info" => {
-                    json!({"channel":{"id":fields["channel"],"is_member":true,"is_channel":true,"is_private":false,"is_archived":false,"is_shared":false}})
-                }
-                "chat.getPermalink" => {
-                    json!({"permalink":format!("https://{}/archives/{}/p{}",c.host,field(&fields,"channel"),field(&fields,"message_ts").replace('.',""))})
-                }
-                _ if f["error"] == "deleted" => json!({"messages":[]}),
-                _ if fields["oldest"] == fields["latest"] && fields["inclusive"] == "true" => {
-                    let current = f["messages"]
-                        .as_array()
-                        .and_then(|a| {
-                            a.iter().find(|m| {
-                                m["channel"] == fields["channel"] && m["ts"] == fields["oldest"]
-                            })
-                        })
-                        .unwrap_or(&f["current"]);
-                    json!({"messages":[current]})
-                }
-                _ => return Err("unbounded read"),
+        let body = if self.fixture {
+            self.simulate(method, &fields)?
+        } else {
+            self.request(method, fields)?
+        };
+        if let Some(secs) = body["retry"].as_u64() {
+            local::save(&retry, &self.clock().saturating_add(secs.max(1)))?;
+            return Err("rate");
+        }
+        if body["ok"] != true {
+            return Err(match field(&body, "error") {
+                "message_not_found" | "thread_not_found" => "missing",
+                "invalid_cursor" => "scan.partial",
+                "invalid_auth" | "token_revoked" | "not_authed" | "account_inactive"
+                | "token_expired" | "missing_scope" => "wrong installation",
+                "channel_not_found" | "not_in_channel" | "no_permission" => "access",
+                _ => "unavailable",
             });
         }
-        let app = method == "apps.connections.open";
-        let token = local::read(&self.dir.join(if app { "app.token" } else { "bot.token" }))?;
-        let token = std::str::from_utf8(&token)
+        Ok(body)
+    }
+    fn simulate(&self, method: &str, fields: &Value) -> ResultOf<Value> {
+        let f: Value = local::load(&self.dir.join("fixture.json"))?;
+        if f["error"] == "rate" {
+            return Ok(json!({"retry":30}));
+        }
+        if f["error"] == "denied"
+            || (fields["channel"].is_string() && f["deny_channel"] == fields["channel"])
+        {
+            return Err("access");
+        }
+        let c = &self.config;
+        Ok(match method {
+            "auth.test" => {
+                json!({"ok":true,"team_id":c.team,"user_id":c.user,"url":format!("https://{}/",c.host),"scopes":f["scopes"].as_str().unwrap_or(SCOPES)})
+            }
+            "conversations.info" => {
+                json!({"ok":true,"channel":{"name":field(fields,"channel").to_lowercase(),"id":fields["channel"],"is_member":true,"is_channel":true,"is_private":false,"is_archived":false,"is_shared":false}})
+            }
+            "chat.getPermalink" => {
+                json!({"ok":true,"permalink":format!("https://{}/archives/{}/p{}",c.host,field(fields,"channel"),field(fields,"message_ts").replace('.',""))})
+            }
+            "search.messages" => {
+                let q = field(fields, "query");
+                if !q.starts_with("in:#")
+                    || !fields["after"].is_u64()
+                    || fields["sort"] != "timestamp"
+                {
+                    return Err("unbounded read");
+                }
+                let threaded = q.ends_with(" is:thread");
+                let first = fields["cursor"] == "*";
+                let rows = if !threaded {
+                    &f["hits"]
+                } else if first {
+                    &Value::Null
+                } else {
+                    &f["thread_page"]
+                };
+                let hits: Vec<_> = rows
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|m| json!({"channel":{"id":m["channel"]},"ts":m["ts"],"text":m["text"]}))
+                    .collect();
+                let next = if f["loop_cursor"] == true
+                    || threaded && first && f["thread_page"].is_array()
+                {
+                    "more"
+                } else {
+                    ""
+                };
+                json!({"ok":true,"messages":{"matches":hits},"response_metadata":{"next_cursor":next}})
+            }
+            "conversations.replies"
+                if fields["ts"] == fields["oldest"]
+                    && fields["ts"] == fields["latest"]
+                    && fields["inclusive"] == "true"
+                    && fields["limit"] == "2" =>
+            {
+                let rows: Vec<_> = f["messages"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| {
+                        f["error"] != "deleted"
+                            && m["channel"] == fields["channel"]
+                            && m["ts"] == fields["ts"]
+                    })
+                    .collect();
+                json!({"ok":true,"messages":rows})
+            }
+            _ => return Err("unbounded read"),
+        })
+    }
+    fn request(&self, method: &str, fields: Value) -> ResultOf<Value> {
+        let bytes = local::read(&self.dir.join("user.token"))?;
+        let token = std::str::from_utf8(&bytes)
             .map_err(|_| "token file")?
             .trim();
-        if !token.starts_with(if app { "xapp-" } else { "xoxb-" })
-            || token.contains(char::is_whitespace)
-        {
+        if !token.starts_with("xoxp-") || token.contains(char::is_whitespace) {
             return Err("token file");
+        }
+        let digest = Sha256::digest(token).to_vec();
+        if method == "auth.test" {
+            self.token.replace(digest);
+        } else if *self.token.borrow() != digest {
+            return Err("wrong installation");
         }
         let input = json!({"token":token,"method":method,"fields":fields});
         let output = run::transport(
@@ -68,27 +127,23 @@ impl Listener {
         if !output.succeeded() {
             return Err("unavailable");
         }
-        let body: Value = serde_json::from_slice(&output.out).map_err(|_| "unavailable")?;
-        if let Some(secs) = body["retry"].as_u64() {
-            local::save(
-                &self.dir.join("retry.json"),
-                &now().saturating_add(secs.max(1)),
-            )?;
-            return Err("rate");
-        }
-        if body["ok"] != true {
-            return Err("access");
-        }
-        Ok(body)
+        serde_json::from_slice(&output.out).map_err(|_| "unavailable")
     }
     pub fn auth(&self) -> ResultOf<()> {
         let a = self.api("auth.test", json!({}))?;
-        if a["team_id"] != self.config.team || a["user_id"] != self.config.bot {
+        let mut scopes: Vec<_> = field(&a, "scopes").split(',').map(str::trim).collect();
+        scopes.sort_unstable();
+        if scopes.join(",") != SCOPES
+            || a["url"] != format!("https://{}/", self.config.host)
+            || !a["bot_id"].is_null()
+            || a["team_id"] != self.config.team
+            || a["user_id"] != self.config.user
+        {
             return Err("wrong installation");
         }
         Ok(())
     }
-    pub fn member(&self, ch: &str) -> ResultOf<()> {
+    pub fn member(&self, ch: &str) -> ResultOf<String> {
         let info = self.api("conversations.info", json!({"channel":ch}))?;
         let c = &info["channel"];
         if c["id"] != ch
@@ -102,20 +157,27 @@ impl Listener {
         {
             return Err("access");
         }
-        Ok(())
+        let name = field(c, "name");
+        if name.is_empty()
+            || name.len() > 80
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+            || c["context_team_id"]
+                .as_str()
+                .is_some_and(|t| t != self.config.team)
+        {
+            return Err("access");
+        }
+        Ok(name.into())
     }
     pub fn fetch(&self, s: &Source) -> ResultOf<Option<Value>> {
         self.member(&s.channel)?;
-        let mut fields =
-            json!({"channel":s.channel,"oldest":s.ts,"latest":s.ts,"inclusive":"true","limit":"1"});
-        let method = if s.root == s.ts {
-            "conversations.history"
-        } else {
-            fields["ts"] = json!(s.root);
-            fields["limit"] = json!("2");
-            "conversations.replies"
+        let fields = json!({"channel":s.channel,"ts":s.ts,"oldest":s.ts,"latest":s.ts,"inclusive":"true","limit":"2"});
+        let data = match self.api("conversations.replies", fields) {
+            Err("missing") => return Ok(None),
+            other => other?,
         };
-        let data = self.api(method, fields)?;
         if data["has_more"] == true || !field(&data["response_metadata"], "next_cursor").is_empty()
         {
             return Err("partial");
@@ -147,69 +209,4 @@ impl Listener {
             _ => Err("bad permalink"),
         }
     }
-}
-
-// The socket reader only stores minimal hints and acknowledges them. No tracker
-// or card operation can hold up receipt. EOF on the private pipe ends the child.
-pub fn listen(l: Arc<Listener>, stop: Arc<AtomicBool>) {
-    let mut delay = 1;
-    while !stop.load(Ordering::Relaxed) && l.active() {
-        if let Ok(url) = l.api("apps.connections.open", json!({})) {
-            let connected = now();
-            let _ = session(&l, field(&url, "url"));
-            if now().saturating_sub(connected) > 60 {
-                delay = 1;
-            }
-        }
-        let _ = local::save(&l.dir.join("gap.json"), &now());
-        for _ in 0..delay {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            std::thread::sleep(Duration::from_secs(1))
-        }
-        delay = (delay * 2).min(60);
-    }
-}
-fn session(l: &Listener, url: &str) -> ResultOf<()> {
-    let mut child = run::socket(l.config.node.as_os_str(), include_str!("socket.js"))
-        .map_err(|_| "check node")?;
-    let mut stdin = child.stdin.take().ok_or("pipe")?;
-    let stdout = child.stdout.take().ok_or("pipe")?;
-    let receive = || -> ResultOf<()> {
-        if url.contains(char::is_control) {
-            return Err("socket");
-        }
-        writeln!(stdin, "{url}").map_err(|_| "socket")?;
-        let mut hello = false;
-        for line in BufReader::new(stdout).lines() {
-            if !l.active() {
-                break;
-            }
-            let frame: Value =
-                serde_json::from_str(&line.map_err(|_| "socket")?).map_err(|_| "socket")?;
-            match field(&frame, "type") {
-                "hello" if frame["connection_info"]["app_id"] == l.config.app => {
-                    hello = true;
-                    local::save(&l.dir.join("connection.json"), &now())?;
-                }
-                "disconnect" => break,
-                _ if hello && frame["envelope_id"].is_string() => {
-                    if frame["payload"]["type"] == "app_rate_limited" {
-                        local::save(&l.dir.join("gap.json"), &now())?;
-                    }
-                    l.receive(&frame)?;
-                    writeln!(stdin, "{}", json!({"envelope_id":frame["envelope_id"]}))
-                        .map_err(|_| "socket")?;
-                }
-                _ => break,
-            }
-        }
-        Ok(())
-    };
-    let result = receive();
-    drop(stdin);
-    let _ = child.kill();
-    let _ = child.wait();
-    result
 }

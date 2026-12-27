@@ -135,10 +135,11 @@ impl Listener {
         blocked: &mut BTreeMap<String, &'static str>,
     ) -> ResultOf<BTreeMap<String, Candidate>> {
         let mut groups = BTreeMap::new();
-        for (key, s) in state.pending.clone() {
+        for (key, mut s) in state.pending.clone() {
             let message = match self.fetch(&s) {
                 Ok(Some(m)) => m,
                 Ok(None) => {
+                    *state.ignored.entry("v2.source.missing".into()).or_default() += 1;
                     state.pending.remove(&key);
                     continue;
                 }
@@ -147,11 +148,15 @@ impl Listener {
                     continue;
                 }
             };
+            s.root = message["thread_ts"].as_str().unwrap_or(&s.ts).to_owned();
+            s.author = field(&message, "user").to_owned();
+            state.pending.insert(key.clone(), s.clone());
             let q = self.config.channels.get(&s.channel).ok_or("binding")?;
             let mut needed = false;
             let requests = rules::requests(&self.config, q, &message);
-            if requests.is_empty() {
-                *state.ignored.entry("v1.noise".into()).or_default() += 1;
+            let requests_empty = requests.is_empty();
+            if requests_empty {
+                *state.ignored.entry("v2.noise".into()).or_default() += 1;
             }
             for r in requests {
                 let group = hash(&json!([
@@ -175,7 +180,13 @@ impl Listener {
                 });
                 candidate.versions.insert(key.clone(), version(&message));
             }
-            if !needed {
+            if !needed
+                && (requests_empty
+                    || self
+                        .clock()
+                        .saturating_sub(s.ts[..10].parse().unwrap_or_default())
+                        > 86400)
+            {
                 state.pending.remove(&key);
             }
         }
@@ -184,6 +195,12 @@ impl Listener {
     pub(super) fn reconcile(&self, state: &mut State) -> ResultOf<()> {
         let mut blocked = BTreeMap::new();
         let mut groups = self.candidates(state, &mut blocked)?;
+        for (ch, scan) in &mut state.scans {
+            scan.blocked = blocked
+                .keys()
+                .filter(|key| state.pending[*key].channel == *ch)
+                .count();
+        }
         let mut problem = blocked
             .values()
             .next()
@@ -240,7 +257,7 @@ impl Listener {
             "Clarify the requested change"
         };
         let evidence = hash(&json!([
-            1,
+            2,
             state.key,
             self.binding,
             self.generation,
@@ -280,7 +297,7 @@ impl Listener {
             )?;
             state
                 .decisions
-                .insert(key.into(), "v1.issue.tracked".into());
+                .insert(key.into(), "v2.issue.tracked".into());
             return Ok(());
         }
         if state.open.get(key).is_none_or(|o| o.revision.is_empty()) {
@@ -296,7 +313,7 @@ impl Listener {
                         channel: s.channel.clone(),
                         evidence: evidence.clone(),
                         revision: String::new(),
-                        reason: format!("v1.{}.{}", r.reason, field(&basis, "route")),
+                        reason: format!("v2.{}.{}", r.reason, field(&basis, "route")),
                         prepared: None,
                         draft: None,
                         sources: c.versions.keys().cloned().collect(),
@@ -360,7 +377,7 @@ impl Listener {
                     let current = self
                         .fetch(&state.pending[message])?
                         .ok_or("source unavailable")?;
-                    if version(&current) != *expected || self.waiting(message)? {
+                    if version(&current) != *expected {
                         return Err("source changed");
                     }
                 }
@@ -426,6 +443,7 @@ impl Listener {
 
 fn version(message: &Value) -> String {
     hash(&json!([
+        message["thread_ts"],
         message["user"],
         message["ts"],
         message["text"],

@@ -4,7 +4,7 @@ For a monitored queue, use the listener's trusted launcher, directory and queue 
 
 ## Before asking
 
-If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Never collect the private drafts or forward Slack content.
+If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Check scan times and retry deadlines. Even a complete scan can miss nearby messages and replies. Never collect the private drafts or forward Slack content.
 
 Filing an issue and starting work are separate decisions. If you notice a bug while watching a queue and need permission for both, give each its own card. A yes to filing alone leaves the work pending. Apply the same check to a design choice, a setup change or a release, even without a goal.
 

@@ -487,16 +487,6 @@ pub fn transport(node: &OsStr, script: &str, input: Vec<u8>) -> io::Result<Outpu
     piped(command, input, Duration::from_secs(12))
 }
 
-pub fn socket(node: &OsStr, script: &str) -> io::Result<Child> {
-    Command::new(node)
-        .env_clear()
-        .args(["-e", script])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-}
-
 fn piped(command: Command, input: Vec<u8>, limit: Duration) -> io::Result<Output> {
     let mut running = Running::spawn(command)?;
     let mut stdin = running.child.stdin.take().expect("piped input");

@@ -606,33 +606,34 @@ or running queue daemon is needed. A mention alone cannot start a worker.
 
 ### Before connecting
 
-Use an internal, single-workspace Slack app dedicated to this listener. Enable
-[Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) and subscribe to the bot event
-[message.channels](https://docs.slack.dev/reference/events/message.channels/).
-Use an app-level token with `connections:write` to open the socket. Give the bot only
-`channels:history` and `channels:read` for public messages and channel membership checks.
-Have the owner invite the app only to the intended public channels. Slack can send **all messages**
-in channels the app can read. The local filter drops unrelated events. Do not use another consumer
-of the same app, even on another machine. Slack can divide deliveries between connections.
+Use an existing Slack app only if it already permits local, unattended, read-only access
+as you. A Slack, Codex or Claude Code sign-in alone does not provide this. Do not copy
+session credentials or another client's token. Without an authorized user token, leave this off.
+The listener requires exactly these user scopes, checked on [auth.test](https://docs.slack.dev/reference/methods/auth.test/):
 
-Use a trusted installation outside the repository, [Node.js 22.4 or newer](https://nodejs.org/api/globals.html#class-websocket) with built-in WebSocket
-and fetch, a trusted PATH and a private local account. The listener starts the configured pefleet
+- `search:read` for [search.messages](https://docs.slack.dev/reference/methods/search.messages/).
+  This permission can reach **outside** the allowlist. Searches are limited by current channel
+  name and date. Even unrelated results can reach local memory. Channel IDs are checked again.
+- `channels:read` for public channel and membership checks.
+- `channels:history` for [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/).
+  Only the matching timestamp is requested. No model reads the results.
+
+Use a trusted installation outside the repository, Node.js 22.4 or newer with built-in fetch, a trusted PATH and a private local account. The listener starts the configured pefleet
 in each selected working directory. Trust its configuration, tracker and issue check as for manual
 intake. Never let a repository or worker choose the programs, state directory or configuration.
 Other code running as you can read these files and change cards. Use separate accounts for untrusted code.
 
 1. Create `$XDG_STATE_HOME/pefleet/mentions` (default `~/.local/state/pefleet/mentions`) with
-   mode 700 under private, real directories. Use a local editor to place the app and bot tokens in
-   `app.token` and `bot.token` respectively. Use one line each and mode 600 for both and for
-   `config.json`. No links. Keep these files out of queues, shell history, synced folders and prompts.
-2. Write `config.json` like this, replacing the example IDs and absolute paths. Copy the person's
-   member ID from Slack, not the app ID. Use the bot's user ID for `bot`. Each channel has one
+   mode 700 under private, real directories. Have the approved local source supply the
+   OAuth user token in `user.token`, one line. Use mode 600 for it and `config.json`. No links. Keep these files out of queues, shell history, synced folders and prompts.
+2. Write `config.json` like this, replacing the example IDs and absolute paths. Copy the account owner's
+   own Slack member ID. It must match the authenticated user. Each channel has one
    destination. Use distinct, recognizable queue names. The optional repository limits issue matching.
    The listener asks in English. Requests without a recognized English action or with non-ASCII text go to private clarification unless they match a verified issue.
 
 ```json
 {
-  "team": "T111", "app": "A222", "user": "U333", "bot": "U444",
+  "version": 2, "team": "T111", "user": "U333",
   "host": "example.slack.com", "node": "/usr/local/bin/node",
   "channels": {
     "C555": {
@@ -655,20 +656,22 @@ extensions/slack/mentions status
 extensions/slack/mentions run
 ```
 
-`enable` checks the bot and channels. Only `run` opens the socket. Keep it in the foreground
+`enable` checks your identity, permissions and channels. Only `run` polls. Keep it in the foreground
 or supervise that command with your user service manager. In another terminal check `status`
-again for the connection time. A running process alone proves no delivery. Use `pefleet inbox`
+again for each channel’s last completed scan. A running process alone proves no coverage. Use `pefleet inbox`
 on a personal terminal. The printed view and agent sessions omit these private questions.
 An older reader can still display them. Update all readers before enabling intake.
 
 ### Decisions and limits
 
-The listener checks current messages, then collects answers on subsequent passes, normally
-15 seconds apart plus API time. It reads only the exact timestamp with
-[conversations.history](https://docs.slack.dev/reference/methods/conversations.history/) or
-[conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/).
-Slack may include the parent, which is ignored. Missing access or an inconclusive reply read
-cannot authorize work. Test bot access and reply delivery in your workspace before relying on it.
+The listener searches about every five minutes starting at activation, including a separate
+thread search. It overlaps scans by 30 minutes and looks back at most 24 hours after a gap.
+Slack search filters, indexing delays and nearby matches collapsed into one can hide requests.
+Edits to older posts can go unnoticed. **Keep checking Slack yourself even after a complete scan.**
+Pending sources are read again independently of search. Outstanding answers are checked every
+15 seconds plus processing time. Slack may include the parent, which is ignored.
+Missing access or an inconclusive reply read cannot authorize work. Verify search coverage
+and exact reply reads in your workspace before relying on it.
 Private, shared and direct messages, group-only mentions, bots, self and code-only examples
 are outside the intended scope. Detection is conservative and cannot infer all human intent.
 Use separate lines for independent requests. Vague requests can become clarification drafts.
@@ -698,8 +701,11 @@ Cards and their reports have the [usual retention](OPERATING.md#writing-a-card).
 Disabling does not withdraw admitted goals, remove credentials or revoke the app.
 
 After interruption restart `run`. Check `status` for a possible gap, a retry time or an access
-error. Times are Unix seconds, zero means unknown. A gap is the last observed disconnection.
-Slack may lose events during outages, sleep and rate limits. Check Slack yourself for missed
-work. There is no history sweep. Restore access or rotate the files locally, then restart.
+error. Times are Unix seconds, zero means unknown. Per channel, `attempt` and `complete` are scan times,
+`possible_gap` marks the earliest known gap since activation and `blocked` counts unavailable
+sources. A partial scan retries without advancing the last complete time. Check missed requests
+manually after a gap. Respect method retry deadlines. Restore authorized access locally and restart.
+If upgrading from a preview using a dedicated app, first disable and repair with the old version.
+Keep the decision history, replace the configuration and enable explicitly.
 After an uncertain add check `pefleet list` and `pefleet issues` before doing anything manually.
 Restore damaged state from a protected backup. Removing it can lose dismissal history.

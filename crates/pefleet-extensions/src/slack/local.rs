@@ -99,10 +99,8 @@ pub fn identity(path: &Path) -> ResultOf<Value> {
 
 pub fn mapping(c: &Config, sandbox: Option<&Path>, program: &Path) -> ResultOf<String> {
     if !rules::id(&c.team, "T")
-        || !rules::id(&c.app, "A")
+        || c.version != 2
         || !rules::id(&c.user, "UW")
-        || !rules::id(&c.bot, "UW")
-        || c.bot == c.user
         || c.channels.is_empty()
         || !c.host.strip_suffix(".slack.com").is_some_and(|h| {
             !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

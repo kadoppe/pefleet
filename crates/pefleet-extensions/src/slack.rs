@@ -1,8 +1,9 @@
-//! Opt-in Socket Mode intake. The provider never writes a queue or interprets
+//! Opt-in scheduled Slack intake. The provider never writes a queue or interprets
 //! a message as a command. A separate program owns the question in inbox.
 mod local;
 mod reconcile;
 mod rules;
+mod search;
 mod transport;
 
 use crate::{
@@ -18,10 +19,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::Ordering,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -40,9 +38,8 @@ fn hash(v: &Value) -> String {
 #[serde(deny_unknown_fields)]
 struct Config {
     team: String,
-    app: String,
+    version: u8,
     user: String,
-    bot: String,
     host: String,
     #[serde(default)]
     node: PathBuf,
@@ -61,11 +58,11 @@ struct Listener {
     dir: PathBuf,
     config: Config,
     program: PathBuf,
-    fixture: Option<Value>,
+    fixture: bool,
     binding: String,
     generation: String,
     start: u64,
-    ignored: std::sync::Mutex<BTreeMap<&'static str, u64>>,
+    token: std::cell::RefCell<Vec<u8>>,
 }
 
 #[derive(Deserialize, Serialize, Default)]
@@ -73,6 +70,8 @@ struct State {
     version: u8,
     key: String,
     serial: u64,
+    #[serde(default)]
+    scans: BTreeMap<String, search::Scan>,
     pending: BTreeMap<String, Source>,
     open: BTreeMap<String, Offer>,
     decisions: BTreeMap<String, String>,
@@ -104,95 +103,8 @@ impl Listener {
                 local::mapping(&c, None, &self.program).as_ref() == Ok(&self.binding)
             })
     }
-    fn receive(&self, frame: &Value) -> ResultOf<()> {
-        if self.fixture.is_none()
-            && frame["payload"]["event_time"].as_u64().unwrap_or_default() < self.start
-        {
-            return Ok(());
-        }
-        if let Some((key, deleted)) = rules::removal(&self.config, frame) {
-            // Ignore unrelated edits and deletes. The local index contains
-            // only previously detected requests, never channel history.
-            let pending: State = local::load(&self.dir.join("state.json"))?;
-            if pending.pending.contains_key(&key) || self.waiting(&key)? {
-                let name = format!("remove-{}-{key}-{deleted}.json", self.generation);
-                local::save(&self.dir.join(name), &(key, deleted))?;
-            }
-            return Ok(());
-        }
-        let source = match rules::hint(&self.config, frame) {
-            Ok(s) => s,
-            Err(reason) => {
-                let mut counts = self.ignored.lock().map_err(|_| "counter unavailable")?;
-                *counts.entry(reason).or_default() += 1;
-                return Ok(());
-            }
-        };
-        let path = self.dir.join(format!(
-            "hint-{}-{}-{}.json",
-            self.generation,
-            source.key(),
-            &hash(&frame["payload"]["event_id"])[..16]
-        ));
-        local::save(&path, &source)
-    }
-    fn waiting(&self, key: &str) -> ResultOf<bool> {
-        let prefixes = ["hint", "remove"].map(|kind| format!("{kind}-{}-{key}-", self.generation));
-        for entry in fs::read_dir(&self.dir).map_err(|_| "directory")? {
-            let entry = entry.map_err(|_| "directory")?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if prefixes.iter().any(|p| name.starts_with(p)) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
     fn store(&self, state: &State) -> ResultOf<()> {
         local::save(&self.dir.join("state.json"), state)
-    }
-    fn collect(&self, state: &mut State) -> ResultOf<()> {
-        let mut files = vec![];
-        let mut removed = vec![];
-        for entry in fs::read_dir(&self.dir).map_err(|_| "directory")?.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("remove-") && name.ends_with(".json") {
-                if name.starts_with(&format!("remove-{}-", self.generation)) {
-                    removed.push(local::load::<(String, bool)>(&entry.path())?);
-                }
-                files.push(entry.path());
-            }
-            if name.starts_with("hint-") && name.ends_with(".json") {
-                if name.starts_with(&format!("hint-{}-", self.generation)) {
-                    let s: Source = local::load(&entry.path())?;
-                    state.pending.insert(s.key(), s);
-                }
-                files.push(entry.path());
-            }
-        }
-        for (key, deleted) in removed {
-            state.pending.remove(&key);
-            if deleted {
-                state.decisions.insert(
-                    hash(&json!([state.key, self.config.team, "deleted", key])),
-                    "v1.source.deleted".into(),
-                );
-            }
-        }
-        state.pending.retain(|key, _| {
-            !state.decisions.contains_key(&hash(&json!([
-                state.key,
-                self.config.team,
-                "deleted",
-                key
-            ])))
-        });
-        self.store(state)?;
-        for f in files {
-            fs::remove_file(f).map_err(|_| "local cleanup")?;
-        }
-        Ok(())
     }
     fn call(&self, q: &Route, args: &[&str], input: Value) -> ResultOf<Value> {
         let out = run::in_queue(
@@ -215,12 +127,13 @@ impl Listener {
     fn process(&self, state: &mut State) -> ResultOf<()> {
         self.recover(state)?;
         self.dismissals(state)?;
-        self.collect(state)?;
-        if state.pending.is_empty() && state.open.is_empty() {
-            return Ok(());
-        }
         self.auth()?;
-        self.reconcile(state)
+        let scan = self.discover(state);
+        if matches!(scan, Err("wrong installation" | "disabled")) {
+            return scan;
+        }
+        let review = self.reconcile(state);
+        review.and(scan.map_err(|_| "one or more sources unavailable"))
     }
 }
 
@@ -269,20 +182,40 @@ fn command(w: &World) -> ResultOf<String> {
     }
     if op == "status" {
         let state: State = local::load(&state_path)?;
-        let stamp = |name: &str| local::load::<u64>(&dir.join(name)).unwrap_or_default();
-        return Ok(format!(
-            "enabled={} running={} pending={} open={} drafts={} last_check={} last_connection={} possible_gap={} retry_at={} problem={}",
+        let mut status = format!(
+            "enabled={} running={} pending={} open={} drafts={} last_check={} problem={} search=best-effort",
             enabled.is_file(),
             local::lock(&lock).is_err(),
             state.pending.len(),
             state.open.len(),
             state.drafts.len(),
             state.last_check,
-            stamp("connection.json"),
-            stamp("gap.json"),
-            stamp("retry.json"),
             state.problem
-        ));
+        );
+        if let Ok(a) = local::load::<Value>(&enabled) {
+            status.push_str(&format!(
+                " enabled_since={}",
+                a["start"].as_u64().unwrap_or_default()
+            ));
+        }
+        for (channel, scan) in state.scans {
+            status.push_str(&format!(
+                "\n{channel} attempt={} complete={} possible_gap={} blocked={} problem={}",
+                scan.attempt, scan.complete, scan.gap, scan.blocked, scan.error
+            ));
+        }
+        for method in [
+            "auth.test",
+            "conversations.info",
+            "search.messages",
+            "conversations.replies",
+            "chat.getPermalink",
+        ] {
+            if let Ok(t) = local::load::<u64>(&dir.join(format!("retry-{method}.json"))) {
+                status.push_str(&format!("\n{method} retry_at={t}"));
+            }
+        }
+        return Ok(status);
     }
     if op == "drafts" {
         let state: State = local::load(&state_path)?;
@@ -301,18 +234,14 @@ fn command(w: &World) -> ResultOf<String> {
     }
     let program = PathBuf::from(w.program().map_err(|_| "set PEFLEET_PROGRAM")?);
     let binding = local::mapping(&config, sandbox.as_deref(), &program)?;
-    let fixture = if sandbox.is_some() {
-        Some(local::load(&dir.join("fixture.json"))?)
-    } else {
-        None
-    };
+    let fixture = sandbox.is_some();
     let mut state: State = if !state_path.exists()
         && op == "enable"
         && !enabled.exists()
         && !dir.join("initialized").exists()
     {
         let s = State {
-            version: 1,
+            version: 2,
             key: local::secret()?,
             ..State::default()
         };
@@ -322,7 +251,11 @@ fn command(w: &World) -> ResultOf<String> {
     } else {
         local::load(&state_path)?
     };
-    if state.version != 1 || state.key.len() != 64 {
+    if state.version == 1 && !enabled.exists() && state.open.is_empty() && state.pending.is_empty()
+    {
+        state.version = 2;
+    }
+    if state.version != 2 || state.key.len() != 64 {
         return Err("restore state");
     }
     if op == "review" {
@@ -357,7 +290,7 @@ fn command(w: &World) -> ResultOf<String> {
     } else {
         (String::new(), 0)
     };
-    let l = Arc::new(Listener {
+    let mut l = Listener {
         config,
         dir,
         program,
@@ -365,16 +298,16 @@ fn command(w: &World) -> ResultOf<String> {
         binding,
         generation,
         start,
-        ignored: Default::default(),
-    });
+        token: Default::default(),
+    };
     if op == "enable" {
         l.auth()?;
         for ch in l.config.channels.keys() {
-            l.member(ch)?
+            l.member(ch)?;
         }
-        if l.fixture.is_none() {
-            local::check(&l.dir.join("app.token"), false)?;
-        }
+        state.scans.clear();
+        l.store(&state)?;
+        l.start = l.clock() + u64::from(!l.fixture);
         local::save(
             &enabled,
             &json!({"binding":l.binding,"generation":l.generation,"start":l.start}),
@@ -387,36 +320,14 @@ fn command(w: &World) -> ResultOf<String> {
         l.store(&state)?;
         return Ok("disabled".into());
     }
-    let once = op == "once" && l.fixture.is_some();
+    let once = op == "once" && l.fixture;
     if !once && op != "run" {
         return Err("use run, status, drafts or disable");
     }
-    let stop = Arc::new(AtomicBool::new(false));
     let signal = run::listen();
-    if l.fixture.is_none() {
-        let reader = l.clone();
-        let done = stop.clone();
-        std::thread::spawn(move || transport::listen(reader, done));
-    }
     while l.active() && !signal.load(Ordering::Relaxed) {
-        if l.fixture.is_some() {
-            let f: Value = local::load(&l.dir.join("fixture.json"))?;
-            for event in f["events"].as_array().into_iter().flatten() {
-                l.receive(event)?
-            }
-        }
-        let retry = local::load::<u64>(&l.dir.join("retry.json")).unwrap_or_default();
-        let result = if retry > now() {
-            Err("rate")
-        } else {
-            l.process(&mut state)
-        };
-        state.last_check = now();
-        for (reason, n) in
-            std::mem::take(&mut *l.ignored.lock().map_err(|_| "counter unavailable")?)
-        {
-            *state.ignored.entry(format!("v1.{reason}")).or_default() += n;
-        }
+        let result = l.process(&mut state);
+        state.last_check = l.clock();
         state.problem = result.err().unwrap_or_default().into();
         if matches!(result, Err("access" | "wrong installation")) {
             l.retire_all(&mut state, "Cannot verify access. Nothing added.")?;
@@ -424,13 +335,16 @@ fn command(w: &World) -> ResultOf<String> {
         l.store(&state)?;
         if once {
             if let Err(e) = result
-                && !matches!(e, "access" | "rate" | "one or more sources unavailable")
+                && !matches!(
+                    e,
+                    "access" | "wrong installation" | "rate" | "one or more sources unavailable"
+                )
             {
                 return Err(e);
             }
             break;
         }
-        let seconds = if l.fixture.is_some() { 1 } else { 15 };
+        let seconds = if l.fixture { 1 } else { 15 };
         for _ in 0..seconds {
             if !enabled.exists() || signal.load(Ordering::Relaxed) {
                 break;
@@ -438,7 +352,6 @@ fn command(w: &World) -> ResultOf<String> {
             std::thread::sleep(Duration::from_secs(1))
         }
     }
-    stop.store(true, Ordering::Relaxed);
     if !enabled.exists() {
         l.retire_all(&mut state, "Disabled. No new work.")?;
         state.pending.clear();

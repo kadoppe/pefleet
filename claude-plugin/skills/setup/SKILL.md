@@ -58,7 +58,7 @@ Read this and do not ask for it:
 
 ## 4. Propose
 
-Only on request and if `pefleet help` lists `add --from-card`, point the owner to [direct Slack mentions](../../../docs/ISSUES.md#direct-slack-mentions). Explain public channel access and delivery gaps. Leave the dedicated app, local token files, queue bindings and enabling the listener to the owner. Never ask for tokens.
+Only on request and if `pefleet help` lists `add --from-card`, point the owner to [direct Slack mentions](../../../docs/ISSUES.md#direct-slack-mentions). Explain that scheduled search can miss requests and requires an existing approved Slack user integration with access beyond the selected channels. A connector login alone is insufficient. Leave local credentials, queue bindings and enabling the listener to the owner. Never ask for tokens.
 
 If the person wants automatic retries of unrelated CI failures and `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS` is among the settings in the documentation of their version, read “Retrying failed jobs” in EXTENSIONS.md. Ask which workflows they authorize after reviewing dependent jobs and costs. Leave it off without explicit permission.
 
