@@ -54,6 +54,9 @@ def serve(server):
                 assert method == "thread/read"
                 assert request["params"] == {"threadId": owner, "includeTurns": False}
                 reads += 1
+                if reads == 1 and mode == "cycle":
+                    for switch in ("off", "on"):
+                        subprocess.check_call([program, "monitor", switch], stdout=subprocess.DEVNULL)
                 if reads == 3 and mode == "late_disconnect":
                     return
                 if reads == 2:

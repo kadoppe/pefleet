@@ -326,6 +326,7 @@ fn receipt_cannot_cross_an_off_on_cycle() {
 }
 
 fn hint(s: &Scene, mode: &str) -> Child {
+    let program = crate::scene::under_test().canonicalize().unwrap();
     s.stage
         .command("python3", s.terminal)
         .current_dir(s.dir())
@@ -333,9 +334,15 @@ fn hint(s: &Scene, mode: &str) -> Child {
         .env("CODEX_THREAD_ID", OWNER)
         .arg("-IB")
         .arg(root().join("tests/fake-codex-hint"))
-        .arg(crate::scene::under_test().canonicalize().unwrap())
+        .env("REAL_MONITOR", &program)
+        .arg(if matches!(mode, "ack" | "quiet") {
+            s.dir().join("monitor")
+        } else {
+            program
+        })
         .arg(s.home().canonicalize().unwrap())
         .arg(mode)
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap()
 }
@@ -429,6 +436,100 @@ fn advisory_hint_defers_on_uncertain_target_disconnect_or_revocation() {
         assert!(marker.is_file());
         assert!(!hint(s, "idle").wait().unwrap().success());
         assert!(!s.dir().join("calls").exists());
+        assert_eq!(poll(s), batch);
+    });
+}
+
+#[test]
+fn advisory_hint_releases_a_quiet_queue_after_a_monitor_restart() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::common::script(&s.dir().join("codex"), "#!/bin/sh\necho sent >> calls");
+        // Switch between the helper's preflight and the listener's first scan.
+        crate::common::script(
+            &s.dir().join("monitor"),
+            r#"#!/bin/sh
+set -eu
+if [ "$2" = watch ]; then
+    "$REAL_MONITOR" monitor off >/dev/null
+    "$REAL_MONITOR" monitor on >/dev/null
+fi
+exec "$REAL_MONITOR" "$@""#,
+        );
+        for mode in ["cycle", "quiet"] {
+            let result = hint(s, mode).wait_with_output().unwrap();
+            assert!(!result.status.success());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("Monitoring changed"));
+            assert!(!s.dir().join("calls").exists());
+            assert!(
+                s.run("monitor status")
+                    .contains("Queue listener now: absent")
+            );
+            // Rechecking a revoked attachment must not issue a new binding.
+            assert!(!s.home().join("monitor-binding.json").exists());
+        }
+    });
+}
+
+#[test]
+fn advisory_hint_rechecks_collection_after_reading_the_offer() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        crate::inbox::answer_in_the_file(s);
+        let offer = poll(s);
+        let id = offer["batch"].as_str().unwrap();
+        crate::common::script(&s.dir().join("codex"), "#!/bin/sh\necho sent >> calls");
+        // Another reader acknowledges after pending has produced its snapshot.
+        crate::common::script(
+            &s.dir().join("monitor"),
+            r#"#!/bin/sh
+set -eu
+if [ "$2" = pending ] && [ -e "$PEFLEET_HOME/codex-hint-$3" ]; then
+    "$REAL_MONITOR" "$@"
+    "$REAL_MONITOR" monitor ack "$3" >/dev/null
+else
+    exec "$REAL_MONITOR" "$@"
+fi"#,
+        );
+        assert!(!hint(s, "ack").wait().unwrap().success());
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("Last collected: {id}"))
+        );
+        assert!(!s.dir().join("calls").exists());
+    });
+}
+
+#[test]
+fn advisory_hint_stops_a_blocked_submission_when_monitoring_ends() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        crate::inbox::answer_in_the_file(s);
+        let batch = poll(s);
+        assert!(batch["batch"].is_string());
+        crate::common::script(
+            &s.dir().join("codex"),
+            r#"#!/usr/bin/env python3
+import pathlib
+import time
+with open("attempts", "a") as attempts:
+    attempts.write("attempt\n")
+# Simulate a slow CLI that has not submitted the message yet.
+time.sleep(5)
+pathlib.Path("submitted").touch()
+"#,
+        );
+        let mut child = hint(s, "idle");
+        let attempts = s.dir().join("attempts");
+        s.wait_until("CLI started", || read(&attempts) == "attempt\n");
+        s.run("monitor off");
+        assert!(!child.wait().unwrap().success());
+        assert!(!s.dir().join("submitted").exists());
+        s.run("monitor on");
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert_eq!(read(&attempts), "attempt\n");
         assert_eq!(poll(s), batch);
     });
 }

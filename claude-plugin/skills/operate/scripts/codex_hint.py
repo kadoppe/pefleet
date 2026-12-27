@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import sys
 from uuid import UUID
@@ -122,6 +123,11 @@ class Local:
                 and socket_identity(self.path) == self.socket
                 and identity(self.codex) == self.binary, "Local connection changed")
 
+    def detach(self):
+        self.attached = None
+        if hasattr(self, "writer"):
+            self.writer.close()
+
 
 def reserve(state, batch):
     # A crash after exclusive creation costs this attempt, even before exec.
@@ -138,16 +144,55 @@ def reserve(state, batch):
         os.close(directory)
 
 
+async def current(watch):
+    # A read-only observation cannot mint a fresh binding after off/on.
+    batch = watch.batch
+    state = json.loads(await watch.command("status", "--json", watch.state))
+    require(state["version"] == 1 and state["state"] == str(watch.state)
+            and state["monitoring"] in ("ready", "missing", "alerted")
+            and state["epoch"] == watch.epoch, "Monitoring changed")
+    if batch:
+        pending = state["pending"]
+        require(state["listener"] == "follow" and watch.child.returncode is None
+                and pending and pending["id"] == batch and pending["count"] > 0,
+                "Offer or listener changed")
+
+
+async def revoked(watch, host):
+    # As in Watch.listen, only recheck the local binding while quiet.
+    # This task can stop a wait or a blocked CLI. It never submits anything.
+    try:
+        while True:
+            await asyncio.sleep(5)
+            await current(watch)
+            host.check()
+    except Exception:
+        host.detach()
+        raise
+
+
 async def one_offer(watch, host):
     watch.epoch = await watch.binding()
     watch.env["PEFLEET_HOME"] = str(watch.state)
     await asyncio.wait_for(host.connect(), 5)
     await asyncio.wait_for(host.verify(watch, False), 5)
+    await current(watch)
     watch.child = await watch.spawn("watch")
+    guard = asyncio.create_task(revoked(watch, host))
+    try:
+        await attempt(watch, host, guard)
+    finally:
+        guard.cancel()
+        await asyncio.gather(guard, return_exceptions=True)
+
+
+async def attempt(watch, host, guard):
     line = asyncio.create_task(watch.child.stdout.readline())
     # Never reconnect or silently switch servers while waiting for an offer.
     try:
-        await asyncio.wait((line, host.pump), return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait((line, host.pump, guard), return_when=asyncio.FIRST_COMPLETED)
+        if guard.done():
+            guard.result()
         host.check()
         match = re.fullmatch(rb"pefleet batch ([0-9a-f]{32})\n", line.result())
         require(match, "No complete notice")
@@ -159,22 +204,32 @@ async def one_offer(watch, host):
 
     await asyncio.wait_for(host.verify(watch, True), 5)
     await watch.pending()
+    await current(watch)
     host.check()
     reserve(watch.state, watch.batch)
     await asyncio.wait_for(host.verify(watch, True), 5)
     await watch.pending()
+    await current(watch)
     host.check()
-    require(watch.child.returncode is None, "Listener ended")
     process = await asyncio.create_subprocess_exec(
         host.codex, "queue", "--thread", host.thread, "--message", NOTICE,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL)
+    submitted = asyncio.create_task(process.wait())
+    stopped = asyncio.create_task(watch.child.wait())
     try:
-        require(await asyncio.wait_for(process.wait(), 10) == 0, "Attempt outcome unknown")
+        done, _ = await asyncio.wait((submitted, stopped, host.pump, guard), timeout=10,
+                                     return_when=asyncio.FIRST_COMPLETED)
+        require(done == {submitted} and submitted.result() == 0 and host.attached,
+                "Attempt outcome unknown")
     finally:
+        stopped.cancel()
         if process.returncode is None:
-            process.kill()
-            await process.wait()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        await asyncio.gather(stopped, submitted, return_exceptions=True)
 
 
 async def main():
@@ -193,11 +248,12 @@ async def main():
     require(home.is_absolute(), "Check local Codex home")
     host = Local(args.thread, home, args.codex)
     watch = Watch(host, args.program, args.state, args.thread, os.environ)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        asyncio.get_running_loop().add_signal_handler(sig, host.detach)
     try:
         await one_offer(watch, host)
     finally:
-        if hasattr(host, "writer"):
-            host.writer.close()
+        host.detach()
         if hasattr(host, "pump"):
             host.pump.cancel()
             await asyncio.gather(host.pump, return_exceptions=True)
