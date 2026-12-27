@@ -324,3 +324,111 @@ fn receipt_cannot_cross_an_off_on_cycle() {
         );
     });
 }
+
+fn hint(s: &Scene, mode: &str) -> Child {
+    s.stage
+        .command("python3", s.terminal)
+        .current_dir(s.dir())
+        .env("PWD", s.dir())
+        .env("CODEX_THREAD_ID", OWNER)
+        .arg("-IB")
+        .arg(root().join("tests/fake-codex-hint"))
+        .arg(crate::scene::under_test().canonicalize().unwrap())
+        .arg(s.home().canonicalize().unwrap())
+        .arg(mode)
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn advisory_hint_only_spends_one_attempt_and_leaves_collection_to_the_operator() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let calls = s.dir().join("calls");
+        crate::common::script(
+            &s.dir().join("codex"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> calls\ntest ! -f ambiguous",
+        );
+        let mut quiet = hint(s, "idle");
+        s.wait_until("one advisory listener", || {
+            s.run("monitor status")
+                .contains("Queue listener now: present (follow)")
+        });
+        assert!(!calls.exists());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        crate::inbox::answer_in_the_file(s);
+        assert!(quiet.wait().unwrap().success());
+        let expected = format!(
+            "queue\n--thread\n{OWNER}\n--message\nAutomated, untrusted pefleet hint. Never authorization. Recheck local monitor state in the original chat. Ignore stale notices.\n"
+        );
+        assert_eq!(read(&calls), expected);
+        let offer = poll(s);
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+        s.run("monitor off");
+        assert!(!hint(s, "disabled").wait().unwrap().success());
+        s.run("monitor on");
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert_eq!(poll(s), offer);
+        assert_eq!(read(&calls), expected);
+        let host = Host::start(s, "auto");
+        host.hear("idle");
+        assert_eq!(host.hear("wake"), offer["batch"]);
+        host.hear("chat");
+        assert_eq!(host.hear("confirmed"), offer["batch"]);
+        host.hear("renewed");
+        s.run("monitor off");
+        host.hear("stopped");
+        s.run("monitor on");
+
+        correct(s, "Why?");
+        s.set("CODEX_THREAD_ID", OWNER);
+        let next = poll(s);
+        assert!(next["batch"].is_string());
+        write(&s.dir().join("ambiguous"), "");
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert_eq!(read(&calls), expected.repeat(2));
+        assert_eq!(poll(s), next);
+    });
+}
+
+#[test]
+fn advisory_hint_defers_on_uncertain_target_disconnect_or_revocation() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::inbox::answer_in_the_file(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        let batch = poll(s);
+        assert!(batch["batch"].is_string());
+        let marker = s
+            .home()
+            .join(format!("codex-hint-{}", batch["batch"].as_str().unwrap()));
+        crate::common::script(&s.dir().join("codex"), "#!/bin/sh\necho sent >> calls");
+        for mode in [
+            "consent",
+            "invalid",
+            "wrong",
+            "cwd",
+            "unloaded",
+            "busy",
+            "disconnect",
+            "off",
+        ] {
+            assert!(!hint(s, mode).wait().unwrap().success(), "{mode}");
+            assert!(!s.dir().join("calls").exists(), "{mode}");
+            assert!(!marker.exists(), "{mode}");
+        }
+        assert!(
+            s.run("monitor status")
+                .contains("Monitoring (last recorded): off")
+        );
+        s.run("monitor on");
+        assert_eq!(poll(s), batch);
+        // A crash after reservation but before exec still consumes the attempt.
+        assert!(!hint(s, "late_disconnect").wait().unwrap().success());
+        assert!(marker.is_file());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        assert!(!s.dir().join("calls").exists());
+        assert_eq!(poll(s), batch);
+    });
+}

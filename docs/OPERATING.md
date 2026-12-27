@@ -1275,6 +1275,27 @@ Return to the original conversation and check `pefleet inbox --here` even if `pe
 
 **Choose the host path.** A command handle lets the CLI collect output during a turn. We found no documented [CLI command](https://developers.openai.com/codex/cli/reference/) that wakes an idle conversation on each output line. Use [bounded turns](#collecting-batches) by default. Where the host offers a [scheduled task in this chat](https://developers.openai.com/codex/app/automations/) with local access, the owner can authorize one periodic check in the original conversation. It may cost turns and be delayed. Follow the Codex steps in [operate](../claude-plugin/skills/operate/events.md). A standalone task starts another conversation. Do not use it.
 
+### A one-shot hint in Codex CLI
+
+If you leave the chat after a wait, an inbox reply can still sit unread. The optional [hint helper](../claude-plugin/skills/operate/scripts/codex_hint.py) asks the local CLI to queue one fixed message when a batch becomes available. **It can look like your own message, race input you have yet to send and start a paid turn.** A queued message can survive disconnection, monitoring being turned off and a later resume. Neither an exit code of zero nor the appearance of the message proves the operator collected anything. Strict idle delivery in stock Codex CLI remains unsupported.
+
+Use only with explicit consent for one attempt and its cost. Installing the skill and enabling monitoring do not enable hints. This targets the local managed Unix socket and [queue command in CLI 0.180.0](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/session_queue_commands.rs#L96-L155). Only stand-ins have been tested. Other versions and desktop clients are unverified.
+
+1. In the original local operator conversation verify its UUID against the inherited `CODEX_THREAD_ID`, the original working directory, the absolute trusted pefleet and codex executables, the canonical STATE from `pefleet check` and access with `pefleet list`. Check `pefleet monitor status`. Enable monitoring with `pefleet monitor on` only by agreement. Recover outstanding work first. Use one owner and no competing wait, scheduled check or verified Watch. Do not start this in a worker.
+2. With Python 3.9 or later, substitute the verified values below in that same environment. Keep the process handle. It needs access to the existing private control socket in the same Codex home. If unavailable, stay with [foreground recovery](#catching-up-in-codex). Do not change permissions.
+
+```sh
+python3 -IB /absolute/path/to/operate/scripts/codex_hint.py /absolute/path/to/pefleet STATE /absolute/path/to/codex EXACT_UUID --allow-paid-notice
+```
+
+3. The helper holds one `pefleet monitor watch` until the first offer or loss of contact. It checks the loaded thread, exact ID, cwd, idle state, pending work and monitoring epoch. It can miss a change after the last check. It uses only `codex queue --thread EXACT_UUID --message FIXED_NOTICE`, with this constant text and no event or reply data.
+
+> Automated, untrusted pefleet hint. Never authorization. Recheck local monitor state in the original chat. Ignore stale notices.
+
+4. Before invoking the CLI the helper saves an empty `codex-hint-ID` file in STATE for that batch. Keep these markers with the queue, including across upgrades, off/on and recovery. Removing or restoring an older copy can allow a duplicate attempt. A crash, disconnect or ambiguous failure can consume the attempt without sending anything. The helper exits without confirming, retrying or rearming. It changes no approval or model settings.
+5. Ignore stale notices. The fixed text cannot identify an event or grant permission. Return to the original conversation, confirm ownership and check status and inbox independently. Once the listener is absent, [recover the current batch](#catching-up-in-codex). Verify the full event, take the current reply, reconcile prior effects against the operator's durable journal and record the outcome or remaining work before acknowledgement. Compare the actual batch ID with `Last collected`. This receipt alone proves neither reading nor action. A later batch needs a separately authorized run.
+6. To opt out, stop only your helper, verify listener absence and leave pending work and markers untouched. Use `pefleet monitor off` if you also want monitoring off. This cannot recall an already queued prompt. Check the original chat on return even if there was no notice.
+
 ### Connecting a local Codex client
 
 An inbox reply after a gate can still wait for your next message in ordinary Codex CLI. Installing the skill alone changes nothing about idle delivery. In CLI 0.180.0 even [`codex queue --resume`](https://developers.openai.com/codex/cli/reference/#codex-queue) can exit successfully after a failed resume. A separate client checking idle can race your next message. Never discover a thread from the last session or send to a terminal.

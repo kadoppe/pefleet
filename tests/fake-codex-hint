@@ -1,0 +1,94 @@
+"""Private managed socket and recording CLI for the one-shot hint."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+program, state, mode = sys.argv[1:]
+owner = os.environ["CODEX_THREAD_ID"]
+helper = Path(__file__).resolve().parents[1] / "claude-plugin/skills/operate/scripts/codex_hint.py"
+assert helper.is_file()
+
+
+def serve(server):
+    conn, _ = server.accept()
+    with conn, conn.makefile("rb") as stream:
+        conn.settimeout(10)
+        headers = {}
+        assert stream.readline().startswith(b"GET ")
+        while True:
+            line = stream.readline()
+            if line == b"\r\n":
+                break
+            key, value = line.split(b":", 1)
+            headers[key.lower()] = value.strip()
+        key = headers[b"sec-websocket-key"] + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                     b"Connection: Upgrade\r\nSec-WebSocket-Accept: " +
+                     base64.b64encode(hashlib.sha1(key).digest()) + b"\r\n\r\n")
+        reads = 0
+        while True:
+            frame = stream.read(2)
+            if not frame or frame[0] == 136:
+                return
+            assert frame[0] == 129 and frame[1] & 128
+            size = frame[1] & 127
+            if size == 126:
+                size = int.from_bytes(stream.read(2), "big")
+            mask = stream.read(4)
+            request = json.loads(bytes(c ^ mask[i % 4] for i, c in enumerate(stream.read(size))))
+            method = request["method"]
+            if method == "initialize":
+                result = {"userAgent": "stand-in"}
+            elif method == "initialized":
+                continue
+            elif method == "thread/loaded/list":
+                result = {"data": [] if mode == "unloaded" else [owner], "nextCursor": None}
+            else:
+                assert method == "thread/read"
+                assert request["params"] == {"threadId": owner, "includeTurns": False}
+                reads += 1
+                if reads == 3 and mode == "late_disconnect":
+                    return
+                if reads == 2:
+                    if mode == "disconnect":
+                        return
+                    if mode == "off":
+                        subprocess.check_call([program, "monitor", "off"], stdout=subprocess.DEVNULL)
+                result = {"thread": {"id": "wrong" if mode == "wrong" else owner,
+                                     "cwd": "/" if mode == "cwd" else os.getcwd(),
+                                     "status": {"type": "active" if mode == "busy" or reads == 1
+                                                else "idle"}}}
+            data = json.dumps({"id": request["id"], "result": result}).encode()
+            frame = (b"\x81~" + len(data).to_bytes(2, "big") + data if len(data) >= 126
+                     else bytes([129, len(data)]) + data)
+            if method == "thread/read" and reads == 1:
+                event = json.dumps({"method": "turn/completed", "params": {"threadId": owner}})
+                frame += bytes([129, len(event)]) + event.encode()
+            conn.sendall(frame)
+
+
+with tempfile.TemporaryDirectory() as home, socket.socket(socket.AF_UNIX) as server:
+    os.environ["CODEX_HOME"] = home
+    folder = Path(home) / "app-server-control"
+    folder.mkdir(mode=0o700)
+    path = Path(home) / "s"
+    server.bind(str(path))
+    path.chmod(0o600)
+    (folder / "app-server-control.sock").symlink_to(path)
+    server.listen()
+    thread = threading.Thread(target=serve, args=(server,), daemon=True)
+    if mode not in ("consent", "invalid", "disabled"):
+        thread.start()
+    args = [sys.executable, "-IB", str(helper), program, state, str(Path.cwd() / "codex"),
+            "not-a-uuid" if mode == "invalid" else owner]
+    if mode != "consent":
+        args.append("--allow-paid-notice")
+    result = subprocess.run(args, timeout=15)
+    sys.exit(result.returncode)
