@@ -48,7 +48,11 @@ pub fn admitted(settings: &Settings, url: &str, id: &str) -> Result<Admitted, Fa
 
 /// What the check says about an issue whose text may be used. A missing answer stops nobody, because the check is there to
 /// help whoever writes the goal, and not to keep anybody out.
-fn remark(settings: &Settings, issue: &Issue, id: &str) -> Result<Option<String>, Failure> {
+pub(crate) fn remark(
+    settings: &Settings,
+    issue: &Issue,
+    id: &str,
+) -> Result<Option<String>, Failure> {
     let (answer, message) = issue_check::look(settings, issue)?;
     let name = settings.issue_check.as_deref().unwrap_or_default();
     // Somebody else can have written the check, and it can repeat what strangers wrote.

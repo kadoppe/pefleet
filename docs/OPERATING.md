@@ -598,6 +598,12 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
 
+#### Private mention questions
+
+The [Slack listener](ISSUES.md#direct-slack-mentions) reads its own program answers even without a daemon.
+Use an interactive personal inbox. Printed output omits these cards. A yes can authorize a checked issue
+or just a draft as shown. Check the closed report. A saved answer alone does not show that the listener ran.
+
 #### Writing a card
 
 A named question or a park card can include one `until` line (also a string in JSON). Omitting it warns the writer and keeps the question visible. Explicitly write `until: only the person can end this` for a decision with no outside condition. Gate cards use their gate's rules.

@@ -15,6 +15,9 @@ use std::path::PathBuf;
 
 mod follow_up;
 mod names;
+pub(super) fn brief(issue: &Issue, id: &str) -> Result<String, Problem> {
+    names::request(issue, &names::title(&issue.title), id)
+}
 pub(super) mod next;
 mod report;
 pub(super) mod sync;

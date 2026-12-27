@@ -176,3 +176,13 @@ fn the_program_says_its_version_and_refuses_an_unknown_name() {
     by_hand.env("PEFLEET_GOAL_STATE", "");
     Said::of(&mut by_hand).answers(1, "PEFLEET_GOAL_STATE is not set");
 }
+
+#[test]
+fn mentions_status_does_not_need_an_installation_or_a_secret() {
+    let place = Temp::new();
+    let mut c = command(root().join("extensions/slack/mentions"));
+    c.env("PEFLEET_PROGRAM", program())
+        .env("PEFLEET_SANDBOX", place.join("."))
+        .arg("status");
+    Said::of(&mut c).answers(0, "disabled");
+}

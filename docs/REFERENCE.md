@@ -11,6 +11,7 @@
 | `issues --planned --url URL [--json]` | Match one issue against the full selection and existing goals. [Linear preview](ISSUES.md#preview-linear-issues) uses `tracker/linear` and `PEFLEET_LINEAR_KEY_FILE` (empty by default). It cannot start work |
 | `issues --planned --next URL --json` | Read a [private snapshot](ISSUES.md#continue-one-planned-issue) for one taken issue. Includes policy and goal prompts |
 | `card --planned URL FILE` | Record a [finding or proposal](ISSUES.md#record-the-result-of-inspection) for one taken issue. No goal is added |
+| `add --from-card NAME` | Private [mention intake](ISSUES.md#direct-slack-mentions) program exchange. One JSON request on stdin. The program must confirm a fresh checked issue after ready. No manual approval or publication through this command |
 | `add --planned-next FILE --from URL --again --fits REASON` | Authorize [one more outcome](ISSUES.md#continue-one-planned-issue) from that snapshot. Requires enabled intake and a running daemon |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](WORKTREES.md#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |

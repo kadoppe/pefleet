@@ -177,6 +177,13 @@ one in a test also runs the example, and wants the same answer. So if one of the
 To change an extension, change its file there, and for another setting or program that it needs, also the table in `main.rs` and
 the small file. A test compares the two.
 
+The standalone extension `slack.rs` owns its private configuration, the listener and its lifecycle.
+In `slack/`, `rules.rs` reduces provider facts, `local.rs` protects its files, `transport.rs` uses
+the embedded Node.js clients through `run.rs`, and `reconcile.rs` compares evidence and decisions.
+The command `commands/add/from_card.rs` knows only private program questions and tracker facts.
+It uses the existing card store, trust rules, Planned issue brief and checked add. A private pipe
+confirms fresh evidence before locking. The queue lock precedes a nonblocking cards lock through the write.
+
 ## What a program checks
 
 CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists.rs` are in `crates/pefleet/tests/parts/`.

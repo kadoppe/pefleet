@@ -31,6 +31,7 @@ Usage: pefleet <command> [arguments]
                                                  policy.md in the directory that check prints
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
+  add --from-card NAME     exchange a private intake question with its program (JSON on stdin)
   add --planned-next FILE --from URL --again --fits REASON
                            add one reviewed slice from a taken Planned issue. See Goals from issues
   adopt <id> <prompt> --branch NAME --at STEP [...]

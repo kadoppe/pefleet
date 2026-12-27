@@ -350,6 +350,13 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     };
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
     let is_of_agent = engine.is_of_agent();
+    let private = screen::has_terminal() && !is_of_agent;
+    let visible_entries = move |mut view: Value| {
+        if !private && let Some(entries) = view["entries"].as_array_mut() {
+            entries.retain(|entry| entry["card"]["private_intake"] != true);
+        }
+        view
+    };
     let sandbox = engine.settings.sandbox().cloned();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
@@ -399,7 +406,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         eyes.push(inbox_view::Eye {
             name,
             home,
-            look: Box::new(move || watcher.look()),
+            look: Box::new(move || visible_entries(watcher.look())),
         });
     }
     // The extra watcher includes every card outside the known homes.
@@ -409,7 +416,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         eyes.push(inbox_view::Eye {
             name: String::new(),
             home: String::new(),
-            look: Box::new(move || inbox::others(&all, &homes)),
+            look: Box::new(move || visible_entries(inbox::others(&all, &homes))),
         });
     }
     if screen::has_terminal() {

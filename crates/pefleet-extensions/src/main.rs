@@ -20,6 +20,7 @@ mod linear;
 mod private_history;
 mod review;
 mod run;
+mod slack;
 mod split;
 mod state;
 mod suite;
@@ -239,6 +240,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: &[],
         run: tuicr::run,
+    },
+    Extension {
+        name: "slack/mentions",
+        needs: &["node"],
+        changes: Some("asks privately and adds a checked issue only after approval"),
+        settings: &[],
+        run: slack::run,
     },
     Extension {
         name: "split/check",
