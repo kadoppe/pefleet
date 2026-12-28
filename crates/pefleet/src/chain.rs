@@ -567,16 +567,21 @@ impl Engine {
         let dir = goal.text("workdir").or_else(|| goal.text("cwd"));
         let arrival = || dir.and_then(|dir| harness.arrival(Path::new(dir), Some(&mark), since));
         let mut recorded = || arrival().unwrap_or(drivers::Arrival::Nothing);
-        let record = match arrival() {
-            Some(_) => Evidence::Record(&mut recorded),
-            None => Evidence::Status(dir.and_then(|dir| {
-                harness.confirmation(
-                    Path::new(dir),
-                    facts::session(&*harness, goal).as_deref(),
-                    Some(&mark),
-                    &prompt,
-                )
-            })),
+        let authoritative = arrival().is_some();
+        let session = if authoritative {
+            None
+        } else {
+            facts::session(&*harness, goal)
+        };
+        let mut snapshot = || {
+            dir.and_then(|dir| {
+                harness.confirmation(Path::new(dir), session.as_deref(), Some(&mark), &prompt)
+            })
+        };
+        let record = if authoritative {
+            Evidence::Record(&mut recorded)
+        } else {
+            Evidence::BeforeSend(&mut snapshot)
         };
         let mut still_running =
             || !settings.stopped() && self.store.read().is_ok_and(|q| current(&q));
@@ -671,18 +676,21 @@ impl Engine {
         let since = now();
         let mut ask_record =
             || facts::arrival(&*harness, goal, &prompt, since).unwrap_or(drivers::Arrival::Nothing);
-        let record = match facts::arrival(&*harness, goal, &prompt, since) {
-            Some(_) if session.is_none() => Evidence::Record(&mut ask_record),
-            _ => Evidence::Status(goal.text("workdir").or_else(|| goal.text("cwd")).and_then(
-                |dir| {
+        let mut snapshot = || {
+            goal.text("workdir")
+                .or_else(|| goal.text("cwd"))
+                .and_then(|dir| {
                     harness.confirmation(
                         Path::new(dir),
                         session.as_deref(),
                         facts::request_mark(goal, &prompt).as_deref(),
                         &prompt,
                     )
-                },
-            )),
+                })
+        };
+        let record = match facts::arrival(&*harness, goal, &prompt, since) {
+            Some(_) if session.is_none() => Evidence::Record(&mut ask_record),
+            _ => Evidence::BeforeSend(&mut snapshot),
         };
         let delivery = deliver_to(
             &*terminal,

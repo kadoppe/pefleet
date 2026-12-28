@@ -268,9 +268,13 @@ pub fn deliver(
     )
 }
 
+type Receipt<'a> = Box<dyn FnMut() -> bool + 'a>;
+
 pub enum Evidence<'a> {
+    /// Wait until the initial terminal and queue checks have finished to take the snapshot.
+    BeforeSend(&'a mut dyn FnMut() -> Option<Receipt<'a>>),
     /// Status is sufficient. An optional receipt can also confirm, never disprove delivery.
-    Status(Option<Box<dyn FnMut() -> bool + 'a>>),
+    Status(Option<Receipt<'a>>),
     /// Status may change during startup even when the agent lost the text.
     Record(&'a mut dyn FnMut() -> Arrival),
 }
@@ -286,7 +290,7 @@ impl Evidence<'_> {
     fn arrival(&mut self) -> Option<Arrival> {
         match self {
             Self::Record(read) => Some(read()),
-            Self::Status(_) => self.confirmed().then_some(Arrival::Arrived),
+            _ => self.confirmed().then_some(Arrival::Arrived),
         }
     }
 }
@@ -370,7 +374,7 @@ fn attempts(
 ) -> Delivery {
     let mut silent = 0;
     let mut typed = false;
-    let mut retry_accepted = false;
+    let mut pending_warning = None;
     let mut sends = 0;
     // Did the record say that the text is not there? Otherwise the status was the sign.
     let mut by_record = false;
@@ -378,19 +382,22 @@ fn attempts(
         if let Request::Ordinary(go_on) = &mut request
             && !go_on()
         {
+            if let Some(warning) = pending_warning {
+                tell(warning);
+            }
             return Delivery::Overtaken;
         }
-        let sent = send_once(
-            terminal,
-            worker,
-            text,
-            pace,
-            record,
-            &mut request,
-            retry_accepted,
-        );
+        let presence = terminal.state(worker);
+        // During this lookup the first send may have reached the transcript,
+        // even if the terminal has stopped answering.
+        if let Some(warning) = pending_warning.take() {
+            if record.confirmed() {
+                return Delivery::Arrived { sends: 1 };
+            }
+            tell(warning);
+        }
+        let sent = send_once(terminal, worker, text, pace, record, &mut request, presence);
         match sent {
-            Sent::PreviousArrived => return Delivery::Arrived { sends: attempt - 1 },
             Sent::Overtaken => return Delivery::Overtaken,
             Sent::Arrived { alone } => {
                 if !alone {
@@ -414,14 +421,21 @@ fn attempts(
                 tell(Fact::Log(Level::Warn, text));
             }
             Sent::NoSign { again, recorded } => {
-                retry_accepted = matches!(again, Retry::Accepted);
                 typed = true;
                 sends += 1;
                 by_record |= recorded;
-                tell(Fact::Log(
+                let warning = Fact::Log(
                     Level::Warn,
                     format!("cannot confirm that the prompt arrived (attempt {attempt})"),
-                ));
+                );
+                if attempt == 1
+                    && matches!(again, Retry::Accepted)
+                    && matches!(record, Evidence::Status(Some(_)))
+                {
+                    pending_warning = Some(warning);
+                } else {
+                    tell(warning);
+                }
                 if matches!(again, Retry::Never) {
                     return match by_record {
                         true => Delivery::NotRecorded { sends },
@@ -445,7 +459,6 @@ enum Retry {
 }
 
 enum Sent {
-    PreviousArrived,
     Overtaken,
     Arrived {
         /// Was there no other text with it, as far as anybody knows?
@@ -475,9 +488,9 @@ fn send_once(
     pace: &Pace,
     record: &mut Evidence,
     request: &mut Request,
-    retry: bool,
+    presence: Presence,
 ) -> Sent {
-    let before = match terminal.state(worker) {
+    let before = match presence {
         Presence::Gone => return Sent::NotInFront,
         Presence::NoAnswer => return Sent::Silent,
         Presence::Alive {
@@ -492,8 +505,8 @@ fn send_once(
         return Sent::Overtaken;
     }
     let addition = matches!(request, Request::Addition(_));
-    if retry && record.confirmed() {
-        return Sent::PreviousArrived;
+    if let Evidence::BeforeSend(snapshot) = record {
+        *record = Evidence::Status(snapshot());
     }
     let by_record = matches!(record, Evidence::Record(_));
     let again = match terminal.send(worker, text) {
