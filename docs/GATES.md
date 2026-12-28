@@ -318,7 +318,9 @@ Keep `pefleet inbox` visible, or run `pefleet review ID --wait` beside a browser
 
 After you finish the whole change without comments, look for **y compares** in REVIEW at a gate requiring review. This also works if you started with `pefleet review ID`. Press `y` to see the old and new ranges, the files changed on the base and any differences in the goal's changes. Scroll with `j` and `k`. When the changes match, Enter finishes a separate review of the new commit in `inbox`. Esc cancels. You still have to approve the new commit separately. A card about old work still needs attention.
 
-This takes a direct merge of the local target into the reviewed commit. For each path changed by the goal, both sides must match in contents and mode. Even an edit elsewhere in the same file can require another look. Changes in other files on the base can still affect behavior. If anything differs or cannot be verified, use `r` to review the current work. This includes a remote merge that the local target cannot yet confirm. The comparison needs a new review record from pefleet using the default base, with no split, open reviews, pending comments or active errand. A script that writes verdicts independently supplies no such record.
+This takes a direct merge of the local target into the reviewed commit. For each path changed by the goal, both sides must match in contents and mode. Even an edit elsewhere in the same file can require another look. Changes in other files on the base can still affect behavior. If anything differs or cannot be verified, use `r` to review the current work. This includes a remote merge that the local target cannot yet confirm.
+
+The comparison needs a new whole review from pefleet using the default base, with no open reviews, pending answers, outstanding comments or active errand. `split/parts` must report no parts left to review. A script that writes verdicts independently supplies no review record. A verdict without a commit cannot use a comparison to open the gate.
 
 ### crit
 

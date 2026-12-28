@@ -7,8 +7,8 @@ use pefleet_kernel::Goal;
 use serde_json::{Value, json};
 
 use super::{
-    Ended, How, Record, Review, Subject, lock_reviews, next_directory, number_of, of_stop, parts,
-    with_comments,
+    Ended, How, Record, Review, Subject, listed_parts, lock_reviews, next_directory, number_of,
+    of_stop, with_comments,
 };
 use crate::drivers::git::{Repo, is_full};
 use crate::engine::now;
@@ -132,7 +132,10 @@ pub fn compare(
     {
         return Err(CHANGED.into());
     }
-    if !parts(settings, goal)?.is_empty() {
+    // A whole review needs no part evidence, but a shortcut must not hide an open part.
+    let helper = files::find(settings, "extensions", super::REVIEW_PARTS)
+        .ok_or("Cannot check for open parts. Review the whole change with r.")?;
+    if !listed_parts(settings, goal, helper)?.is_empty() {
         return Err("Review the split goal with r.".into());
     }
     let last = &all.last().ok_or(CHANGED)?.record;

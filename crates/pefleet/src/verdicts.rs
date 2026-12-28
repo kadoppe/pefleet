@@ -164,10 +164,15 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         // Only if the kernel asks for it, because this takes git, and perhaps a helper.
         let asked = decide(&queue, &event, &engine.settings.kernel, now()).err();
         if asked.is_some_and(|refusal| refusal.kind == Kind::Need(Need::Reviews))
-            && let Event::Approve { goal, reviews, .. } = &mut event
+            && let Event::Approve {
+                goal,
+                reviews,
+                stop,
+                ..
+            } = &mut event
             && let Some(goal) = queue.goal(goal)
         {
-            let known = reviews::known(&engine.settings, goal);
+            let known = reviews::for_revision(&engine.settings, goal, names_commit(stop.as_ref()));
             if known.change == Change::Silent {
                 engine.log(&format!(
                     "WARN the verdict {name} has to wait: git does not answer"

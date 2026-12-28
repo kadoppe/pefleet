@@ -1613,10 +1613,47 @@ fn moved_review_requires_the_local_target_and_compares_file_modes() {
         press(&mut view, "y");
         view.wait_until_it_shows("Cannot verify a direct merge");
         s.git(&format!("reset -q --hard {}", target.trim()));
+        s.extension("split/parts", "exit 1\n");
+        press(&mut view, "y");
+        view.wait_until_it_shows("split/parts does not say");
+        s.extension("split/parts", "exit 0\n");
         press(&mut view, "y");
         view.wait_until_it_shows("Changed: work.txt");
         press(&mut view, "\r");
         s.refused("approve a");
         assert_eq!(records(s).len(), 1);
+    });
+}
+
+#[test]
+fn moved_review_cannot_supply_the_commit_missing_from_a_verdict() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        finish(s, &tip(s), "0\n");
+        s.run("review a --wait");
+        let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
+        let approve = json!({"goal":"a","gate":"look","since":gate["since"],"verdict":"approve","source":"other"});
+        let dir = s.home().join("verdicts");
+        fs::create_dir_all(&dir).unwrap();
+        merge_base_into_review(s, false);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y compares");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Finish review");
+        write(&dir.join("other.json"), &approve.to_string());
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Nothing recorded");
+        assert_eq!(records(s).len(), 1);
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Finish review");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Approve it? y");
+        write(&dir.join("later.json"), &approve.to_string());
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
     });
 }

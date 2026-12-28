@@ -317,6 +317,10 @@ pub fn parts(settings: &Settings, goal: &Goal) -> Result<Vec<Subject>, String> {
     let Some(path) = files::find(settings, "extensions", REVIEW_PARTS) else {
         return Ok(Vec::new());
     };
+    listed_parts(settings, goal, path)
+}
+
+fn listed_parts(settings: &Settings, goal: &Goal, path: PathBuf) -> Result<Vec<Subject>, String> {
     let scratch = Scratch::new("parts")?;
     let places = Places {
         state: files::goal_state_path(settings, goal.id())?,
@@ -332,7 +336,7 @@ pub fn parts(settings: &Settings, goal: &Goal) -> Result<Vec<Subject>, String> {
         End::TimedOut => return Err(failed("it takes too long")),
         _ => return Err(failed(&extension::last_words(&extension::read(&err)))),
     }
-    let said = extension::read(&out);
+    let said = fs::read_to_string(&out).map_err(|e| failed(&e.to_string()))?;
     let all = Deserializer::from_str(&said).into_iter::<Value>();
     all.map(|part| {
         let part = part.map_err(|_| failed("it is no JSON"))?;
@@ -599,6 +603,12 @@ pub fn has_finished(settings: &Settings, goal: &Goal) -> bool {
 
 /// What is known about the reviews at the present stop of a goal, for the kernel, which judges it
 pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
+    for_revision(settings, goal, true)
+}
+
+/// A comparison is evidence for a decision about that revision only. A verdict
+/// without a revision may have been written even before the merge.
+pub fn for_revision(settings: &Settings, goal: &Goal, bound: bool) -> Reviews {
     let mut known = Reviews {
         change: Change::Some,
         has_tool: !settings.review_tool().is_empty(),
@@ -629,7 +639,10 @@ pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
         gate: &gate,
         since,
     };
-    let all = of_stop(settings, at);
+    let mut all = of_stop(settings, at);
+    if !bound {
+        all.retain(|review| review.record.compared_with.is_none());
+    }
     let commented = with_comments(&all);
     let finished = |review: &Review| Finished {
         tool: review.record.tool.clone(),

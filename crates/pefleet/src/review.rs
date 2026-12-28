@@ -196,6 +196,9 @@ pub fn compare(places: &Places, entry: &Value, seen: &Value) -> Result<Option<Va
         crate::verdicts::Files::of(&settings.verdicts)
             .waiting(at)
             .is_some()
+            || crate::verdicts::pending(&settings.verdicts)
+                .iter()
+                .any(|(id, stop)| id == at.goal && stop.gate == at.gate && stop.since == at.since)
     };
     if stop["gate"] != found.gate || stop["since"] != found.since || pending() {
         return Err("The gate changed or already has an answer.".into());
