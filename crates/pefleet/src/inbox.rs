@@ -297,7 +297,7 @@ impl Watcher {
                     .pages
                     .scan(settings, queue, &self.cards, &own, |goal, card| {
                         self.works.known.get(goal.id()).is_some_and(|(key, work)| {
-                            key == &id(card)
+                            key.stop == id(card)
                                 && work.tip.as_ref().is_some_and(|tip| {
                                     card.fit(Some(goal), Some(tip), Some(&work.files)) == Fit::Now
                                 })
