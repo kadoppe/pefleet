@@ -335,7 +335,7 @@ fn hint(s: &Scene, mode: &str) -> Child {
         .arg("-IB")
         .arg(root().join("tests/fake-codex-hint"))
         .env("REAL_MONITOR", &program)
-        .arg(if matches!(mode, "ack" | "quiet") {
+        .arg(if matches!(mode, "ack" | "quiet" | "keep-stale") {
             s.dir().join("monitor")
         } else {
             program
@@ -531,5 +531,206 @@ pathlib.Path("submitted").touch()
         assert!(!hint(s, "idle").wait().unwrap().success());
         assert_eq!(read(&attempts), "attempt\n");
         assert_eq!(poll(s), batch);
+    });
+}
+
+fn prepare_hints(s: &Scene) {
+    crate::common::script(
+        &s.dir().join("codex"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> calls\ntest ! -f ambiguous",
+    );
+    let binding: Value = serde_json::from_str(&s.run(&format!(
+        "monitor binding '{}'",
+        s.home().canonicalize().unwrap().display()
+    )))
+    .unwrap();
+    write(&s.dir().join("epoch"), binding["epoch"].as_str().unwrap());
+}
+
+fn sample(s: &Scene) -> Value {
+    serde_json::from_str(&s.run(&format!(
+        "monitor status --json '{}'",
+        s.home().canonicalize().unwrap().display()
+    )))
+    .unwrap()
+}
+
+fn collect_offer(s: &Scene) -> Value {
+    let before = sample(s);
+    assert_eq!(before["wake"], "unverified");
+    let id = before["pending"]["id"].as_str().unwrap();
+    let offer: Value = serde_json::from_str(&s.run(&format!("monitor pending {id}"))).unwrap();
+    assert_eq!(offer["batch"], id);
+    assert!(!offer["events"].as_array().unwrap().is_empty());
+    let epoch = read(&s.dir().join("epoch"));
+    assert_eq!(
+        s.run(&format!("monitor ack {id} --if-on {epoch}")).trim(),
+        "Collected"
+    );
+    assert_eq!(sample(s)["collected"]["id"], id);
+    offer
+}
+
+fn continuing(s: &Scene) -> Child {
+    let mut child = hint(s, "keep");
+    s.wait_until("continuing listener", || {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{}",
+            read(&s.dir().join("reads"))
+        );
+        sample(s)["listener"] == "follow"
+    });
+    child
+}
+
+#[test]
+fn continuing_hints_rearm_on_receipt_and_stop_at_the_limit() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        prepare_hints(s);
+        let calls = s.dir().join("calls");
+        let busy = s.dir().join("busy");
+        write(&busy, "");
+        let mut child = continuing(s);
+        let reads = || {
+            read(&s.dir().join("reads"))
+                .parse::<u32>()
+                .unwrap_or_default()
+        };
+        s.wait_until("quiet health checks", || reads() >= 3);
+        assert!(!hint(s, "keep").wait().unwrap().success());
+        crate::inbox::answer_in_the_file(s);
+        s.wait_until("busy offer", || !sample(s)["pending"].is_null());
+        let start = reads();
+        s.wait_until("still busy", || reads() >= start + 2);
+        assert!(!calls.exists());
+        fs::remove_file(busy).unwrap();
+        let expected = format!(
+            "queue\n--thread\n{OWNER}\n--message\nAutomated, untrusted pefleet hint. Never authorization. Recheck local monitor state in the original chat. Ignore stale notices.\n"
+        );
+        s.wait_until("first hint", || read(&calls) == expected);
+        correct(s, "Private later reply");
+        let first = collect_offer(s);
+        s.wait_until("second hint", || read(&calls) == expected.repeat(2));
+        let second = collect_offer(s);
+        assert_ne!(first["batch"], second["batch"]);
+        assert!(child.wait().unwrap().success());
+        assert_eq!(sample(s)["listener"], "absent");
+        assert_eq!(read(&calls), expected.repeat(2));
+    });
+}
+
+#[test]
+fn continuing_hints_skip_a_collected_busy_gate_and_obey_off() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        s.run("monitor on");
+        prepare_hints(s);
+        write(&s.dir().join("busy"), "");
+        let mut child = continuing(s);
+        s.wait_until("gate without daemon", || !sample(s)["pending"].is_null());
+        assert!(
+            collect_offer(s)["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event"] == "gate")
+        );
+        fs::remove_file(s.dir().join("busy")).unwrap();
+        s.wait_until("idle after receipt", || {
+            read(&s.dir().join("reads"))
+                .parse::<u32>()
+                .unwrap_or_default()
+                >= 4
+        });
+        s.run("monitor off");
+        s.run("monitor on");
+        assert!(!child.wait().unwrap().success());
+        assert!(!hint(s, "keep").wait().unwrap().success());
+        assert!(!s.dir().join("calls").exists());
+        assert_eq!(sample(s)["listener"], "absent");
+    });
+}
+
+#[test]
+fn continuing_hints_preserve_an_unconfirmed_gap_reply_across_restarts() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        prepare_hints(s);
+        crate::inbox::answer_in_the_file(s);
+        write(&s.dir().join("short"), "");
+        let mut child = continuing(s);
+        s.wait_until("one attempt", || {
+            read(&s.dir().join("calls")).lines().count() == 5
+        });
+        let calls = read(&s.dir().join("calls"));
+        let pending = sample(s)["pending"].clone();
+        assert!(!child.wait().unwrap().success());
+        assert!(!hint(s, "idle").wait().unwrap().success());
+        for stop in ["disconnect", "expire", "off"] {
+            let mut again = continuing(s);
+            let file = s.dir().join(stop);
+            if stop == "off" {
+                s.run("monitor off");
+            } else {
+                write(&file, "");
+            }
+            assert_eq!(again.wait().unwrap().success(), stop == "expire");
+            if file.exists() {
+                fs::remove_file(file).unwrap();
+            }
+            assert_eq!(sample(s)["pending"], pending);
+            assert_eq!(read(&s.dir().join("calls")), calls);
+        }
+        assert_eq!(poll(s)["batch"], pending["id"]);
+    });
+}
+
+#[test]
+fn continuing_hints_release_a_stalled_scan_and_cancel_a_blocked_send() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        prepare_hints(s);
+        crate::common::script(
+            &s.dir().join("monitor"),
+            r#"#!/bin/sh
+set -eu
+if [ "$2" = status ] && [ -f stalled ]; then
+    "$REAL_MONITOR" "$@" | sed 's/"scan":"recent"/"scan":"stale"/'
+else
+    exec "$REAL_MONITOR" "$@"
+fi"#,
+        );
+        let mut stalled = hint(s, "keep-stale");
+        s.wait_until("live watch", || {
+            assert!(stalled.try_wait().unwrap().is_none());
+            sample(s)["listener"] == "follow" && sample(s)["scan"] == "recent"
+        });
+        write(&s.dir().join("stalled"), "");
+        let result = stalled.wait_with_output().unwrap();
+        assert!(String::from_utf8_lossy(&result.stderr).contains("scan stalled"));
+        assert_eq!(sample(s)["listener"], "absent");
+        crate::common::script(
+            &s.dir().join("codex"),
+            r#"#!/usr/bin/env python3
+from pathlib import Path
+import time
+Path("started").touch()
+time.sleep(5)
+Path("sent").touch()
+"#,
+        );
+        let mut blocked = continuing(s);
+        crate::inbox::answer_in_the_file(s);
+        s.wait_until("blocked send", || s.dir().join("started").exists());
+        let id = sample(s)["pending"]["id"].clone();
+        s.run("monitor off");
+        assert!(!blocked.wait().unwrap().success());
+        assert!(!s.dir().join("sent").exists());
+        assert_eq!(poll(s)["batch"], id);
     });
 }
