@@ -552,8 +552,7 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             && reply["taken_at"].is_null()
             && matches!(reading, Reading::Open(_, false))
             && value["fit"] != "changed"
-            && entry.is_for_pefleet()
-            && !entry.is_parked()
+            && value["verdict"]["can_receive"] == true
             && entry.offers("yes")
         {
             pages.put(2, "For gate approval, use y on this entry.", MID);

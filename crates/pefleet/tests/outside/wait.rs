@@ -866,7 +866,9 @@ fn codex_recovers_a_reply_between_turns_without_a_daemon_at_the_gate() {
         view.wait_until_it_shows("To the agent, about");
         send_later(&mut view, "Why so?");
         send_later(&mut view, "\r");
-        view.wait_until_it_shows("Not read yet.");
+        let shown = view.wait_until_it_shows("Not read yet.");
+        assert!(shown.contains("No listener"), "{shown}");
+        assert!(!shown.contains("For gate approval, use y"), "{shown}");
         s.set("CODEX_THREAD_ID", "operator");
         let status = s.run("monitor status");
         assert!(status.contains("Daemon: stopped") && status.contains("no offered batch"));

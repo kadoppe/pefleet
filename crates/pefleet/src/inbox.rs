@@ -830,6 +830,9 @@ fn add_verdict(
     entry["verdict"] = json!({
         "home": gates.home,
         "gate": gate,
+        // The key stays available to explain a refusal. Only recommend
+        // it when a daemon can receive the verdict and no errand blocks it.
+        "can_receive": gates.has_daemon && !goal.has_errand(),
         "asks": asks,
         "since": since,
         "next": goal.step(goal.step_idx() + 1).map(|step| step.name()),

@@ -585,6 +585,7 @@ fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
             assert_eq!(wait.ends(), Some(0));
             let first: Value = serde_json::from_str(lines(&read(&output)).next().unwrap()).unwrap();
             assert_eq!(first["events"][0]["event"], "answer");
+            assert_eq!(first["events"][0]["goal"], "search");
             let start = cycle * 2;
             s.set("CODEX_THREAD_ID", OWNER);
             for i in start..start + 2 {
@@ -609,8 +610,12 @@ fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
             assert!(take("--goal search")["taken_at"].is_number());
             ack(s, &first);
             let rest = poll(s);
-            assert_eq!(rest["events"].as_array().unwrap().len(), 2);
+            let events = rest["events"].as_array().unwrap();
+            assert_eq!(events.len(), 2);
             for i in start..start + 2 {
+                let prefix = format!("private{i} has an answer.");
+                assert!(events.iter().any(|event| event["event"] == "answer"
+                    && event["text"].as_str().unwrap().starts_with(&prefix)));
                 let answer = take(&format!("private{i}"));
                 assert_eq!(answer["text"], "Secret answer");
                 assert!(answer["taken_at"].is_null());
