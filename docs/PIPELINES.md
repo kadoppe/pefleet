@@ -235,7 +235,11 @@ A cleanup that adds 300 lines and deletes 560 counts as 300 by default. To hear 
 
 After `split/check`, the worker gets all oversized branches in one request. If any still exceed the limit on the second try, pefleet records one warning and goes on. For `quick-pr`, use the same check on `impl`.
 
-Without a split, the check compares the local goal branch with the commit where the goal started. This leaves out earlier work on an existing pull request. With a split, it does the same for the first part and compares each later branch with the earlier part it builds on. Git counts from the common ancestor. Changes merged from the target after the goal started can therefore count too. Binary files contribute no lines.
+The check starts where the local branch and the goal's starting commit last shared history. This leaves out earlier work on a pull request taken over with `--pr`. For a part built on an earlier part, that earlier branch takes the place of the starting commit. Binary files contribute no lines.
+
+Before landing, you can merge the target into the goal or any part without adding its changes to the count. The check looks at the local target and the remote-tracking branches you have fetched, even when the local branch is behind. For a split it also follows each part back to its external base. Only history already in the part counts as merged. The check does not fetch. If the relevant refs are gone or their history was rewritten, imported lines can count again.
+
+When the starting work and the incoming changes have diverged, the check uses `git merge-tree --write-tree` to combine them for comparison. This leaves the checkout and index alone. In a conflict it uses `-Xours` to keep the inherited lines in the comparison, so edits to resolve it count. If Git lacks a required option, conflicts remain, or several merged targets have diverged with no single newest one, the check reports that it is broken.
 
 Set these in `pefleet.conf`:
 

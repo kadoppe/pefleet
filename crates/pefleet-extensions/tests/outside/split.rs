@@ -634,6 +634,109 @@ fn split_parts_without_an_answer_of_git() {
 const SIZE: &str = "split/size";
 
 #[test]
+fn size_counts_only_the_merged_remote_history_as_inherited() {
+    let mut g = goal_with_work();
+    g.set.push(("PEFLEET_PR_LINES", "0".into()));
+    g.git(&["remote", "add", "upstream", "."]);
+    g.git(&["branch", "incoming", "main"]);
+    change(&g, "incoming", "echo incoming > new");
+    let tracking = "refs/remotes/upstream/main";
+    g.git(&["update-ref", tracking, "incoming"]);
+    g.run(SIZE).answers(10, "2 added, 0 deleted");
+    g.git_in("a", &["merge", "--no-edit", tracking]);
+    change(&g, "incoming", "echo later > later");
+    g.git(&["update-ref", tracking, "incoming"]);
+    g.run(SIZE).answers(10, "2 added, 0 deleted");
+}
+
+#[test]
+fn size_keeps_each_parts_work_when_they_merge_different_target_updates() {
+    let mut g = goal_with_work();
+    g.set.push(("PEFLEET_PR_LINES", "0".into()));
+    g.set.push(("PEFLEET_GOAL_TARGET", String::new()));
+    g.git(&["branch", "release", "main"]);
+    two_segments(&g, "release");
+    let both = "pefleet/a-1: 1 added, 0 deleted, pefleet/a-2: 1 added, 0 deleted";
+    g.run(SIZE).answers(10, both);
+    change(&g, "release", "echo first > first");
+    change(&g, "pefleet/a-1", "git merge --no-edit release");
+    change(&g, "pefleet/a-2", "git merge --no-edit pefleet/a-1");
+    change(&g, "release", "echo second > second");
+    change(&g, "pefleet/a-2", "git merge --no-edit release");
+    g.run(SIZE).answers(10, both);
+    change(&g, "pefleet/a-2", "echo extra > extra");
+    g.set.push(("PEFLEET_PR_LINES", "1".into()));
+    let said = g.run(SIZE).answers(10, "pefleet/a-2: 2 added, 0 deleted");
+    assert!(!said.out.contains("pefleet/a-1"));
+}
+
+#[test]
+fn size_counts_conflict_edits_above_another_goals_work() {
+    let mut g = goal_with_work();
+    change(&g, "main", "printf 'original\\na\\nb\\nc\\nd\\n' > shared");
+    change(
+        &g,
+        "pefleet/a",
+        "git merge --no-edit main; printf 'below\\na\\nb\\nc\\nd\\n' > shared",
+    );
+    g.git(&["branch", "below", "pefleet/a"]);
+    g.set.push(("PEFLEET_GOAL_BASE", g.tip("below")));
+    g.set.push(("PEFLEET_PR_LINES", "0".into()));
+    change(&g, "pefleet/a", "echo own > own; echo goal > sub/keep.txt");
+    g.run(SIZE).answers(10, "2 added, 1 deleted");
+    // The first conflict predates the goal. The second arises from its own edit.
+    change(
+        &g,
+        "main",
+        "printf 'target\\na\\nb\\nc\\nd\\nincoming\\n' > shared; echo target > sub/keep.txt",
+    );
+    change(
+        &g,
+        "pefleet/a",
+        "git merge --no-edit main || test -f \"$(git rev-parse --git-path MERGE_HEAD)\"
+        printf 'resolved\\na\\nb\\nc\\nd\\nincoming\\n' > shared; echo resolved > sub/keep.txt",
+    );
+    let snapshot = || {
+        [
+            g.git(&["show-ref"]),
+            g.git_in("a", &["status", "--porcelain"]),
+            g.git_in("a", &["write-tree"]),
+        ]
+    };
+    let before = snapshot();
+    g.run(SIZE).answers(10, "3 added, 2 deleted");
+    assert_eq!(before, snapshot());
+    g.set.push(("PEFLEET_PR_LINES", "3".into()));
+    g.run(SIZE).answers(0, "");
+    g.set.push(("PEFLEET_PR_DELETED", "1".into()));
+    g.run(SIZE).answers(10, "3 added, 2 deleted");
+}
+
+#[test]
+fn size_reports_incomparable_merged_targets() {
+    let g = goal_with_work();
+    g.git(&["remote", "add", "upstream", "."]);
+    g.git(&["branch", "incoming", "main"]);
+    change(&g, "incoming", "echo incoming > new");
+    g.git(&["update-ref", "refs/remotes/upstream/main", "incoming"]);
+    g.commit("repo", "local");
+    g.git_in("a", &["merge", "--no-edit", "main"]);
+    g.git_in("a", &["merge", "--no-edit", "incoming"]);
+    g.run(SIZE)
+        .answers(1, "multiple merged targets for pefleet/a");
+}
+
+#[test]
+fn size_needs_a_working_merge_tree_for_divergent_history() {
+    let mut g = goal_with_work();
+    g.set.push(("PEFLEET_GOAL_BASE", g.tip("pefleet/a~1")));
+    g.commit("repo", "new");
+    g.git_in("a", &["merge", "--no-edit", "main"]);
+    git_fails_at(&mut g, "merge-tree");
+    g.run(SIZE).answers(1, "merge-tree");
+}
+
+#[test]
 fn size_counts_only_the_work_since_the_goal_started_on_an_existing_branch() {
     let mut goal = goal_with_work();
     goal.set = vec![

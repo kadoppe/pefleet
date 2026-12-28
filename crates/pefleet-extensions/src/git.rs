@@ -144,6 +144,70 @@ impl Git {
         Ok(said.succeeded().then(|| line(&said.out)))
     }
 
+    /// Pin the local branch and its fetched counterparts. A ref prefix can
+    /// also match a whole directory, so keep only exact names.
+    pub fn branch_tips(&self, branch: &str) -> Result<Vec<String>, End> {
+        let remotes = self.read(&["remote"])?;
+        let mut names = vec![format!("refs/heads/{branch}")];
+        names.extend(
+            line(&remotes)
+                .lines()
+                .map(|r| format!("refs/remotes/{r}/{branch}")),
+        );
+        let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+        args.extend(names.iter().map(String::as_str));
+        let refs = self.read(&args)?;
+        let mut tips = Vec::new();
+        for entry in line(&refs).lines() {
+            let (id, name) = entry
+                .split_once(' ')
+                .ok_or_else(|| End::Broken("cannot read git for-each-ref".into()))?;
+            if names.iter().any(|n| n == name) {
+                tips.push(id.to_owned());
+            }
+        }
+        Ok(tips)
+    }
+
+    /// Which of these commits contains all the others, if any?
+    pub fn newest(&self, commits: &[String]) -> Result<Option<String>, End> {
+        if let [only] = commits {
+            return Ok(Some(only.clone()));
+        }
+        let mut args = vec!["merge-base", "--independent"];
+        args.extend(commits.iter().map(String::as_str));
+        let newest = line(&self.read(&args)?);
+        Ok(commits.contains(&newest).then_some(newest))
+    }
+
+    /// Merge without checking anything out. Keep inherited lines in conflicting
+    /// hunks so a resolution can be counted against them. Never diff markers.
+    pub fn merged_tree(&self, inherited: &str, incoming: &str) -> Result<String, End> {
+        let mut args = vec![
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            inherited,
+            incoming,
+        ];
+        let mut result = self.ask(&args)?;
+        if result.code == Some(1) {
+            args.insert(3, "-Xours");
+            result = self.ask(&args)?;
+        }
+        let id = line(&result.out);
+        if !result.succeeded()
+            || !matches!(id.len(), 40 | 64)
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || self.tree(OsStr::new(&id))?.as_deref() != Some(&id)
+        {
+            return Err(End::Broken(format!(
+                "git merge-tree could not combine {inherited} and {incoming}. Check Git support for --write-tree and, for conflicts, -Xours, and check for unresolved conflicts."
+            )));
+        }
+        Ok(id)
+    }
+
     /// Does the history of `later` contain `earlier`?
     pub fn is_ancestor(&self, earlier: &str, later: &str) -> Result<bool, End> {
         let said = self.ask(&["merge-base", "--is-ancestor", earlier, later])?;
