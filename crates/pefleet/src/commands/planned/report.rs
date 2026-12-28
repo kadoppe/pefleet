@@ -6,6 +6,56 @@ use pefleet_kernel::cards::Text;
 const REPORT: &str = "planned-report.json";
 const SOURCE: &str = "pefleet Planned intake";
 
+/// Only first-admission previews have this evidence. Live reports record actual outcomes.
+pub(super) fn eligibility(state: &Value, checked: Vec<&str>, configured: bool) -> Value {
+    if state != "eligible" {
+        let status = if state == "blocked" {
+            "blocked"
+        } else {
+            "not_candidate"
+        };
+        return json!({"status":status, "checked":checked, "issue_check":"not_reached",
+            "deferred":[], "may_block":[]});
+    }
+    let mut deferred = Vec::new();
+    let mut blockers = Vec::new();
+    if configured {
+        deferred.push("issue_check");
+        blockers.extend(["veto", "check_unavailable"]);
+    }
+    deferred.extend(["fresh_issue", "local_recheck", "queue_add"]);
+    blockers.extend(["issue_changed_or_unverified", "local_change", "add_refused"]);
+    let check = if configured { "deferred" } else { "off" };
+    json!({"status":"provisional", "checked":checked, "issue_check":check,
+        "deferred":deferred, "may_block":blockers})
+}
+
+fn explanation(evidence: &Value) -> String {
+    let groups = items(&evidence["checked"])
+        .iter()
+        .map(|group| match group.as_str() {
+            Some("current_issue") => "current open issue",
+            Some("goal") => "proposed goal",
+            Some(name) => name,
+            None => "",
+        })
+        .collect::<Vec<_>>();
+    if groups.is_empty() {
+        return "No candidate checks passed.".into();
+    }
+    let checked = format!("Checked {}.", groups.join(", "));
+    let check = match evidence["issue_check"].as_str() {
+        Some("deferred") => {
+            "Project issue check deferred. Advice allows admission. A veto or unavailable answer blocks it."
+        }
+        Some("off") => "Project issue check off.",
+        _ => return checked,
+    };
+    format!(
+        "{checked} {check} Fresh issue and trust checks, local settings and name checks, and the final queue add can still fail."
+    )
+}
+
 pub(super) fn show(scan: &Scan, json: bool) {
     if json {
         say(&scan.header.to_string());
@@ -18,28 +68,39 @@ pub(super) fn show(scan: &Scan, json: bool) {
             "Planned preview (subject to fresh checks) {}",
             scan.header
         ));
+        if scan.header["enabled"] == false {
+            say("Planned intake is disabled in this binding.");
+        }
+        say(
+            "These results use preview settings. A running daemon may use different settings and act independently.",
+        );
+        say(
+            "Preview starts nothing and does not assess verification criteria. Added goals may wait for capacity or resources.",
+        );
         for row in &scan.rows {
-            let line = format!(
-                "{} {} {} {} {} {} {} {}",
-                text(&row["entry"]),
-                text(&row["item"]),
-                text(&row["url"]),
-                text(&row["kind"]),
-                text(&row["state"]),
-                text(&row["by"]),
-                text(&row["reason"]),
-                if row["by"].is_string() {
-                    String::new()
-                } else {
-                    text(&row["goal"])
-                }
-            );
-            let line = if let Some(follow) = row.get("follow_up") {
-                format!("{} {}", line.trim_end(), follow)
+            let evidence = &row["eligibility"];
+            let state = if evidence["status"] == "provisional" {
+                "eligible (provisional)"
             } else {
-                line
+                row["state"].as_str().unwrap_or_default()
             };
-            say(&visible(line.trim_end().as_bytes()));
+            let mut fields = ["entry", "item", "url", "kind"]
+                .map(|key| text(&row[key]))
+                .to_vec();
+            fields.push(state.to_owned());
+            for key in ["by", "reason", "goal"] {
+                if key == "goal" && row["by"].is_string() {
+                    continue;
+                }
+                if let Some(value) = row[key].as_str().filter(|v| !v.is_empty()) {
+                    fields.push(value.to_owned());
+                }
+            }
+            if let Some(follow) = row.get("follow_up") {
+                fields.push(follow.to_string());
+            }
+            let line = format!("{}  {}", fields.join(" "), explanation(evidence));
+            say(&visible(line.as_bytes()));
         }
         say(&format!(
             "{} entries, complete = {}",

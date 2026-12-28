@@ -66,6 +66,8 @@ If `pefleet help` lists `--project-sync` and the owner asks for Project updates,
 
 Only when asked for automatic intake and `pefleet help` lists `--planned`, follow “Start implementation from Planned” in ISSUES.md. Have the owner review the policy, permissions and entire backlog in `pefleet issues --planned` before enabling. Check proposed names too, since title words can appear in branches and logs. Leave the daemon start to the operator.
 
+Use “Read the Planned preview” in ISSUES.md. In its example, entry 1 (“Broken”, `x:i1`, https://x.invalid/1) lacks a greeting in `hello.txt` and leaves **Done when** empty. The disabled preview can propose `broken` before the project check runs. The shipped `issue/form` only advises. A project check can veto. If verification criteria are mandatory, keep intake off until the project enforces them.
+
 Show one table: what, the value, the reason **from this repository**, and the file it goes to. Leave out what has no such reason, and say that the default is right there. Below it, say what stays open.
 
 - **The pipeline:** the steps that a goal goes through. Here it is only about where work ends: the ones with `-pr` end in a pull request, those with `-trunk` on the local branch. Whether a goal begins with a design (`full-`) or with the code (`quick-`) is decided for each one. "Shipped pipelines and checks" in the documentation has the steps and what they need. If the person wants a warning about large pull requests, suggest `split/size` with `on_fail` set to `warn` if their version documents it. See "How much there is to review" for `PEFLEET_PR_LINES`, `PEFLEET_PR_DELETED` and `PEFLEET_PR_IGNORE`.
