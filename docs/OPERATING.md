@@ -329,6 +329,8 @@ If you remember another release check while the worker is busy, run
 `pefleet tell release "Check the archive too"`. pefleet appends the text to the goal's
 `notes.md` before sending it to the current worker. The step and its completion token stay the same.
 The worker may already be finishing. Check its answer to see whether it did the extra work.
+In Herdr and Rex, a new transcript entry for this particular addition can confirm that
+Claude Code received it, even while the worker stays busy. A queued instruction counts as received.
 If delivery is uncertain, look before sending again. A note records the request even if delivery fails.
 The daemon does not replay notes. If another `tell` is still sending to this worker, wait
 for it to finish before adding more.
@@ -605,6 +607,16 @@ A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commi
 The [Slack listener](ISSUES.md#direct-slack-mentions) reads its own program answers even without a daemon.
 Use an interactive personal inbox. Printed output omits these cards. A yes can authorize a checked issue
 or just a draft as shown. Check the closed report. A saved answer alone does not show that the listener ran.
+
+#### Checking a local login page
+
+A worker that needs you to sign in can add `--login-page URL` to `pefleet card --goal ID --park TOKEN` while running. It checks one page before saving the card. Leave out `until` or use `until: only the person can end this`. A failed check leaves the previous card alone. The worker can retry or ask for help with preparation.
+
+Choose only a public page that is safe to check repeatedly. Use `http://127.0.0.1:PORT` or `http://[::1]:PORT` with a decimal port from 1 to 65535 and at most 256 bytes for the URL. An optional path such as `/login` can have letters and digits in ASCII, hyphens and underscores in each segment. Keep secrets out of it. Names including localhost, HTTPS, queries and fragments are refused. Do not change the origin of a login to fit these rules.
+
+`pefleet inbox` and `pefleet list` check the page again while the request is current and unanswered. The open inbox reuses a sample for up to five seconds. Each check sends only HEAD with the path, Host and Connection headers, directly to the loopback address. No proxy, cookies, credentials, body or redirects. The server may log it. A response must return HTTP 200 within half a second. A page that refuses HEAD can still work in a browser. Another server may have taken the port. Check the app and account yourself before signing in. An unchecked page gives no assurance.
+
+If the page fails, copy `pefleet continue --prepare-login REF ID` from inbox for this queue. Only do this when you want the worker to prepare the app again. pefleet checks again and refuses a stale request or a page that already answers. This resumes the step with fixed instructions. If the worker is gone, the next round starts a replacement. No reply is saved. On success the worker parks again with a new card and the usual park notification tells you the page answered. Check inbox again. If preparation fails the worker should park for the blocker. A reply still leaves a goal parked. After signing in, use your usual `continue` workflow. Older cards and URLs in ordinary text trigger no checks.
 
 #### Writing a card
 

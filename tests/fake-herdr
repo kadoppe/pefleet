@@ -51,6 +51,7 @@
 #   blocked       become blocked without a declaration
 #   done-blocked  declare completion, then become blocked
 #   nodeliver     never receive the prompt (the status does not move)
+#   history-*     record the input without changing status or sequence
 # agent start behaves differently only for these:
 #   start-blocked stop at a dialog
 #   start-trust   stop at the question of Claude Code whether to trust the folder
@@ -157,6 +158,10 @@ case "${1:-} ${2:-}" in
   "agent get")
     [ ! -f "$STUB/down" ] || err server_unavailable
     key=$(resolve "$3") || err agent_not_found
+    if first_line "$STUB/finish-$key"; then
+      printf '}\n' >> "$LINE"
+      rm -f "$STUB/finish-$key"
+    fi
     read -r st seq < "$STUB/agents/$key"
     first_line "$STUB/pane/$key"; pane="$LINE"; first_line "$STUB/cwd/$key"; cwd="$LINE"
     first_line "$STUB/kind/$key" || LINE=claude; kind="${LINE##*/}"
@@ -237,6 +242,26 @@ case "${1:-} ${2:-}" in
       branch:*) git -C "$cwd" switch -q -c "${b#branch:}" ;;
     esac
     case "$b" in
+      history-*)
+        project=$(printf '%s' "$cwd" | LC_ALL=C tr -c 'a-zA-Z0-9' '-')
+        file="${STUB%/*}/projects/$project/$id.jsonl"
+        mkdir -p "${file%/*}"
+        case "$b" in
+          history-user) jq -cn --arg t "$text" '{type:"user",message:{content:$t}}' >> "$file" ;;
+          history-block) jq -cn --arg t "$text" '{type:"user",message:{content:[{type:"text",text:$t}]}}' >> "$file" ;;
+          history-queued)
+            line=$(jq -cn --arg t "$text" '{type:"attachment",attachment:{type:"queued_command",prompt:$t}}')
+            printf '%s' "${line%\}}" >> "$file"
+            echo "$file" > "$STUB/finish-$name" ;;
+          history-echo)
+            jq -cn --arg t "$text" '{type:"user",message:{content:$t}}' >> "${file%/*}/other.jsonl"
+            echo 'malformed' >> "$file"
+            jq -cn --arg t "$text" '{type:"assistant",message:{content:$t}},
+              {type:"user",message:{content:($t | sub("addition-[0-9a-f]+";"addition-old"))}},
+              {type:"user",isSidechain:true,message:{content:$t}},
+              {type:"user",message:{content:[{type:"tool_result",content:$t}]}},
+              {type:"user",message:{content:($t+" extra")}}' >> "$file" ;;
+        esac ;;
       done|make:*|commit:*|branch:*) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       human) echo "⏺ PEFLEET_NEED_HUMAN: $token please choose an approach" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       silent) bump "$name" idle 2 ;;

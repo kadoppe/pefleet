@@ -23,7 +23,7 @@ use pefleet_kernel::{
 
 use crate::beside::{Begun, Landed};
 use crate::checks::{Held, Locks};
-use crate::drivers::delivery::{Delivery, Pace, deliver_to};
+use crate::drivers::delivery::{Delivery, Evidence, Pace, deliver_to};
 use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
 use crate::engine::{Engine, Failure, Fault, Refused, Settled, Trouble, now, say};
 use crate::extension::{self, Job};
@@ -567,9 +567,21 @@ impl Engine {
         let dir = goal.text("workdir").or_else(|| goal.text("cwd"));
         let arrival = || dir.and_then(|dir| harness.arrival(Path::new(dir), Some(&mark), since));
         let mut recorded = || arrival().unwrap_or(drivers::Arrival::Nothing);
-        let record: Option<&mut dyn FnMut() -> drivers::Arrival> = match arrival() {
-            Some(_) => Some(&mut recorded),
-            None => None,
+        let authoritative = arrival().is_some();
+        let session = if authoritative {
+            None
+        } else {
+            facts::session(&*harness, goal)
+        };
+        let mut snapshot = || {
+            dir.and_then(|dir| {
+                harness.confirmation(Path::new(dir), session.as_deref(), Some(&mark), &prompt)
+            })
+        };
+        let record = if authoritative {
+            Evidence::Record(&mut recorded)
+        } else {
+            Evidence::BeforeSend(&mut snapshot)
         };
         let mut still_running =
             || !settings.stopped() && self.store.read().is_ok_and(|q| current(&q));
@@ -660,15 +672,26 @@ impl Engine {
         // at work, which may record it only after a long command. The time is from before the first attempt, so that a
         // message of the first one counts during the second.
         let harness = self.settings.harness_for(goal);
-        let is_up = facts::session(&*harness, goal).is_some();
+        let session = facts::session(&*harness, goal);
         let since = now();
         let mut ask_record =
             || facts::arrival(&*harness, goal, &prompt, since).unwrap_or(drivers::Arrival::Nothing);
-        let record: Option<&mut dyn FnMut() -> drivers::Arrival> =
-            match facts::arrival(&*harness, goal, &prompt, since) {
-                Some(_) if !is_up => Some(&mut ask_record),
-                _ => None,
-            };
+        let mut snapshot = || {
+            goal.text("workdir")
+                .or_else(|| goal.text("cwd"))
+                .and_then(|dir| {
+                    harness.confirmation(
+                        Path::new(dir),
+                        session.as_deref(),
+                        facts::request_mark(goal, &prompt).as_deref(),
+                        &prompt,
+                    )
+                })
+        };
+        let record = match facts::arrival(&*harness, goal, &prompt, since) {
+            Some(_) if session.is_none() => Evidence::Record(&mut ask_record),
+            _ => Evidence::BeforeSend(&mut snapshot),
+        };
         let delivery = deliver_to(
             &*terminal,
             &handle.worker(),

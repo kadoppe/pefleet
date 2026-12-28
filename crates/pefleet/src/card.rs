@@ -5,6 +5,7 @@
 pub(crate) mod clarification;
 use std::io::{IsTerminal, Write};
 
+use pefleet_kernel::cards::login::{KEY, Page};
 use pefleet_kernel::cards::{
     ANSWER, Card, Fit, Kind, Nothing, Stop, Text, from_lines, is_name, is_program,
 };
@@ -24,7 +25,7 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
+const USAGE: &str = "usage: card --goal ID [--park TOKEN [--login-page URL]] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -34,6 +35,7 @@ struct Wish<'a> {
     revision: Option<&'a str>,
     goal: Option<&'a str>,
     park: Option<&'a str>,
+    login_page: Option<&'a str>,
     no_pr: Option<&'a str>,
     commit: Option<&'a str>,
     from: Option<&'a str>,
@@ -70,6 +72,11 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--revision" => wish.revision = Some(options.value_of(word)?),
             "--until" => wish.until = Some(options.value_of(word)?),
             "--goal" => wish.goal = Some(options.value_of(word)?),
+            "--login-page" => {
+                if wish.login_page.replace(options.value_of(word)?).is_some() {
+                    return told("give --login-page only once");
+                }
+            }
             "--park" => wish.park = Some(options.value_of(word)?),
             "--no-pr" => wish.no_pr = Some(options.value_of(word)?),
             "--commit" => wish.commit = Some(options.value_of(word)?),
@@ -100,6 +107,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return clarification::guidance(engine, role);
     }
     let wish = wish(words)?;
+    if wish.login_page.is_some()
+        && (wish.park.is_none() || wish.no_pr.is_some() || wish.goal.is_none())
+    {
+        return told("--login-page needs a worker's --goal ID --park TOKEN");
+    }
     if wish.no_pr.is_some()
         && (words.len() != 7
             || wish.goal.is_none()
@@ -192,6 +204,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         {
             return told("only edit your own current unanswered question");
         }
+        if card.rest.contains_key(KEY) && value != "only the person can end this" {
+            return told("a login request cannot be deferred");
+        }
         set_until(engine, &mut card, Some(value), queue.as_ref(), &cards)?;
         locked.write(&card)?;
         return Ok(());
@@ -274,6 +289,24 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         ..place.card(name, wish.goal.is_some(), now())
     };
 
+    if let Some(url) = wish.login_page {
+        if about.is_asked
+            || card.worker != card.goal
+            || !matches!(until, None | Some("only the person can end this"))
+        {
+            return told("only a running worker can ask for a login, without deferral");
+        }
+        let page = Page::parse(url).ok_or_else(|| {
+            "use a literal loopback HTTP URL with a port and a safe path for --login-page"
+                .to_string()
+        })?;
+        if facts::login::check(&page) != facts::login::ResultOfCheck::Answered {
+            return told(
+                "The local page did not answer with HTTP 200. Retry after preparation or park for the blocker without asking for login.",
+            );
+        }
+        card.rest.insert(KEY.into(), url.into());
+    }
     let exposure = clarification::exposure(&cards, &card, &wish);
     let locked = lock(engine, &cards)?;
     // Read again, so that nobody closes a newer card because of what was true before.
@@ -312,7 +345,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         }
         card
     };
-    if is_checked && !is_answered && before.clone().map(writing) != seen.map(writing) {
+    if (is_checked || wish.login_page.is_some())
+        && !is_answered
+        && before.clone().map(writing) != seen.map(writing)
+    {
         // Another session was faster. This text would undo what it has done.
         return told(format!(
             "the card {name} has changed while its new text was checked, so nothing was stored. See what is open with `pefleet inbox`, and then try again if this is still needed"
@@ -388,6 +424,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             card.asked_at = before.asked_at;
             if before.text == card.text
                 && before.until() == until
+                && before.rest.get(KEY) == card.rest.get(KEY)
                 && let Some(id) = before.rest.get("wait_id")
             {
                 card.rest.insert("wait_id".into(), id.clone());
