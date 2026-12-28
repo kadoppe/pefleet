@@ -8,6 +8,8 @@
 //! by then, and the goal is not at that stop any more. So the rules refuse it the second time. After a question, the goal
 //! is still there, and the rules take the same words for the same question.
 
+pub(crate) mod proposal;
+
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -138,71 +140,107 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     // There may be a newer one by now, which then counts.
     let put_back = || !file.exists() && fs::rename(&claimed, &file).is_ok();
     let event = read_timed(&claimed, name).map_err(Halt::Refused);
-    let settled = event.and_then(|(mut event, saved)| {
-        let queue = engine.read()?;
-        match &mut event {
-            // Without a comparison, a rejection does not wait for git.
-            Event::Reject {
-                goal, stop, commit, ..
-            } if !names_commit(stop.as_ref()) => {
-                let goal = queue.goal(goal);
-                *commit = goal.map_or(String::new(), |goal| {
-                    facts::branch_tip(&engine.settings, goal)
-                });
-            }
-            Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } => {
-                if let Some(goal) = queue.goal(goal) {
-                    *commit = facts::hear_branch_tip(&engine.settings, goal).map_err(|why| {
-                        engine.log(&format!("WARN the verdict {name} has to wait: {why}"));
-                        let (kind, text) = (Kind::Wait, why);
-                        Halt::Refused(Refusal { kind, text })
-                    })?;
+    let settled = event.and_then(
+        |Timed {
+             mut event,
+             saved,
+             target,
+         }| {
+            let queue = engine.read()?;
+            match &mut event {
+                // Without a comparison, a rejection does not wait for git.
+                Event::Reject {
+                    goal, stop, commit, ..
+                } if !names_commit(stop.as_ref()) => {
+                    let goal = queue.goal(goal);
+                    *commit = goal.map_or(String::new(), |goal| {
+                        facts::branch_tip(&engine.settings, goal)
+                    });
                 }
+                Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } => {
+                    if let Some(goal) = queue.goal(goal) {
+                        *commit =
+                            facts::hear_branch_tip(&engine.settings, goal).map_err(|why| {
+                                engine.log(&format!("WARN the verdict {name} has to wait: {why}"));
+                                let (kind, text) = (Kind::Wait, why);
+                                Halt::Refused(Refusal { kind, text })
+                            })?;
+                    }
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        // Only if the kernel asks for it, because this takes git, and perhaps a helper.
-        let asked = decide(&queue, &event, &engine.settings.kernel, now()).err();
-        if asked.is_some_and(|refusal| refusal.kind == Kind::Need(Need::Reviews))
-            && let Event::Approve { goal, reviews, .. } = &mut event
-            && let Some(goal) = queue.goal(goal)
-        {
-            let known = reviews::known(&engine.settings, goal);
-            if known.change == Change::Silent {
-                engine.log(&format!(
-                    "WARN the verdict {name} has to wait: git does not answer"
-                ));
-            }
-            *reviews = Some(known);
-        }
-        // Whatever else is against it goes first.
-        if has_other_files(engine, &queue, &event, &claimed)
-            && decide(&queue, &event, &engine.settings.kernel, now()).is_ok()
-        {
-            let text =
-                "a file that the last step had to write, such as a design, has changed since"
-                    .into();
-            let kind = Kind::No;
-            return Err(Halt::Refused(Refusal { kind, text }));
-        }
-        let source = saved.map(crate::engine::AnswerSource::Inbox);
-        let settled = engine.settle_answer(&event, source)?;
-        match &event {
-            Event::Approve { goal, by, .. } | Event::Reject { goal, by, .. }
-                if by.source == INBOX =>
+            // Only if the kernel asks for it, because this takes git, and perhaps a helper.
+            let asked = decide(&queue, &event, &engine.settings.kernel, now()).err();
+            if asked.is_some_and(|refusal| refusal.kind == Kind::Need(Need::Reviews))
+                && let Event::Approve { goal, reviews, .. } = &mut event
+                && let Some(goal) = queue.goal(goal)
             {
-                if let Some(revision) = fs::read(&claimed)
-                    .ok()
-                    .and_then(|s| serde_json::from_slice::<Value>(&s).ok())
-                    .and_then(|v| v["card_revision"].as_str().map(String::from))
-                {
-                    crate::cards::applied(&engine.settings, goal, &revision);
+                let known = reviews::known(&engine.settings, goal);
+                if known.change == Change::Silent {
+                    engine.log(&format!(
+                        "WARN the verdict {name} has to wait: git does not answer"
+                    ));
                 }
+                *reviews = Some(known);
             }
-            _ => {}
-        }
-        Ok(settled)
-    });
+            // Whatever else is against it goes first.
+            if has_other_files(engine, &queue, &event, &claimed)
+                && decide(&queue, &event, &engine.settings.kernel, now()).is_ok()
+            {
+                let text =
+                    "a file that the last step had to write, such as a design, has changed since"
+                        .into();
+                let kind = Kind::No;
+                return Err(Halt::Refused(Refusal { kind, text }));
+            }
+            let source = saved.map(crate::engine::AnswerSource::Inbox);
+            let settled = if let Some(target) = target {
+                let stale = || {
+                    Halt::Refused(Refusal {
+                        kind: Kind::No,
+                        text: proposal::STALE.into(),
+                    })
+                };
+                let (Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. }) =
+                    &event
+                else {
+                    return Err(stale());
+                };
+                let seen = proposal::snapshot(&engine.settings, &queue, goal, commit.clone())
+                    .filter(|seen| seen.target == target)
+                    .ok_or_else(stale)?;
+                let mut moved = false;
+                let result = engine.settle_observed(&event, source, &mut |before, _| {
+                    if !seen.current(before) {
+                        moved = true;
+                        return Err(proposal::STALE.to_owned().into());
+                    }
+                    Ok(())
+                });
+                if moved {
+                    return Err(stale());
+                }
+                result?
+            } else {
+                engine.settle_answer(&event, source)?
+            };
+            match &event {
+                Event::Approve { goal, by, .. } | Event::Reject { goal, by, .. }
+                    if by.source == INBOX =>
+                {
+                    if let Some(revision) = fs::read(&claimed)
+                        .ok()
+                        .and_then(|s| serde_json::from_slice::<Value>(&s).ok())
+                        .and_then(|v| v["card_revision"].as_str().map(String::from))
+                    {
+                        crate::cards::applied(&engine.settings, goal, &revision);
+                    }
+                }
+                _ => {}
+            }
+            Ok(settled)
+        },
+    );
     match settled {
         Ok(settled) => {
             let _ = fs::rename(&claimed, place_for(dir, "applied", name));
@@ -267,17 +305,47 @@ fn place_for(dir: &Path, place: &str, name: &str) -> PathBuf {
 
 /// What a file says, still without the commit, or why it counts for nothing
 fn read(file: &Path, name: &str) -> Result<Event, Refusal> {
-    read_timed(file, name).map(|(event, _)| event)
+    read_timed(file, name).map(|timed| timed.event)
 }
 
-fn read_timed(file: &Path, name: &str) -> Result<(Event, Option<Option<Time>>), Refusal> {
+struct Timed {
+    event: Event,
+    saved: Option<Option<Time>>,
+    target: Option<String>,
+}
+
+fn read_timed(file: &Path, name: &str) -> Result<Timed, Refusal> {
     let bytes = fs::read(file).unwrap_or_default();
     let documents = Deserializer::from_slice(store::without_mark(&bytes)).into_iter::<Value>();
     let documents: Vec<Value> = documents.collect::<Result<_, _>>().unwrap_or_default();
     let verdict = match documents.as_slice() {
-        [Value::Object(verdict)] => understand(verdict, name).map(|event| {
+        [Value::Object(verdict)] => understand(verdict, name).and_then(|event| {
             let saved = saved_at(verdict, name, &event);
-            (event, saved)
+            let target = match verdict.get("verdict").and_then(Value::as_str) {
+                Some("proposal-approve" | "proposal-reject") => {
+                    if saved.flatten().is_none()
+                        || !verdict.get("commit").is_some_and(Value::is_string)
+                        || !verdict.get(FILES).is_some_and(Value::is_string)
+                        || verdict.contains_key("to")
+                    {
+                        return Err("incomplete local confirmation");
+                    }
+                    Some(
+                        verdict
+                            .get("proposal_target")
+                            .and_then(Value::as_str)
+                            .filter(|s| s.len() == 64)
+                            .ok_or("missing proposal target")?
+                            .to_owned(),
+                    )
+                }
+                _ => None,
+            };
+            Ok(Timed {
+                event,
+                saved,
+                target,
+            })
         }),
         _ => Err("not a single JSON object"),
     };
@@ -308,8 +376,8 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
         return Err("since is missing");
     }
     let verdict = match at("verdict").as_str() {
-        Some("approve") => Verdict::Approve,
-        Some("reject") => Verdict::Reject,
+        Some("approve" | "proposal-approve") => Verdict::Approve,
+        Some("reject" | "proposal-reject") => Verdict::Reject,
         Some("ask") => Verdict::Ask,
         _ => return Err("verdict is neither approve nor reject"),
     };
@@ -502,7 +570,7 @@ fn own(file: &Path) -> Option<Own> {
     let text = typed.or(verdict["feedback"].as_str());
     Some(Own {
         does: match verdict["verdict"].as_str() {
-            Some("approve") => Does::Approves,
+            Some("approve" | "proposal-approve") => Does::Approves,
             Some("ask") => Does::Asks,
             _ if typed.is_some() && verdict[CHANGES] != true => Does::Answers,
             _ => Does::Rejects,
@@ -524,6 +592,7 @@ pub fn put(
     answer: Result<Seen, Back>,
     reviewed: Option<&Reviewed>,
     revision: Option<&str>,
+    proposal: Option<(&str, &str, &str)>,
 ) -> Result<Own, String> {
     let mut verdict = json!({"source": INBOX,"inbox_saved_at":now()});
     if let Some(id) = revision.filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -561,6 +630,17 @@ pub fn put(
                 }
             };
         }
+    }
+    if let Some((target, commit, files)) = proposal {
+        verdict["verdict"] = match verdict["verdict"].as_str() {
+            Some("approve") => "proposal-approve",
+            Some("reject") => "proposal-reject",
+            _ => return Err(proposal::STALE.into()),
+        }
+        .into();
+        verdict["proposal_target"] = target.into();
+        verdict["commit"] = commit.into();
+        verdict[FILES] = files.into();
     }
     write(dir, at, verdict)
 }
@@ -675,7 +755,7 @@ pub(crate) fn waiting_time(dir: &Path) -> impl Fn(At<'_>) -> Option<Option<Time>
         if !path.is_file() {
             return Some(None);
         }
-        let Ok((event, saved)) = read_timed(&path, &file) else {
+        let Ok(Timed { event, saved, .. }) = read_timed(&path, &file) else {
             return Some(None);
         };
         match &event {

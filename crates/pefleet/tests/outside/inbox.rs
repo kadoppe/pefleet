@@ -1,6 +1,7 @@
 //! `pefleet card` and `pefleet inbox`, next to a queue that moves
 
 mod answers;
+mod proposal;
 mod queues;
 
 use std::fs;

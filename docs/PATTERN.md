@@ -1692,6 +1692,8 @@ only have to hold against normal work.
 
 ### Receiving verdicts from outside
 
+An [issue comment](GATES.md#suggest-a-decision-on-an-issue) can only suggest a decision. Collecting it as a verdict would give whoever can post the power to pass a gate. Instead the person chooses a single author and permalink. The suggestion lives in the view until confirmation. The target also covers files outside git, since a design can change without a commit. A local rejection based on this suggestion is bound to that revision too. Separate internal verdict words let an older daemon refuse an answer whose checks it cannot perform.
+
 A verdict on a gate does not always come from a command. If design notes or code are reviewed in a
 review tool, the decision is made there. Typing it again as a command is wasted effort.
 

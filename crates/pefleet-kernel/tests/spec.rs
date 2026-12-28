@@ -413,6 +413,7 @@ enum Admitted {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Admissions {
+    proposals: Vec<(Map<String, Value>, Option<String>)>,
     issue: Map<String, Value>,
     cases: Vec<Admission>,
 }
@@ -1475,6 +1476,21 @@ fn monitor_data() {
             (sample.after, sample.notice),
             "{}",
             sample.name
+        );
+    }
+}
+
+#[test]
+fn issue_proposals() {
+    let text = std::fs::read_to_string(format!("{SPEC}/issues.json")).unwrap();
+    let file: Admissions = serde_json::from_str(&text).unwrap();
+    for (patch, expected) in file.proposals {
+        let mut facts = serde_json::json!({"item":"issue","url":"address","comment_url":"link","id":"comment","author":{"name":"ada","id":"1"},"edited":false,"human":true,"created_at":1,"body":"pefleet propose target approve"});
+        facts.as_object_mut().unwrap().extend(patch);
+        let comment: issues::Comment = serde_json::from_value(facts).unwrap();
+        assert_eq!(
+            comment.proposal("issue", "address", "link", "1", "target"),
+            expected.as_deref()
         );
     }
 }

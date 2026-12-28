@@ -677,7 +677,7 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String
 }
 
 /// A file that is longer counts by its size and its time. Nobody reads it before they decide.
-const LONGEST: u64 = 4 << 20;
+pub(crate) const LONGEST: u64 = 4 << 20;
 
 /// The files that the last work step of a goal had to write: how the step names each, and where it is. They need not exist.
 pub fn artifact_files(settings: &Settings, goal: &Goal) -> Vec<(String, PathBuf)> {

@@ -348,7 +348,7 @@ impl Scene {
     /// Start the view in a terminal of 150 x 44.
     #[track_caller]
     pub fn view(&self, name: &str) -> (Pty, Daemon) {
-        self.start_view(name, self.pefleet(name))
+        self.start_view(&name.replace('/', "_"), self.pefleet(name))
     }
 
     /// The same, and what the view starts finds its terminal as `/dev/tty`

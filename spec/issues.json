@@ -1,4 +1,15 @@
 {
+  "proposals": [
+    [{"body":"pefleet propose target approve"}, "approve"],
+    [{"body":"pefleet propose target reject\r\n"}, "reject"],
+    [{"body":"pefleet propose target approve\nmore"}, null],
+    [{"body":"pefleet propose old approve"}, null],
+    [{"edited":true}, null],
+    [{"human":false}, null],
+    [{"author":{"name":"ada","id":"other"}}, null],
+    [{"item":"other"}, null],
+    [{"comment_url":"other"}, null]
+  ],
   "issue": {
     "item": "x:67",
     "url": "https://x.invalid/67",

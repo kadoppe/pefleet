@@ -794,3 +794,37 @@ fn project_status_requires_a_private_grant_even_with_a_well_formed_assignment() 
     assert_ne!(said.code, Some(0));
     assert_eq!(g.gh_calls("graphql"), 0);
 }
+
+#[test]
+fn proposal_reads_only_the_bound_issue_comment() {
+    let g = goal();
+    let url = "https://github.com/o/r/issues/7";
+    let link = format!("{url}#issuecomment-12");
+    let q = json!({"item":"github:I","url":url,"comment_url":link});
+    let comment = json!({"__typename":"IssueComment","id":"IC_12","url":link,"author":user(1,"ada"),"isMinimized":false,"createdAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"userContentEdits":{"totalCount":0},"body":"private"});
+    let read_comment = |item: &str, c: &Value| {
+        fs::write(g.stub("gh-answer"),json!({"data":{"repository":{"nameWithOwner":"o/r","issue":{"__typename":"Issue","id":item,"url":url,"comments":{"nodes":[c],"pageInfo":{"hasPreviousPage":false,"startCursor":null}}}}}}).to_string()).unwrap();
+        ask(&g, "comment", &q)
+    };
+    let shown = answer(read_comment("I", &comment));
+    assert_eq!(shown["author"]["id"], "github:1");
+    assert_eq!(shown["edited"], false);
+    assert_eq!(shown["body"], "private");
+    assert_ne!(read_comment("J", &comment).code, Some(0));
+    for key in [
+        "lastEditedAt",
+        "userContentEdits",
+        "author",
+        "isMinimized",
+        "id",
+    ] {
+        let mut other = comment.clone();
+        other.as_object_mut().unwrap().remove(key);
+        let said = read_comment("I", &other);
+        assert_ne!(said.code, Some(0));
+        assert!(!said.err.contains("private"));
+    }
+    let log = fs::read_to_string(g.stub("gh-input.log")).unwrap();
+    assert!(!log.contains("mutation"));
+    assert!(log.contains("userContentEdits"));
+}

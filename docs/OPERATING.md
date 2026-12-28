@@ -552,6 +552,8 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 ##### Yes and no at a gate
 
+For [a suggestion from an issue](GATES.md#suggest-a-decision-on-an-issue), share the lines from `pefleet inbox --here --proposal-target GOAL` privately. Open just that gate with `pefleet inbox --here --proposal GOAL COMMENT_URL --by AUTHOR_ID`. Verify the account ID independently and decide locally. Ordinary inbox never fetches these comments.
+
 Two additional keys can appear on an unanswered goal card that names the current commit. Start the daemon first. Press the key and then Enter to confirm. The next round checks the same stop, card, clean worktree, commit, files, steps and reviews again. These actions exclude gates with watchers, conditions or worker questions. Use `a` to write a correction before the daemon takes the action. A correction cannot recall a test already reserved or an approval already written. Look in CLOSED WITH A REPORT for the result.
 
 - `L` approves **only local landing of this goal**. Finish a review of the whole change against the usual base, with no open review or unresolved comments. The next step must be the shipped final `land` with its normal checks. Approval starts the usual process. Check the goal for the actual landing result.

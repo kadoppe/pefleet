@@ -223,6 +223,10 @@ impl Queue {
             .filter(move |g| g.get("from")["item"] == item)
     }
 
+    pub fn issue_generation(&self, item: &str) -> Option<u64> {
+        self.progress(item).ok().map(|p| p.generation)
+    }
+
     fn progress(&self, item: &str) -> Result<Progress, String> {
         let record = &self.top("taken")[item];
         match record.get("progress") {
@@ -488,5 +492,53 @@ impl Queue {
             );
         }
         Ok(result)
+    }
+}
+
+/// Facts from a tracker. No part of this text is a worker request.
+#[derive(Deserialize, PartialEq)]
+pub struct Comment {
+    pub item: String,
+    pub url: String,
+    pub comment_url: String,
+    pub id: String,
+    pub author: Person,
+    pub human: bool,
+    pub edited: bool,
+    pub created_at: Time,
+    pub body: String,
+}
+
+impl Comment {
+    /// Advice only. Neither an issue label nor a display name grants this permission.
+    pub fn proposal(
+        &self,
+        item: &str,
+        url: &str,
+        link: &str,
+        author: &str,
+        target: &str,
+    ) -> Option<&'static str> {
+        if !self.human
+            || self.edited
+            || self.created_at <= 0
+            || self.item != item
+            || self.url != url
+            || self.comment_url != link
+            || self.author.id != author
+            || [item, url, link, author, target, &self.id, &self.author.name]
+                .iter()
+                .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_graphic()))
+        {
+            return None;
+        }
+        let line = self
+            .body
+            .strip_suffix("\r\n")
+            .or_else(|| self.body.strip_suffix('\n'))
+            .unwrap_or(&self.body);
+        ["approve", "reject"]
+            .into_iter()
+            .find(|action| line == format!("pefleet propose {target} {action}"))
     }
 }

@@ -3,6 +3,7 @@
 //!
 //! Strangers can have written the titles and texts. They are passed on as they are, and never become a word of a command.
 
+mod comment;
 pub(crate) mod planned;
 
 use std::collections::BTreeSet;
@@ -230,6 +231,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
     };
     let argument = world.args().into_iter().next().ok_or_else(usage)?;
     let written = match argument.to_str() {
+        Some("comment") => comment::read_one(&tracker, &question)?,
         Some("planned") => planned::page(&tracker, &question)?,
         Some("find") if question_of(&question)?.contains_key("binding") => {
             planned::find(&tracker, &question, &wanted)?

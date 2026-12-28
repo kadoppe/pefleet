@@ -570,7 +570,7 @@ fn without_a_daemon_nothing_is_answered_at_a_gate() {
 
 // Once the card has an answer, every round can lock it for cleanup.
 // Keep the daemon out of that section until it has actually stopped.
-fn stop_between_card_writes(s: &Scene, daemon: &mut crate::scene::Daemon) {
+pub(super) fn stop_between_card_writes(s: &Scene, daemon: &mut crate::scene::Daemon) {
     let _guard = pefleet::flock::hold(&s.stage.dir.join("state/cards/.lock")).unwrap();
     daemon.signal(libc::SIGSTOP);
     let pid = daemon.pid().cast_signed();
