@@ -8,6 +8,8 @@ If inbox warns about collection, follow [the recovery instructions](events.md) i
 
 ## Before asking
 
+If `pefleet help` lists `--login-page`, a running worker can use it with `pefleet card --goal ID --park TOKEN` for a safe [local login](parked.md). Check the current page status in inbox before asking. Never infer readiness from a URL in the text.
+
 If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Check scan times and retry deadlines. Even a complete scan can miss nearby messages and replies. Never collect the private drafts or forward Slack content.
 
 Filing an issue and starting work are separate decisions. If you notice a bug while watching a queue and need permission for both, give each its own card. A yes to filing alone leaves the work pending. Apply the same check to a design choice, a setup change or a release, even without a goal.

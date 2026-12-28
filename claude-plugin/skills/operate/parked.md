@@ -2,6 +2,8 @@
 
 Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`. When acting on a taken reply, follow the [answer reference rule](cards.md#writing-a-card) if `pefleet help` lists `--from-answer`.
 
+For a local login, check the current inbox before relaying the request. If the page failed or could not be checked, hold the checklist. If `pefleet help` lists it, use `pefleet continue --prepare-login REF ID` from the current inbox only on the person's explicit request to prepare it again. Never treat a reply or a park as permission by itself. Wait for the next park, check inbox again and report the result. Never sign in.
+
 For `changes/private-history`, give only the redacted reason. Leave the settings, commit contents and any exception to the person. See “Check history for private text” in EXTENSIONS.md. Before `accept`, explain which checks would follow and wait for explicit permission. Never bypass the check with `done`.
 
 `pefleet list` has the reason. Look also at the worker's files and at what its terminal shows, then choose:

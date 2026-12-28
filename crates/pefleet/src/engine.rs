@@ -134,16 +134,48 @@ pub struct Settled {
 #[derive(Clone, Copy)]
 pub(crate) enum AnswerSource<'a> {
     Operator(&'a str),
+    PrepareLogin(&'a pefleet_kernel::Goal, &'a str),
     Inbox(Option<Time>),
 }
 
-struct Taken {
+struct CardGuard {
+    preparing: bool,
     cards: crate::cards::Cards,
     card: pefleet_kernel::cards::Card,
     goal: pefleet_kernel::Goal,
 }
 
-impl Taken {
+impl CardGuard {
+    fn login(
+        engine: &Engine,
+        goal: &pefleet_kernel::Goal,
+        reference: &str,
+    ) -> Result<Self, Refused> {
+        let settings = &engine.settings;
+        let cards = crate::cards::Cards::of(settings.given.as_ref())?;
+        let place = crate::cards::Place::of(settings)?;
+        let stale = || "Check the current login request in inbox before preparing it.".to_string();
+        let card = cards
+            .same(&place.card(goal.id(), true, 0))
+            .ok_or_else(stale)?;
+        if !place.has(&card) || crate::cards::id(&card) != reference {
+            return Err(stale().into());
+        }
+        let page = card.login_page(goal).ok_or_else(stale)?;
+        if !crate::facts::login::verified(settings, goal, &card) {
+            return Err(stale().into());
+        }
+        if !crate::facts::login::check(&page).failed() {
+            return Err("The page already answers. Check inbox.".to_string().into());
+        }
+        Ok(Self {
+            preparing: true,
+            cards,
+            card,
+            goal: goal.clone(),
+        })
+    }
+
     fn check(engine: &Engine, id: &str, reference: &str, event: &Event) -> Result<Self, Refused> {
         let settings = &engine.settings;
         let cards = crate::cards::Cards::of(settings.given.as_ref())?;
@@ -165,6 +197,7 @@ impl Taken {
             return Err(stale().into());
         }
         Ok(Self {
+            preparing: false,
             cards,
             card,
             goal: goal.clone(),
@@ -391,7 +424,12 @@ impl Engine {
                     | Event::Accept { goal, .. } => goal,
                     _ => return Err("Unexpected answer reference".to_string().into()),
                 };
-                Some(Taken::check(self, id, reference, event)?)
+                Some(CardGuard::check(self, id, reference, event)?)
+            } else if let Some(AnswerSource::PrepareLogin(goal, reference)) = source {
+                if !matches!(event,Event::Continue{goal:id,..} if id==goal.id()) {
+                    return Err("Unexpected login request".to_string().into());
+                }
+                Some(CardGuard::login(self, goal, reference)?)
             } else {
                 None
             };
@@ -441,7 +479,7 @@ impl Engine {
         lock: &Locked,
         event: &Event,
         before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
-        taken: Option<&Taken>,
+        taken: Option<&CardGuard>,
         saved: Option<Option<Time>>,
     ) -> Result<Settled, Refused> {
         // The time comes first. So no sleep is in it that the queue does not know of.
@@ -466,7 +504,9 @@ impl Engine {
             if before.goal(taken.goal.id()) != Some(&taken.goal)
                 || lock.same(card).as_ref() != Some(card)
                 || stop.is_none()
-                || card.answers.last().and_then(|a| a.rest.get("taken_stop")) != Some(&json!(stop))
+                || (!taken.preparing
+                    && card.answers.last().and_then(|a| a.rest.get("taken_stop"))
+                        != Some(&json!(stop)))
             {
                 return Err("The answer or stop changed. Recheck before acting."
                     .to_string()

@@ -811,3 +811,226 @@ fn verification_groups_manual_steps_on_one_park_card() {
         assert_eq!(s.status("search"), "park");
     });
 }
+
+mod login_page {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    fn start(s: &mut Scene) -> String {
+        s.run("add search A");
+        s.behave("search", "working");
+        s.run("tick");
+        write_card(s, TITLE);
+        s.goal("search")["token"].as_str().unwrap().into()
+    }
+
+    fn park(s: &Scene, token: &str, reason: &str) {
+        s.replies(
+            "search",
+            &format!("PEFLEET_NEED_HUMAN: {token} {reason}"),
+            "idle 99",
+        );
+        s.run("tick");
+    }
+
+    fn listener() -> TcpListener {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        socket
+    }
+
+    fn answer(socket: &TcpListener, status: &str, run: impl FnOnce() -> String) -> String {
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let end = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    if let Ok((stream, _)) = socket.accept() {
+                        break stream;
+                    }
+                    assert!(Instant::now() < end, "no HEAD request");
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut input = BufReader::new(&stream);
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") {
+                    assert_ne!(input.read_line(&mut request).unwrap(), 0);
+                }
+                assert_eq!(
+                    request,
+                    format!(
+                        "HEAD /login HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                        socket.local_addr().unwrap()
+                    )
+                );
+                assert!(input.buffer().is_empty());
+                if !status.is_empty() {
+                    write!(stream, "HTTP/1.1 {status}\r\n\r\n").unwrap();
+                } else {
+                    let mut end = String::new();
+                    assert_eq!(input.read_line(&mut end).unwrap(), 0);
+                }
+            });
+            let shown = run();
+            server.join().unwrap();
+            shown
+        })
+    }
+
+    #[test]
+    fn only_an_explicit_request_prepares_the_page_and_a_new_park_notifies() {
+        play_on_one_terminal(|s| {
+            let token = start(s);
+            assert!(s.last_request("search").contains("--login-page"));
+            let socket = listener();
+            let card = |token: &str| {
+                format!(
+                    "card --goal search --park {token} --login-page http://{}/login card.json",
+                    socket.local_addr().unwrap()
+                )
+            };
+            answer(&socket, "200 OK", || s.run(&card(&token)));
+            park(s, &token, "Check inbox");
+            let trap = listener();
+            let redirect = format!(
+                "302 Found\r\nLocation: http://{}/",
+                trap.local_addr().unwrap()
+            );
+            s.set(
+                "HTTP_PROXY",
+                &format!("http://{}", trap.local_addr().unwrap()),
+            );
+            let shown = answer(&socket, &redirect, || s.run("inbox"));
+            assert!(trap.accept().is_err());
+            assert!(shown.contains("Do not log in yet"), "{shown}");
+            let reference = shown
+                .split_once("--prepare-login ")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            let prepare = format!("continue --prepare-login {reference} search");
+            assert!(answer(&socket, "", || s.run("list")).contains("Do not log in yet"));
+            assert_eq!(s.status("search"), "park");
+            answer(&socket, "200 OK", || s.refused(&prepare));
+            s.refused("continue --prepare-login wrong search");
+            answer(&socket, "503 Unavailable", || s.run(&prepare));
+            assert!(
+                s.last_request("search")
+                    .contains("Prepare the local login page")
+            );
+            let next = s.goal("search")["token"].as_str().unwrap().to_owned();
+            assert_ne!(next, token);
+            answer(&socket, "200 OK", || s.run(&card(&next)));
+            let notify = s.dir().join("notify");
+            crate::common::script(&notify, "#!/bin/bash\necho \"$2\" >> \"$STUB/notify.log\"");
+            s.set("PEFLEET_NOTIFY", notify.to_str().unwrap());
+            park(s, &next, "Local page answered. Check inbox");
+            assert_eq!(s.notices_about("Local page answered"), 1);
+            s.refused(&prepare);
+            assert!(answer(&socket, "200 OK", || s.run("inbox")).contains("Page answered"));
+            drop(socket);
+            assert!(s.run("list").contains("No answer"));
+            let stale = s.run("inbox");
+            assert!(stale.contains("Do not log in yet"));
+            let reference = stale
+                .split_once("--prepare-login ")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            let retry = format!("continue --prepare-login {reference} search");
+            let (path, original) = the_card(s);
+            let mut broken = original.clone();
+            broken["login_page_v1"] = "http://localhost:80".into();
+            write(&path, &broken.to_string());
+            assert!(s.run("inbox").contains("Could not check"));
+            s.refused(&retry);
+            write(&path, &original.to_string());
+            answer_in_the_file(s);
+            s.refused(&retry);
+            assert!(!s.run("inbox").contains("--prepare-login"));
+        });
+    }
+
+    #[test]
+    fn refuses_unsafe_destinations_and_leaves_an_old_card_alone() {
+        play_on_one_terminal(|s| {
+            let token = start(s);
+            let socket = listener();
+            let addr = socket.local_addr().unwrap();
+            let old = format!("http://{addr}/login");
+            write_card(s, &old);
+            let write = format!("card --goal search --park {token}");
+            s.run(&format!("{write} card.json"));
+            for url in [
+                "http://localhost:80",
+                "http://[::ffff:127.0.0.1]:80",
+                "http://127.1:80",
+                "http://127.0.0.1:0",
+                "http://127.0.0.1:65536",
+                &format!("http://user@{addr}"),
+                &format!("{old}?secret"),
+                &format!("{old}#x"),
+                &format!("{old}/%0a"),
+                &format!("https://{addr}"),
+            ] {
+                let why = s.refused(&format!("{write} --login-page {url} card.json"));
+                assert!(
+                    why.contains("literal loopback") && !why.contains("secret"),
+                    "{why}"
+                );
+            }
+            assert!(socket.accept().is_err());
+            for status in [
+                "500 Error",
+                "200 OK\r\nbroken",
+                &format!("200 OK\r\nLong: {}", "a".repeat(8200)),
+            ] {
+                answer(&socket, status, || {
+                    s.refused(&format!("{write} --login-page {old} card.json"))
+                });
+            }
+            park(s, &token, "Check inbox");
+            let shown = s.run("inbox");
+            assert!(
+                shown.contains(&old) && !shown.contains("--prepare-login"),
+                "{shown}"
+            );
+            s.run("list");
+            assert!(socket.accept().is_err());
+            s.run("continue search");
+            let next = s.goal("search")["token"].as_str().unwrap().to_string();
+            answer(&socket, "200 OK", || {
+                s.run(&format!(
+                    "card --goal search --park {next} --login-page {old} card.json"
+                ))
+            });
+            park(s, &next, "Check inbox");
+            drop(socket);
+            let shown = s.run("inbox");
+            let reference = shown
+                .split_once("--prepare-login ")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            s.worker_exits("search");
+            s.run(&format!("continue --prepare-login {reference} search"));
+            assert_eq!(s.status("search"), "pending");
+            s.run("tick");
+            assert!(
+                s.last_request("search")
+                    .contains("Prepare the local login page")
+            );
+        });
+    }
+}
