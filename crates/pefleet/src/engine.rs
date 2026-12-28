@@ -376,7 +376,7 @@ impl Engine {
         self.settle_observed(event, source, &mut |_, _| Ok(()))
     }
 
-    pub(crate) fn settle_observed(
+    fn settle_observed(
         &self,
         event: &Event,
         source: Option<AnswerSource<'_>>,

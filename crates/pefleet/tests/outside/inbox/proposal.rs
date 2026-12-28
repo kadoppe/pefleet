@@ -52,7 +52,7 @@ fn calls(s: &Scene) -> usize {
 fn proposal_only_a_local_yes_advances_once() {
     play_on_one_terminal(|s| {
         prepare(s, "approve");
-        let _daemon = waiting_daemon(s);
+        let mut daemon = waiting_daemon(s);
         assert!(s.refused(VIEW).contains("personal terminal"));
         inbox(s);
         assert!(!stub(s, "gh-input.log").exists());
@@ -65,11 +65,17 @@ fn proposal_only_a_local_yes_advances_once() {
             assert!(!s.home().join("verdicts/applied").exists());
             send(&mut view, "q");
         }
+        super::answers::stop_between_card_writes(s, &mut daemon);
+        let (mut other, _second) = s.view(VIEW);
+        other.wait_until_it_shows("Proposal: approve");
         let (mut view, _child) = s.view(VIEW);
         view.wait_until_it_shows("Proposal: approve");
         say_yes(&mut view, "Next: again.");
+        let waiting = other.wait_until_it_shows("The next round applies it.");
+        assert!(!waiting.contains("u take back"), "{waiting}");
+        daemon.signal(libc::SIGCONT);
         s.wait_until("local verdict", || s.step("search") == "3/3 again");
-        assert_eq!(calls(s), 3);
+        assert_eq!(calls(s), 4);
         refused_view(s);
         assert_eq!(s.step("search"), "3/3 again");
     });

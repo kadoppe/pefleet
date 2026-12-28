@@ -49,9 +49,15 @@ impl Offer {
         let Some(entries) = view["entries"].as_array_mut() else {
             return;
         };
-        entries.retain(|entry| entry["goal"] == self.seen.goal && entry["verdict"].is_object());
+        entries.retain(|entry| {
+            entry["goal"] == self.seen.goal
+                && entry["verdict"]["gate"] == self.seen.gate
+                && entry["verdict"]["since"] == self.seen.since
+        });
         for e in entries {
             let keys = &mut e["keys"];
+            // Withdraw in ordinary inbox, where the person can inspect who answered.
+            keys["back"] = false.into();
             keys["ask"] = false.into();
             keys["text"] = false.into();
             keys["options"] = serde_json::json!([]);
@@ -60,7 +66,6 @@ impl Offer {
             } else {
                 "yes"
             }] = false.into();
-            e["issue_scope"] = Value::Null;
             e["actions"] = Value::Null;
             if self.used.load(Ordering::Relaxed)
                 || !self.seen.matches(e)
@@ -96,7 +101,6 @@ impl Offer {
             Say::Reject(text) => {
                 self.action == "reject" && !text.trim().is_empty() && e["keys"]["no"] == true
             }
-            Say::Back if e["answered"]["state"] == "to_apply" => return Ok(()),
             _ => false,
         };
         if !allowed {

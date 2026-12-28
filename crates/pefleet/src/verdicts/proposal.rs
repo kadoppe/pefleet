@@ -97,20 +97,7 @@ pub(crate) fn snapshot(s: &Settings, q: &Queue, id: &str, tip: String) -> Option
         digests.push((name, format!("{:x}", Sha256::digest(bytes))));
     }
     let cards = cards::Cards::of(s.given.as_ref()).ok()?;
-    let mut matching = cards.all().into_iter().filter(|c| {
-        c.home.as_deref() == Some(home)
-            && c.goal.as_deref() == Some(id)
-            && c.fit(Some(goal), None, None) != Fit::Over
-    });
-    let card = matching.next();
-    if matching.next().is_some()
-        || card
-            .as_ref()
-            .is_some_and(|c| c.fit(Some(goal), Some(&tip), Some(&files)) != Fit::Now)
-    {
-        return None;
-    }
-    let card = card.as_ref().map(cards::id);
+    let card = card_revision(&cards, home, goal, &tip, &files)?;
     let bytes = json!(["pefleet-gate-v1", home, scope, tip, digests, card]).to_string();
     Some(Snapshot {
         target: format!("{:x}", Sha256::digest(bytes)),
@@ -124,4 +111,28 @@ pub(crate) fn snapshot(s: &Settings, q: &Queue, id: &str, tip: String) -> Option
         since: goal.get("gate_since").as_i64()?,
         goal: id.into(),
     })
+}
+
+pub(super) fn card_revision(
+    cards: &cards::Cards,
+    home: &str,
+    goal: &pefleet_kernel::Goal,
+    tip: &str,
+    files: &str,
+) -> Option<Option<String>> {
+    let id = goal.id();
+    let mut matching = cards.all().into_iter().filter(|c| {
+        c.home.as_deref() == Some(home)
+            && c.goal.as_deref() == Some(id)
+            && c.fit(Some(goal), None, None) != Fit::Over
+    });
+    let card = matching.next();
+    if matching.next().is_some()
+        || card
+            .as_ref()
+            .is_some_and(|c| c.fit(Some(goal), Some(tip), Some(files)) != Fit::Now)
+    {
+        return None;
+    }
+    Some(card.as_ref().map(cards::id))
 }

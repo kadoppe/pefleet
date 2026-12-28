@@ -206,21 +206,35 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
                 else {
                     return Err(stale());
                 };
+                // Review lookups may have taken time. Probe again, then never wait
+                // for either lock with evidence from before another writer.
+                let later = |why: String| {
+                    Halt::Refused(Refusal {
+                        kind: Kind::Wait,
+                        text: why,
+                    })
+                };
+                let s = &engine.settings;
+                let g = queue.goal(goal).ok_or_else(stale)?;
+                let cards = crate::cards::Cards::of(s.given.as_ref()).map_err(later)?;
+                let home = crate::queues::home_of(s).map_err(|_| stale())?;
+                let home = home.to_str().ok_or_else(stale)?;
+                if facts::hear_branch_tip(s, g).map_err(later)? != *commit {
+                    return Err(stale());
+                }
                 let seen = proposal::snapshot(&engine.settings, &queue, goal, commit.clone())
                     .filter(|seen| seen.target == target)
                     .ok_or_else(stale)?;
-                let mut moved = false;
-                let result = engine.settle_observed(&event, source, &mut |before, _| {
-                    if !seen.current(before) {
-                        moved = true;
-                        return Err(proposal::STALE.to_owned().into());
-                    }
-                    Ok(())
-                });
-                if moved {
+                let lock = engine.lock_now().map_err(later)?;
+                let _held = cards.lock(|| true).map_err(later)?;
+                let before = lock.read().map_err(crate::engine::Refused::Unreadable)?;
+                if !seen.current(&before)
+                    || proposal::card_revision(&cards, home, g, commit, &seen.files)
+                        != Some(seen.card)
+                {
                     return Err(stale());
                 }
-                result?
+                engine.settle_inbox_in(&lock, &event, saved.flatten())?
             } else {
                 engine.settle_answer(&event, source)?
             };
