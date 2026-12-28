@@ -1,5 +1,18 @@
 [
   {
+    "name": "a retry timeout records the outage without a second notification",
+    "config": {"follows":true},
+    "now": 10000,
+    "queue": {"follow":{"at":9990,"retry_only":true},"goals":[
+      {"id":"a","status":"gate","step":0,"gate_since":8000,"steps":[{"name":"review","type":"gate"}],
+       "next_move":{"next":"others","gate_since":8000,"retry":false}}]},
+    "event":{"type":"followed","asked":[{"goal":"a","since":8000}],"timed_out":true,"broken":"timeout"},
+    "top":{"follow":{"at":9990,"retry_only":true,"broken":"timeout"}},
+    "change":{"a":{"set":{"next_move":{"next":null,"text":"could not check the next move","url":null,
+      "commit":null,"since":10000,"at":10000,"told":[],"gate_since":8000,"failed":true}}}},
+    "do":[{"log":"INFO a: next move: nothing to follow: could not check the next move"}]
+  },
+  {
     "name": "a timeout after sleep gives a deferred gate one retry",
     "config": {"follows":true},
     "now": 10000,

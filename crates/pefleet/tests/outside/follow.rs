@@ -506,8 +506,13 @@ mod wake {
             says(s, "worker", "conflict", &[]);
             s.run("tick");
             assert!(events(s).is_empty());
+            // A watcher waiting for a resource can stop waiting without sending an errand.
+            let since = s.goal("a")["next_move"]["since"].as_i64().unwrap();
+            s.edit("a", "errand_wait", json!(true));
+            s.edit("a", "watched_at", json!(since + 1));
             s.sleep(3000);
             s.run("tick");
+            assert!(s.goal("a")["errand_wait"].is_null());
             assert!(events(s).is_empty());
             assert!(s.run("list").contains("its worker"));
         });

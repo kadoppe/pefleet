@@ -169,8 +169,8 @@ pub struct NextMove {
     /// When the follower last said it
     pub at: Time,
     sample: Option<Sample>,
-    /// Effective start and awake age of the worker wait at the last answer.
-    worker_wait: Option<(Time, Time)>,
+    /// Awake age by start time. Keep the underlying wait when a resource wait temporarily takes precedence.
+    worker_wait: Vec<(Time, Time)>,
     /// True until reserved, false while the single retry is outstanding.
     pub(crate) retry: Option<bool>,
     /// Only for a synthetic null. The flag records whether a retry was made.
@@ -240,7 +240,8 @@ impl Goal {
             since: int(get(record, "since")),
             at: int(get(record, "at")),
             sample: serde_json::from_value(get(record, "sample").clone()).ok(),
-            worker_wait: serde_json::from_value(get(record, "worker_wait").clone()).ok(),
+            worker_wait: serde_json::from_value(get(record, "worker_wait").clone())
+                .unwrap_or_default(),
             retry: get(record, "retry").as_bool(),
             failed: get(record, "failed").as_bool(),
             held: text("held").filter(|_| config.follow_approves),
@@ -313,7 +314,9 @@ impl Goal {
             return Gate::Expired;
         }
         if turn == Turn::Worker
-            && self.worker_wait(&known, now).1 > config.watch_secs.saturating_mul(3)
+            && self
+                .worker_wait(&known, now)
+                .all(|(_, age)| age > config.watch_secs.saturating_mul(3))
         {
             return Gate::Visible;
         }
@@ -321,26 +324,30 @@ impl Goal {
     }
 
     /// A repeated worker answer must not restart the time allowed to send an errand.
-    pub(crate) fn worker_wait(&self, known: &NextMove, now: Moment) -> (Time, Time) {
+    pub(crate) fn worker_wait<'a>(
+        &self,
+        known: &'a NextMove,
+        now: Moment,
+    ) -> impl Iterator<Item = (Time, Time)> + 'a {
         let errands = items(self.get("errands")).iter();
         let errands = errands.filter(|errand| Reading::of(errand).is_none());
         let ended = errands.filter_map(|errand| get(errand, "ended_at").as_i64());
         // It is set with each look, and an errand that waits for a resource stays there only as long as somebody looks.
         let waited = *self.get("errand_wait") == true;
         let waited = waited.then(|| self.int("watched_at"));
-        let last = ended
-            .chain(waited)
-            .max()
-            .unwrap_or(known.since)
-            .max(known.since);
-        let wall = now.wall.saturating_sub(last).max(0);
+        let base = ended.max().unwrap_or(known.since).max(known.since);
         let since_answer = known.age(now).max(0);
-        let age = match known.worker_wait {
-            Some((start, age)) if start == last => age.saturating_add(since_answer),
-            _ if last >= known.at => wall.min(since_answer),
-            _ => known.at.saturating_sub(last).saturating_add(since_answer),
-        };
-        (last, age.min(wall))
+        std::iter::once(base)
+            .chain(waited.filter(|at| *at > base))
+            .map(move |start| {
+                let wall = now.wall.saturating_sub(start).max(0);
+                let age = known
+                    .worker_wait
+                    .iter()
+                    .find(|(at, _)| *at == start)
+                    .map_or_else(|| known.at.saturating_sub(start).max(0), |(_, age)| *age);
+                (start, age.saturating_add(since_answer).min(wall))
+            })
     }
 
     /// The news that a person has heard of at this stop

@@ -91,7 +91,8 @@ impl Work<'_> {
             wall: self.now,
             sample: said.sample,
         };
-        let mut wake_failure = false;
+        let mut pending = false;
+        let mut exhausted = false;
         // A missing row is different from an explicit answer with next null.
         for asked in said.asked {
             if !said.goals.iter().any(|answer| answer.goal == asked.goal)
@@ -109,11 +110,11 @@ impl Work<'_> {
                     self.update(&asked.goal, |g| {
                         g.object("next_move").insert("retry".into(), true.into());
                     });
-                    wake_failure = true;
+                    pending = true;
                     continue;
                 }
                 let retried = known.retry.is_some();
-                wake_failure |= retried;
+                exhausted |= retried;
                 self.take_move(
                     &Move {
                         goal: asked.goal.clone(),
@@ -133,7 +134,12 @@ impl Work<'_> {
                 });
             }
         }
-        if said.timed_out && wake_failure {
+        if said.timed_out && (pending || exhausted) {
+            // The gate transition reports this outage. Remember it so the next regular timeout
+            // does not announce the same failure again as a broken follower.
+            if exhausted {
+                self.set_broken(said.broken.map(clean));
+            }
             return;
         }
         let (_, was_broken) = self.queue.follow_record();
@@ -280,7 +286,7 @@ impl Work<'_> {
                 && same
                 && let Some(known) = goal.next_move(self.config)
             {
-                record["worker_wait"] = json!(goal.worker_wait(&known, moment));
+                record["worker_wait"] = json!(goal.worker_wait(&known, moment).collect::<Vec<_>>());
             }
         }
         if let Some(held) = held {
