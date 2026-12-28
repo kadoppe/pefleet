@@ -31,6 +31,157 @@ fn report(s: &Scene) -> String {
 }
 
 #[test]
+fn planned_eligibility_precedes_the_project_check_and_fresh_read() {
+    for (script, outcome, reason) in [
+        (Some("exit 0"), "added", ""),
+        (
+            Some("echo private-veto; exit 20"),
+            "blocked",
+            "project issue check refused",
+        ),
+        (None, "added with issue check advice", ""),
+        (Some("exit 30"), "blocked", "issue check failed"),
+        (
+            Some(r#"cd "$PEFLEET_HOME" && jq '.text="edited"' find > edited && mv edited find"#),
+            "blocked",
+            "issue changed during admission",
+        ),
+    ] {
+        play_on_one_terminal(|s| {
+            configure(s, false);
+            board(s, 1);
+            s.set("PEFLEET_MAX_PARALLEL", "0");
+            let body = "Missing greeting in hello.txt\n### Done when\n\n### Out of scope\nOther files\n### Already decided\nEnglish";
+            says(s, "find", &issue(&json!({"text":body})).to_string());
+            if let Some(script) = script {
+                check(s, script);
+            }
+            let before = queue(s);
+            let path = s.home().join("planned.json");
+            let binding = read(&path);
+            let text = s.run("issues --planned");
+            for phrase in [
+                "disabled",
+                "preview settings",
+                "daemon may use different settings",
+                "eligible (provisional)",
+                "Project issue check deferred",
+                "Advice",
+                "veto",
+                "trust",
+                "queue add",
+                "resources",
+            ] {
+                assert!(text.contains(phrase), "{text}");
+            }
+            let rows = preview_rows(s);
+            let filtered = s.run("issues --planned --url https://x.invalid/1 --json");
+            let records: Vec<Value> = filtered
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(records.len(), 3);
+            assert_eq!(records[0]["enabled"], false);
+            assert_eq!(records[0]["daemon_settings_compared"], false);
+            assert_eq!(records[1], rows[0]);
+            assert_eq!(records[2]["complete"], true);
+            assert_eq!(rows[0]["state"], "eligible");
+            assert_eq!(rows[0]["goal"], "broken");
+            assert_eq!(
+                rows[0]["eligibility"],
+                json!({
+                    "status":"provisional",
+                    "checked":["selection","history","policy","current_issue","trust","goal"],
+                    "issue_check":"deferred",
+                    "deferred":["issue_check","fresh_issue","local_recheck","queue_add"],
+                    "may_block":["veto","check_unavailable","issue_changed_or_unverified","local_change","add_refused"]
+                })
+            );
+            for output in [&text, &filtered] {
+                assert!(!output.contains("Missing greeting") && !output.contains("private-veto"));
+            }
+            assert_eq!(read(&path), binding);
+            assert_eq!(queue(s), before);
+            assert!(!s.home().join("checked").exists());
+            assert!(!s.home().join("planned-report.json").exists());
+            assert!(!s.has_request("broken"));
+            assert!(!s.run("inbox --here").contains("Check Planned intake"));
+
+            // Only the disposable daemon gets permission to try the same candidate.
+            let mut live: Value = serde_json::from_str(&binding).unwrap();
+            live["enabled"] = true.into();
+            says(s, "planned.json", &live.to_string());
+            let _daemon = s.daemon();
+            s.wait_until("first live decision", || report(s).contains("x:i1"));
+            let scan: Value = serde_json::from_str(&report(s)).unwrap();
+            assert!(scan["header"].get("daemon_settings_compared").is_none());
+            let row = &scan["rows"][0];
+            assert_eq!(row["item"], "x:i1");
+            assert_eq!(row["state"], outcome, "{scan}");
+            assert!(row.get("eligibility").is_none());
+            assert!(!report(s).contains("private-veto"));
+            if script.is_some() {
+                assert!(s.home().join("checked").exists());
+            }
+            let q = queue(s);
+            if outcome == "blocked" {
+                assert!(row["reason"].as_str().unwrap().contains(reason), "{scan}");
+                assert_eq!(q["goals"], json!([]));
+                assert!(q["taken"]["x:i1"].is_null());
+            } else {
+                assert_eq!(q["taken"]["x:i1"]["goals"], json!(["broken"]));
+                assert_eq!(q["goals"][0]["status"], "pending");
+            }
+        });
+    }
+}
+
+#[test]
+fn planned_eligibility_reports_only_completed_checks() {
+    play_on_one_terminal(|s| {
+        configure(s, false);
+        board(s, 1);
+        s.set("PEFLEET_ISSUE_CHECK", "0");
+        let text = s.run("issues --planned");
+        assert!(
+            text.contains("Project issue check off") && !text.contains("veto"),
+            "{text}"
+        );
+        let off = &preview_rows(s)[0]["eligibility"];
+        assert_eq!(off["issue_check"], "off");
+        assert!(text.contains("daemon may use different settings"));
+        assert_eq!(
+            off["deferred"],
+            json!(["fresh_issue", "local_recheck", "queue_add"])
+        );
+        assert_eq!(
+            off["may_block"],
+            json!(["issue_changed_or_unverified", "local_change", "add_refused"])
+        );
+        says(s, "find", &issue(&json!({"open":false})).to_string());
+        assert_eq!(preview_rows(s)[0]["eligibility"]["status"], "not_candidate");
+        says(
+            s,
+            "find",
+            &issue(&json!({"author":{"id":"x:9","name":"eve"}})).to_string(),
+        );
+        assert_eq!(
+            preview_rows(s)[0]["eligibility"]["checked"],
+            json!(["selection", "history", "policy", "current_issue"])
+        );
+        says(s, "moved", "");
+        assert_eq!(
+            preview_rows(s)[0]["eligibility"],
+            json!({
+                "checked":["selection","history","policy"], "status":"blocked",
+                "issue_check":"not_reached","deferred":[], "may_block":[]
+            })
+        );
+        assert!(!s.run("issues --planned").contains("provisional"));
+    });
+}
+
+#[test]
 fn planned_after_idle_starts_once_and_capacity_holds_across_restart() {
     play_with_fake_clock(|s| {
         configure(s, true);
@@ -95,7 +246,9 @@ fn planned_after_idle_starts_once_and_capacity_holds_across_restart() {
         title(s, "Edited title");
         let _again = s.daemon();
         s.wait_until("both taken", || report(s).matches("taken").count() >= 2);
-        assert_eq!(preview_rows(s)[0]["goal"], id);
+        let rows = preview_rows(s);
+        assert_eq!(rows[0]["goal"], id);
+        assert_eq!(rows[0]["eligibility"]["status"], "not_candidate");
         assert_eq!(s.starts(&id), 1);
         assert_eq!(queue(s)["goals"][1]["status"], "pending");
         assert!(s.run("issues --planned").contains(&id));
@@ -157,11 +310,11 @@ fi"#,
         let preview = s.run("issues --planned");
         assert_eq!(preview.matches("ambiguous").count(), 2);
         assert_eq!(preview.matches("manual").count(), 2);
-        says(s, "board", r#"{"rows":[],"next":"more"}"#);
-        assert!(
-            s.refused("issues --planned")
-                .contains("repeated tracker cursor")
-        );
+        assert!(!preview.contains("provisional"));
+        says(s, "board", &json!({"rows":[row],"next":"more"}).to_string());
+        let incomplete = s.refused("issues --planned");
+        assert!(incomplete.contains("repeated tracker cursor"));
+        assert!(!incomplete.contains("provisional"));
     });
 }
 
