@@ -312,7 +312,7 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -
     let (issue, answer) = tracker::current(s, &b.selection, row)?;
     admit(&issue, &s.tracker_people)
         .map_err(|_| "check open issue, trust and later edits".to_string())?;
-    let work = queue.issue_work(&s.kernel, now())?;
+    let work = queue.issue_work(&s.kernel, crate::asleep::moment(now()))?;
     snapshot["assessment"] = follow_up::assessment(
         work.get(&row.item)
             .ok_or_else(|| "missing history".to_string())?,

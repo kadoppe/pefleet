@@ -428,7 +428,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let goal = queue.as_ref().and_then(|queue| queue.goal(name));
     let goal = goal.filter(|_| card.goal.is_some());
     // An agent would wait for an answer to what nobody sees.
-    let whom = match goal.and_then(|goal| goal.waits_elsewhere(&engine.settings.kernel, now())) {
+    let whom = match goal.and_then(|goal| {
+        goal.waits_elsewhere(&engine.settings.kernel, crate::asleep::moment(now()))
+    }) {
         None => None,
         Some(Turn::Worker) => Some("its worker"),
         Some(_) => Some("others"),

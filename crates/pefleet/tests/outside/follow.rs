@@ -441,3 +441,169 @@ fn the_follower_hears_of_the_pull_request_that_a_person_has_named() {
         assert_eq!(asked["goals"][0]["pull_request"], pr, "{asked}");
     });
 }
+
+mod wake {
+    use super::*;
+    use crate::scene::play_with_fake_clock;
+
+    fn events(s: &Scene) -> Vec<Value> {
+        s.run("wait --json --timeout-min 0")
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            // The simulated clock also advances the independent daemon absence timer.
+            .filter(|e| e["event"] != "timeout" && e["event"] != "no_daemon")
+            .collect()
+    }
+
+    fn deferred(s: &mut Scene) {
+        at_gate(s);
+        s.set("PEFLEET_WATCH_SECS", "30");
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "waiting for review", &[]);
+        s.run("tick");
+        assert!(events(s).is_empty());
+    }
+
+    #[test]
+    fn a_reader_can_wake_before_the_daemon() {
+        play_with_fake_clock(|s| {
+            deferred(s);
+            s.sleep(3000);
+            assert_eq!(events(s), Vec::<Value>::new());
+            assert!(s.run("list").contains(" others "));
+            assert!(!s.run("list").contains("as of"));
+            let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+            assert_eq!(state["goals"][0]["waits_elsewhere"], "others");
+            s.run("tick");
+            assert!(events(s).is_empty());
+        });
+    }
+
+    #[test]
+    fn elapsed_wall_time_without_sleep_still_expires() {
+        play_with_fake_clock(|s| {
+            deferred(s);
+            s.ahead(70);
+            let heard = events(s);
+            assert_eq!(heard.len(), 1, "{heard:?}");
+            assert_eq!(heard[0]["event"], "wait_changed");
+            assert!(
+                heard[0]["text"].as_str().unwrap().contains("expired"),
+                "{heard:?}"
+            );
+            assert!(events(s).is_empty());
+        });
+    }
+
+    #[test]
+    fn repeated_worker_answers_do_not_charge_sleep_to_the_errand() {
+        play_with_fake_clock(|s| {
+            s.extension("w/quiet", "exit 0");
+            at_gate_watched_by(s, &["w/quiet"]);
+            s.set("PEFLEET_FOLLOW", "follow/x");
+            s.set("PEFLEET_WATCH_SECS", "30");
+            says(s, "worker", "conflict", &[]);
+            s.run("tick");
+            assert!(events(s).is_empty());
+            s.sleep(3000);
+            s.run("tick");
+            assert!(events(s).is_empty());
+            assert!(s.run("list").contains("its worker"));
+        });
+    }
+
+    #[test]
+    fn one_missing_row_does_not_hold_back_an_explicit_null() {
+        play_with_fake_clock(|s| {
+            at_gate(s);
+            s.run("add b B --steps-file steps.json");
+            s.behave("b", "commit:other.txt");
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status("b"), "gate");
+            s.set("PEFLEET_FOLLOW", "follow/x");
+            s.set("PEFLEET_WATCH_SECS", "30");
+            let row = |id: &str, next: Option<&str>| json!({"goal":id, "next":next, "text":"review", "news":[]});
+            let answer = |rows: Vec<Value>| {
+                write(&s.home().join("says"), &json!({"goals":rows}).to_string())
+            };
+            answer(vec![row("a", Some("others")), row("b", Some("others"))]);
+            s.run("tick");
+            assert!(events(s).is_empty());
+            s.sleep(40);
+            answer(vec![row("b", None)]);
+            s.run("tick");
+            let heard = events(s);
+            assert_eq!(heard.len(), 1, "{heard:?}");
+            assert_eq!(heard[0]["goal"], "b");
+            assert_eq!(heard[0]["text"], "check the gate again");
+            answer(vec![row("a", Some("others"))]);
+            s.run("tick");
+            let asked = read(&s.home().join("asked"));
+            let last: Value = serde_json::from_str(asked.lines().last().unwrap()).unwrap();
+            assert_eq!(last["goals"].as_array().unwrap().len(), 1);
+            assert_eq!(last["goals"][0]["goal"], "a");
+            assert!(events(s).is_empty());
+        });
+    }
+
+    fn missing(s: &mut Scene) {
+        deferred(s);
+        s.sleep(40);
+        write(&s.home().join("says"), r#"{"goals":[]}"#);
+        s.run("tick");
+        assert_eq!(gates(s)["next_move"]["next"], "others");
+        assert!(events(s).is_empty());
+    }
+
+    #[test]
+    fn one_miss_then_the_same_answer_is_silent() {
+        play_with_fake_clock(|s| {
+            missing(s);
+            says(s, "others", "waiting for review", &[]);
+            s.run("tick");
+            assert_eq!(read(&s.home().join("asked")).lines().count(), 3);
+            assert!(events(s).is_empty());
+        });
+    }
+
+    #[test]
+    fn retry_can_bring_real_news() {
+        play_with_fake_clock(|s| {
+            deferred(s);
+            s.sleep(40);
+            std::fs::remove_file(s.home().join("says")).unwrap();
+            s.run("tick");
+            assert!(events(s).is_empty());
+            says(s, "you", "changes requested", &["review"]);
+            s.run("tick");
+            let heard = events(s);
+            assert_eq!(heard.len(), 1, "{heard:?}");
+            assert_eq!(heard[0]["event"], "next");
+            assert!(events(s).is_empty());
+        });
+    }
+
+    #[test]
+    fn a_second_miss_explains_the_gate_once() {
+        play_with_fake_clock(|s| {
+            missing(s);
+            s.run("tick");
+            let heard = events(s);
+            assert_eq!(heard.len(), 1, "{heard:?}");
+            assert_eq!(heard[0]["event"], "wait_changed");
+            assert_eq!(heard[0]["goal"], "a");
+            let text = heard[0]["text"].as_str().unwrap();
+            assert!(
+                text.contains("after retrying") && text.contains("pefleet list"),
+                "{text}"
+            );
+            s.run("tick");
+            assert_eq!(read(&s.home().join("asked")).lines().count(), 3);
+            s.sleep(100);
+            s.run("tick");
+            assert!(events(s).is_empty());
+        });
+    }
+}

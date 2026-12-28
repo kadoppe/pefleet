@@ -1,5 +1,32 @@
 [
   {
+    "name": "a timeout after sleep gives a deferred gate one retry",
+    "config": {"follows":true},
+    "now": 10000,
+    "queue": {"goals":[{"id":"a","status":"gate","step":0,"gate_since":8000,
+      "steps":[{"name":"review","type":"gate"}],
+      "next_move":{"next":"others","since":8100,"at":9000,"gate_since":8000,
+        "sample":{"total":2000000,"sleep":1000}}}]},
+    "event": {"type":"followed","asked":[{"goal":"a","since":8000}],
+      "sample":{"total":3000000,"sleep":991000},"timed_out":true,"broken":"timeout"},
+    "change": {"a":{"set":{"next_move":{"next":"others","since":8100,"at":9000,"gate_since":8000,
+        "sample":{"total":2000000,"sleep":1000},"retry":true}}}},
+    "do": []
+  },
+  {
+    "name": "only the missed goal gets an early retry, reserved once",
+    "config": {"follows":true,"follow_source":"x"},
+    "now": 10000,
+    "queue": {"follow":{"at":9999,"scan":2},"goals":[
+      {"id":"a","status":"gate","step":0,"gate_since":8000,"steps":[{"name":"review","type":"gate"}],
+       "next_move":{"source":"x","next":"others","gate_since":8000,"retry":true}},
+      {"id":"b","status":"gate","step":0,"gate_since":8000,"steps":[{"name":"review","type":"gate"}]}]},
+    "event":{"type":"follow"},
+    "top":{"follow":{"at":9999,"scan":3,"retry_only":true}},
+    "change":{"a":{"set":{"next_move":{"source":"x","next":"others","gate_since":8000,"retry":false}}}},
+    "do":[{"ask_follower":{"goals":[{"goal":"a","since":8000,"scan":3}]}}]
+  },
+  {
     "name": "the follower is due for a goal at a gate: the time is written first",
     "config": {
       "follows": true
@@ -1173,6 +1200,7 @@
           "next_move": {
             "next": null,
             "text": "could not check the next move",
+            "failed": false,
             "url": null,
             "commit": null,
             "since": 10000,

@@ -2168,6 +2168,11 @@ asks for them, no errand has failed, nothing has to be looked at again, and the 
 `inbox`, `list` and the first call of `wait` agree. Other programs get the same answer
 from `state` beside `needs_person`.
 
+A reader can wake before the daemon has written down a sleep. Each answer therefore keeps the two clock readings
+needed to discount sleep across processes. The poll itself stays due by wall time so that real news comes through
+on waking. If the first look misses a deferred goal, the next round asks once more about that goal. Reserving the
+retry before asking bounds the extra work even after a crash. A miss never extends the life of the old answer.
+
 An ordinary `state --all` snapshot waits for all the queues. A reader of [live state](REPORTS.md#live-state-updates)
 needs to know which queues are still answering. The initial list gives their identities before the first
 read. Each queue then updates independently. An explicit hide record distinguishes an idle queue

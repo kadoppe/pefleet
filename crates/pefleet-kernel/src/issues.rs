@@ -398,7 +398,7 @@ impl Queue {
     pub fn issue_work(
         &self,
         config: &Config,
-        now: Time,
+        now: crate::follow::Moment,
     ) -> Result<BTreeMap<String, WorkOnIssue>, String> {
         let mut result = BTreeMap::new();
         for t in self.taken()? {

@@ -28,6 +28,7 @@ struct Quiet {
 }
 
 pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
+    let moment = crate::asleep::moment(now);
     // Nobody who uses no themes needs a column for them.
     let has_themes = queue.goals().iter().any(|goal| goal.theme().is_some());
     let with_theme = |row: [String; 6], theme: &str| {
@@ -50,7 +51,7 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     let waits = queue.waits(&settings.kernel);
     let conditions = crate::facts::waits(settings, queue, now);
     let rows = waits.all().map(|(goal, on)| {
-        let mut row = row(settings, queue, goal, on, now);
+        let mut row = row(settings, queue, goal, on, moment);
         if let Some((_, view)) = conditions
             .iter()
             .find(|(c, _)| c.goal.as_deref() == Some(goal.id()))
@@ -91,10 +92,17 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     align(&rows)
 }
 
-fn row(settings: &Settings, queue: &Queue, goal: &Goal, on: &[Wait], now: Time) -> [String; 6] {
+fn row(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    on: &[Wait],
+    moment: follow::Moment,
+) -> [String; 6] {
+    let now = moment.wall;
     let quiet = quiet(settings, queue, goal, now);
     let status = goal.get("status");
-    let turn = turn(settings, goal, now);
+    let turn = turn(settings, goal, moment);
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
         let on = in_words(on);
         if on.is_empty() { "(ready)".into() } else { on }
@@ -318,9 +326,10 @@ struct Turn {
 
 /// `None` without a follower, and for a goal that is not at a gate whose conditions have answered. Others or the worker
 /// have the next move only where `inbox` says so too: pefleet itself can have something for the person.
-fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
+fn turn(settings: &Settings, goal: &Goal, moment: follow::Moment) -> Option<Turn> {
+    let now = moment.wall;
     let turn = goal.turn(&settings.kernel)?;
-    let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
+    let elsewhere = goal.waits_elsewhere(&settings.kernel, moment);
     let who = match turn {
         follow::Turn::Person => "you",
         follow::Turn::Merge => "the merge",
@@ -363,8 +372,8 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         }
     }
     let age = now - known.at;
-    let old =
-        (age > 3 * settings.kernel.watch_secs).then(|| format!("as of {} ago", fmt_secs(age)));
+    let old = (known.age(moment) > settings.kernel.watch_secs.saturating_mul(3))
+        .then(|| format!("as of {} ago", fmt_secs(age)));
     Some(Turn {
         who,
         lead: Some(lead),
@@ -385,10 +394,11 @@ pub fn sums(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
     if settings.follow.is_empty() {
         return None;
     }
+    let moment = crate::asleep::moment(now);
     let turns: Vec<Turn> = queue
         .goals()
         .iter()
-        .filter_map(|goal| turn(settings, goal, now))
+        .filter_map(|goal| turn(settings, goal, moment))
         .collect();
     let words = [
         ("you", "you"),
@@ -432,6 +442,7 @@ pub fn focus(queue: &Queue) -> Option<String> {
 /// One line with the goals that a person can decide about in a minute. They can be far down in the table, which has the
 /// order of the queue. `None` if there are none
 pub fn quick(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
+    let moment = crate::asleep::moment(now);
     let mut goals: Vec<(Option<Time>, &str)> = Vec::new();
     for goal in queue.goals() {
         let needs = goal.for_person();
@@ -441,7 +452,7 @@ pub fn quick(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
         };
         // Without a follower, or before its first answer, nobody else can have the next move.
         let is_yours =
-            turn(settings, goal, now).is_none_or(|turn| ["you", "?"].contains(&turn.who));
+            turn(settings, goal, moment).is_none_or(|turn| ["you", "?"].contains(&turn.who));
         if gate.quick && is_yours {
             goals.push((gate.since, goal.id()));
         }
