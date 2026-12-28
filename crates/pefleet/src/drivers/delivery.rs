@@ -257,10 +257,41 @@ pub fn deliver(
     go_on: &mut dyn FnMut() -> bool,
     tell: Tell,
 ) -> Delivery {
-    deliver_to(terminal, worker, text, pace, go_on, None, tell)
+    deliver_to(
+        terminal,
+        worker,
+        text,
+        pace,
+        go_on,
+        Evidence::Status(None),
+        tell,
+    )
 }
 
-/// The same as [`deliver`], for an agent that keeps a record of the messages it gets. `record` says what is in it since
+pub enum Evidence<'a> {
+    /// Status is sufficient. An optional receipt can also confirm, never disprove delivery.
+    Status(Option<Box<dyn FnMut() -> bool + 'a>>),
+    /// Status may change during startup even when the agent lost the text.
+    Record(&'a mut dyn FnMut() -> Arrival),
+}
+
+impl Evidence<'_> {
+    fn confirmed(&mut self) -> bool {
+        match self {
+            Self::Status(Some(check)) => check(),
+            _ => false,
+        }
+    }
+
+    fn arrival(&mut self) -> Option<Arrival> {
+        match self {
+            Self::Record(read) => Some(read()),
+            Self::Status(_) => self.confirmed().then_some(Arrival::Arrived),
+        }
+    }
+}
+
+/// The same as [`deliver`], for an agent that keeps a record of the messages it gets. Evidence::Record says what is in it since
 /// before the first attempt. Only that record then tells whether the text has arrived, and the status of the agent does
 /// not: an agent that is still coming up changes it by itself, and may lose what is typed meanwhile. A second attempt
 /// follows only if the record has no message at all since then, and if the terminal allows one.
@@ -270,7 +301,7 @@ pub fn deliver_to(
     text: &str,
     pace: &Pace,
     go_on: &mut dyn FnMut() -> bool,
-    mut record: Option<&mut dyn FnMut() -> Arrival>,
+    mut record: Evidence,
     tell: Tell,
 ) -> Delivery {
     let delivery = attempts(
@@ -306,7 +337,7 @@ pub fn add_instructions(
     text: &str,
     pace: &Pace,
     go_on: &mut dyn FnMut() -> bool,
-    mut record: Option<&mut dyn FnMut() -> Arrival>,
+    mut record: Evidence,
     tell: Tell,
 ) -> Delivery {
     attempts(
@@ -334,11 +365,12 @@ fn attempts(
     text: &str,
     pace: &Pace,
     mut request: Request,
-    record: &mut Option<&mut (dyn FnMut() -> Arrival + '_)>,
+    record: &mut Evidence,
     tell: Tell,
 ) -> Delivery {
     let mut silent = 0;
     let mut typed = false;
+    let mut retry_accepted = false;
     let mut sends = 0;
     // Did the record say that the text is not there? Otherwise the status was the sign.
     let mut by_record = false;
@@ -348,14 +380,17 @@ fn attempts(
         {
             return Delivery::Overtaken;
         }
-        match send_once(
+        let sent = send_once(
             terminal,
             worker,
             text,
             pace,
-            record.as_deref_mut(),
+            record,
             &mut request,
-        ) {
+            retry_accepted,
+        );
+        match sent {
+            Sent::PreviousArrived => return Delivery::Arrived { sends: attempt - 1 },
             Sent::Overtaken => return Delivery::Overtaken,
             Sent::Arrived { alone } => {
                 if !alone {
@@ -379,6 +414,7 @@ fn attempts(
                 tell(Fact::Log(Level::Warn, text));
             }
             Sent::NoSign { again, recorded } => {
+                retry_accepted = matches!(again, Retry::Accepted);
                 typed = true;
                 sends += 1;
                 by_record |= recorded;
@@ -386,7 +422,7 @@ fn attempts(
                     Level::Warn,
                     format!("cannot confirm that the prompt arrived (attempt {attempt})"),
                 ));
-                if !again {
+                if matches!(again, Retry::Never) {
                     return match by_record {
                         true => Delivery::NotRecorded { sends },
                         false => Delivery::NotRepeated,
@@ -402,7 +438,14 @@ fn attempts(
     }
 }
 
+enum Retry {
+    Never,
+    NotTyped,
+    Accepted,
+}
+
 enum Sent {
+    PreviousArrived,
     Overtaken,
     Arrived {
         /// Was there no other text with it, as far as anybody knows?
@@ -410,7 +453,7 @@ enum Sent {
     },
     NoSign {
         /// May it be sent again?
-        again: bool,
+        again: Retry,
         /// Has the record of the agent been asked, and has it not shown the text?
         recorded: bool,
     },
@@ -425,13 +468,14 @@ enum Sent {
 
 /// Send a prompt and confirm from a change of the status that it arrived, unless the terminal or the record of the agent
 /// knows better.
-fn send_once<'a>(
+fn send_once(
     terminal: &dyn Terminal,
     worker: &Worker,
     text: &str,
     pace: &Pace,
-    mut record: Option<&mut (dyn FnMut() -> Arrival + 'a)>,
+    record: &mut Evidence,
     request: &mut Request,
+    retry: bool,
 ) -> Sent {
     let before = match terminal.state(worker) {
         Presence::Gone => return Sent::NotInFront,
@@ -448,26 +492,33 @@ fn send_once<'a>(
         return Sent::Overtaken;
     }
     let addition = matches!(request, Request::Addition(_));
+    if retry && record.confirmed() {
+        return Sent::PreviousArrived;
+    }
+    let by_record = matches!(record, Evidence::Record(_));
     let again = match terminal.send(worker, text) {
-        SendAnswer::Unknown if addition && record.is_none() => {
+        SendAnswer::Unknown if addition && !by_record => {
+            if record.confirmed() {
+                return Sent::Arrived { alone: true };
+            }
             return Sent::NoSign {
-                again: false,
+                again: Retry::Never,
                 recorded: false,
             };
         }
         SendAnswer::NotTyped => {
             return Sent::NoSign {
-                again: true,
+                again: Retry::NotTyped,
                 recorded: false,
             };
         }
         SendAnswer::AtDialog => return Sent::Blocked,
-        SendAnswer::Typed | SendAnswer::Unknown => false,
-        SendAnswer::Accepted => !addition,
+        SendAnswer::Accepted if !addition => Retry::Accepted,
+        SendAnswer::Typed | SendAnswer::Unknown | SendAnswer::Accepted => Retry::Never,
         SendAnswer::Arrived { alone } => return Sent::Arrived { alone },
         SendAnswer::NoSign => {
             return Sent::NoSign {
-                again: false,
+                again: Retry::Never,
                 recorded: false,
             };
         }
@@ -477,8 +528,7 @@ fn send_once<'a>(
         SendAnswer::Refused(why) => return Sent::Refused(why),
         SendAnswer::TooLong(limit) => return Sent::TooLong(limit),
     };
-    let by_record = record.is_some();
-    let mut has_arrived = || record.as_deref_mut().map(|record| record());
+    let mut has_arrived = || record.arrival();
     for _ in 0..pace.verify_secs {
         match terminal.state(worker) {
             // The record decides.
@@ -497,7 +547,7 @@ fn send_once<'a>(
                     Some(Arrival::Arrived) => Sent::Arrived { alone: true },
                     // The terminal is what fails, and the person is told that.
                     _ => Sent::NoSign {
-                        again: false,
+                        again: Retry::Never,
                         recorded: false,
                     },
                 };
@@ -514,7 +564,7 @@ fn send_once<'a>(
         Some(Arrival::Arrived) => Sent::Arrived { alone: true },
         // Something was submitted, so another attempt could give the same work twice.
         Some(Arrival::Other) => Sent::NoSign {
-            again: false,
+            again: Retry::Never,
             recorded,
         },
     }

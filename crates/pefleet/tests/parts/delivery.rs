@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use common::{Stage, pace, root, script, warn, write};
-use pefleet::drivers::delivery::{Delivery, deliver, deliver_to};
+use pefleet::drivers::delivery::{Delivery, Evidence, deliver, deliver_to};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
     Arrival, Fact, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
@@ -81,6 +81,22 @@ fn give_in_silence(
     works: bool,
     silent: &'static [usize],
 ) -> (Delivery, String, usize) {
+    give_with_evidence(answers, works, silent, Evidence::Status(None))
+}
+
+fn receipt_on(mut poll: usize) -> Evidence<'static> {
+    Evidence::Status(Some(Box::new(move || {
+        poll -= 1;
+        poll == 0
+    })))
+}
+
+fn give_with_evidence(
+    answers: &[SendAnswer],
+    works: bool,
+    silent: &'static [usize],
+    evidence: Evidence,
+) -> (Delivery, String, usize) {
     let terminal = Scripted {
         answers: Mutex::new(answers.iter().copied().collect()),
         works,
@@ -99,7 +115,7 @@ fn give_in_silence(
     };
     let mut facts: Vec<Fact> = Vec::new();
     let tell = &mut |fact| facts.push(fact);
-    let delivery = deliver(&terminal, &worker, "Do it", &pace(), go_on, tell);
+    let delivery = deliver_to(&terminal, &worker, "Do it", &pace(), go_on, evidence, tell);
     for (n, fact) in facts.iter().enumerate() {
         // Silence before the prompt is not the same as a prompt without a sign.
         let what = match silent.contains(&(n + 1)) {
@@ -176,6 +192,15 @@ fn terminal_that_only_says_yes_gets_one_more_attempt_after_the_wait() {
     assert_eq!(give(accepted, true), (ARRIVED, calls, 0));
     let calls = "ask look send look look ask look send look look".into();
     assert_eq!(give(accepted, false), (Delivery::Unconfirmed, calls, 2));
+    // A receipt on the final poll prevents the warning. Even after the warning,
+    // one that comes during the second preflight prevents the second send.
+    let last = give_with_evidence(accepted, false, &[], receipt_on(3));
+    assert_eq!(last, (ARRIVED, "ask look send look look".into(), 0));
+    let late = give_with_evidence(accepted, false, &[], receipt_on(4));
+    assert_eq!(
+        late,
+        (ARRIVED, "ask look send look look ask look".into(), 1)
+    );
 }
 
 /// Send a request to an agent that records its messages, and that starts to work after a `send` in any case, as Codex
@@ -222,7 +247,7 @@ fn give_to_recorder_at(
         "Do it",
         &pace(),
         &mut || true,
-        Some(&mut ask),
+        Evidence::Record(&mut ask),
         tell,
     );
     let calls = terminal.calls.lock().unwrap().join(" ");
@@ -295,7 +320,7 @@ fn answer_of_the_agent_itself_needs_no_watch() {
 fn terminal_that_has_watched_by_itself_is_believed() {
     // The agent may work or sit at a dialog for another reason.
     for works in [false, true] {
-        let found = give(&[SendAnswer::NoSign], works);
+        let found = give_with_evidence(&[SendAnswer::NoSign], works, &[], receipt_on(1));
         assert_eq!(found, (Delivery::NotRepeated, "ask look send".into(), 1));
     }
 }
@@ -376,6 +401,8 @@ fn request_is_not_sent_again_if_the_terminal_stops_answering() {
         let found = give_in_silence(&[answer], false, &[2]);
         let calls = "ask look send look".into();
         assert_eq!(found, (Delivery::NotRepeated, calls, 1));
+        let heard = give_with_evidence(&[answer], false, &[2], receipt_on(1));
+        assert_eq!(heard, (ARRIVED, "ask look send look".into(), 0));
     }
 }
 

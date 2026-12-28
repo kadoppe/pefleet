@@ -329,6 +329,8 @@ If you remember another release check while the worker is busy, run
 `pefleet tell release "Check the archive too"`. pefleet appends the text to the goal's
 `notes.md` before sending it to the current worker. The step and its completion token stay the same.
 The worker may already be finishing. Check its answer to see whether it did the extra work.
+In Herdr and Rex, a new transcript entry for this particular addition can confirm that
+Claude Code received it, even while the worker stays busy. A queued instruction counts as received.
 If delivery is uncertain, look before sending again. A note records the request even if delivery fails.
 The daemon does not replay notes. If another `tell` is still sending to this worker, wait
 for it to finish before adding more.
