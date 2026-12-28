@@ -424,6 +424,7 @@ impl Player {
                     false => self.check_answer(),
                 };
                 Event::CheckAnswered {
+                    observation: None,
                     goal,
                     run,
                     answer,

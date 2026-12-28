@@ -226,6 +226,10 @@ impl Work<'_> {
                 g.object("adopted").insert("agent".into(), record);
             }
         });
+        if self.goal(&id).get("status") == "park" {
+            self.parks
+                .insert(id.clone(), crate::times::ParkReason::AdoptedPark);
+        }
         let held = self.queue.held_except(&id, self.config);
         let goal = self.goal(&id);
         let mut taken = goal.holds(self.config.park_holds);

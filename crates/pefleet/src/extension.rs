@@ -11,6 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::{alt, get, text, truthy};
+use pefleet_kernel::times::ParkReason;
 use pefleet_kernel::{Answer, By, Goal};
 use serde_json::Value;
 
@@ -217,7 +218,36 @@ pub struct Outcome {
     pub took: Duration,
 }
 
+pub type CheckAnswer = (Answer, String, Option<ParkReason>);
+
 impl Job {
+    /// Diagnostics are private to one invocation. Losing them cannot change an answer.
+    pub fn run_check(mut self, run: &str, stop: &AtomicBool) -> CheckAnswer {
+        // Include the run so a late child cannot report into the next check's directory.
+        let scratch = crate::scratch::Scratch::new(&format!("check-{run}")).ok();
+        if let Ok(work) = &mut self.work {
+            work.program.env.push((
+                "PEFLEET_CHECK_OBSERVATION_DIR".into(),
+                scratch.as_ref().map(|dir| dir.path().into()),
+            ));
+        }
+        let (answer, message) = self.run(stop);
+        let observation = scratch
+            .filter(|_| answer == Answer::Person)
+            .and_then(|dir| {
+                let mut found = None;
+                for &code in ParkReason::CHECK_OBSERVATIONS {
+                    match dir.path().join(code.code()).symlink_metadata() {
+                        Ok(meta) if meta.is_dir() && found.is_none() => found = Some(code),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                        _ => return None,
+                    }
+                }
+                found
+            });
+        (answer, message, observation)
+    }
+
     /// With another limit, and with these variables too. Zero means no limit.
     pub fn with(mut self, limit: Duration, more: Vec<(OsString, OsString)>) -> Job {
         if let Ok(work) = &mut self.work {
@@ -410,7 +440,7 @@ pub(crate) fn environment(
 }
 
 /// What is no setting, and so comes after them
-fn not_set(settings: &Settings) -> [(OsString, Option<OsString>); 2] {
+fn not_set(settings: &Settings) -> [(OsString, Option<OsString>); 3] {
     [
         // This pefleet, for an extension that calls it. `PATH` may have another one.
         (
@@ -419,6 +449,8 @@ fn not_set(settings: &Settings) -> [(OsString, Option<OsString>); 2] {
         ),
         // `pefleet.sh` marks its daemon with this.
         ("PEFLEET_SNAPSHOT".into(), None),
+        // Never reuse a calling check's observation directory.
+        ("PEFLEET_CHECK_OBSERVATION_DIR".into(), None),
     ]
 }
 

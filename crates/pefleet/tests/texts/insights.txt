@@ -20,6 +20,8 @@ PERSON  2h40m at gates, 18m20s parked. Goals under way waited 15m00s for what pa
         36m00s  g7 at the gate look
         27m40s  g9 at the gate look
         15m00s  g0 at the gate look
+PARKS
+  unknown  6 stops on 6 goals
 CARDS   10 gates waited 2h40m without a card, 36m00s at most
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 
@@ -103,6 +105,8 @@ PERSON  0s at gates, 3m00s parked. No goal under way waited for what parked goal
         1m00s  c parked at work
         1m00s  d parked at work
         1m00s  e parked at work
+PARKS
+  unknown  3 stops on 3 goals
 
 TRY
 - A higher PEFLEET_MAX_PARALLEL than 2. Others waited for a slot to start, and goals under way hardly waited.
@@ -119,6 +123,8 @@ PERSON  0s at gates, 3m00s parked. No goal under way waited for what parked goal
         1m00s  c parked at work
         1m00s  d parked at work
         1m00s  e parked at work
+PARKS
+  unknown  3 stops on 3 goals
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:30:00
 20m00s, no goal done
 The history begins at 2026-12-12 20:10:00
@@ -131,6 +137,8 @@ PERSON  0s at gates, 1h40m parked. No goal under way waited for what parked goal
         20m00s  c parked at work
         20m00s  d parked at work
         20m00s  e parked at work
+PARKS
+  unknown  5 stops on 5 goals
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:50
 Cannot tell what to change: 3 of at least 5 goals came to another step or state. Try a longer time with --since
 40m00s, 3 goals done after `look`
@@ -206,6 +214,8 @@ PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked g
         15m00s  g0 at the gate look
         15m00s  g3 at the gate look
         13m20s  g1 at the gate look
+PARKS
+  unknown  1 stop on 1 goal
 CARDS   9 gates waited 1h36m without a card, 15m00s at most
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:43
@@ -225,6 +235,8 @@ PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked g
         15m00s  g0 at the gate look
         15m00s  g3 at the gate look
         13m20s  g1 at the gate look
+PARKS
+  unknown  1 stop on 1 goal
 CARDS   9 gates waited 1h36m without a card, 15m00s at most
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 

@@ -238,10 +238,95 @@ pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Ti
     }
 }
 
+/// Stable history vocabulary. Only the final bucket includes unrecognized input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParkReason {
+    AdoptedPark,
+    ApprovalUnknown,
+    ChangesAfterApproval,
+    CheckBroken,
+    CheckFailed,
+    CheckLost,
+    CheckPerson,
+    CheckStuck,
+    CheckWaitLimit,
+    CheckWorkChanged,
+    ConflictResolutionUnproven,
+    DeliveryFailed,
+    Dialog,
+    ForeignCommits,
+    LaunchFailed,
+    LaunchInterrupted,
+    RejectedWork,
+    UnmetConditions,
+    WorkerGone,
+    WorkerRequest,
+    WorkerStalled,
+    WorkerTimeout,
+    WorktreeMissing,
+    Unknown,
+}
+
+impl ParkReason {
+    /// Only these observations can refine a check asking for a person.
+    pub const CHECK_OBSERVATIONS: &[Self] = &[
+        Self::ApprovalUnknown,
+        Self::ChangesAfterApproval,
+        Self::ConflictResolutionUnproven,
+        Self::ForeignCommits,
+        Self::RejectedWork,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::AdoptedPark => "adopted_park",
+            Self::ApprovalUnknown => "approval_unknown",
+            Self::ChangesAfterApproval => "changes_after_approval",
+            Self::CheckBroken => "check_broken",
+            Self::CheckFailed => "check_failed",
+            Self::CheckLost => "check_lost",
+            Self::CheckPerson => "check_person",
+            Self::CheckStuck => "check_stuck",
+            Self::CheckWaitLimit => "check_wait_limit",
+            Self::CheckWorkChanged => "check_work_changed",
+            Self::ConflictResolutionUnproven => "conflict_resolution_unproven",
+            Self::DeliveryFailed => "delivery_failed",
+            Self::Dialog => "dialog",
+            Self::ForeignCommits => "foreign_commits",
+            Self::LaunchFailed => "launch_failed",
+            Self::LaunchInterrupted => "launch_interrupted",
+            Self::RejectedWork => "rejected_work",
+            Self::UnmetConditions => "unmet_conditions",
+            Self::WorkerGone => "worker_gone",
+            Self::WorkerRequest => "worker_request",
+            Self::WorkerStalled => "worker_stalled",
+            Self::WorkerTimeout => "worker_timeout",
+            Self::WorktreeMissing => "worktree_missing",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+fn park_code<'de, D: Deserializer<'de>>(from: D) -> Result<Option<ParkReason>, D::Error> {
+    let value = Value::deserialize(from)?;
+    Ok(if value.is_string() {
+        ParkReason::deserialize(value).ok()
+    } else {
+        None
+    })
+}
+
 /// What has happened to a goal: it has come to another step or state, or a check has asked for a fix. This is a line of
 /// `history.jsonl`. Such a file outlasts many versions, so a key or an event keeps its meaning.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Move {
+    #[serde(
+        default,
+        deserialize_with = "park_code",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub park_reason_code: Option<ParkReason>,
     /// Optional timing only. A malformed observation must not discard the move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_v1: Option<serde_json::Value>,
@@ -352,6 +437,7 @@ impl Move {
             index,
             of: goal.step_count(),
             gate: goal.at_no_pr() || goal.step(index).is_some_and(|step| step.is_gate()),
+            park_reason_code: None,
             answer_v1: None,
             pending_since: was
                 .filter(|g| event == "launch" && matches!(g.status(), Status::Pending))
@@ -427,6 +513,7 @@ pub fn moves(
     event: &Event,
     config: &Config,
     now: Time,
+    parks: &std::collections::BTreeMap<String, ParkReason>,
 ) -> Vec<Move> {
     let old = after.pairs(before);
     let stays = |was: &Goal| old.iter().flatten().any(|old| std::ptr::eq(*old, was));
@@ -440,6 +527,9 @@ pub fn moves(
             let to = Place::of(goal);
             let name = name_of(was, goal, to.as_ref(), event);
             let mut line = Move::new(name, was, goal, to, config, now);
+            if name == "park" {
+                line.park_reason_code = parks.get(goal.id()).copied();
+            }
             if goal.at_no_pr() && name == "arrive" {
                 line.no_pr = Some(
                     serde_json::json!({"revision":goal.get("no_pr_request")["revision"],"decision":"pending"}),
@@ -658,7 +748,14 @@ mod tests {
         };
         let lines = |before: &[&str], after: &[&str]| -> Vec<(String, String)> {
             let config = Config::default();
-            let moves = moves(&queue(before), &queue(after), &Event::Start {}, &config, 9);
+            let moves = moves(
+                &queue(before),
+                &queue(after),
+                &Event::Start {},
+                &config,
+                9,
+                &Default::default(),
+            );
             let lines = moves.into_iter().map(|line| (line.event, line.goal));
             lines.collect()
         };
@@ -737,7 +834,14 @@ mod tests {
             json!({"key": "k", "watcher": "w/x", "text": "fix", "at": 9300, "sent_at": 9301});
         let goal = at_gate(Some("others"), 9100);
         let (before, after) = (queue(was), queue(goal.clone()));
-        let lines = moves(&before, &after, &Event::Start {}, &follows(), 9400);
+        let lines = moves(
+            &before,
+            &after,
+            &Event::Start {},
+            &follows(),
+            9400,
+            &Default::default(),
+        );
         let lines: Vec<(String, Option<Next>)> = lines
             .into_iter()
             .map(|line| (line.event, line.next))

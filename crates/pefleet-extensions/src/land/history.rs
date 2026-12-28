@@ -23,7 +23,7 @@ impl Land {
         Ok(sources)
     }
 
-    pub(super) fn history(&self, world: &World, mut look: Vec<u8>) -> Result<(), End> {
+    pub(super) fn history(&self, world: &World, mut look: super::Look) -> Result<(), End> {
         let sources = self.sources(world)?;
         let mut rejected = Vec::new();
         let mut theirs = Vec::new();
@@ -86,7 +86,7 @@ impl Land {
                 rest
             };
             if !trim(&rest).is_empty() {
-                look.extend(message!(
+                look.message.extend(message!(
                     " It would also bring commits that are not from this goal and not on ",
                     &self.target,
                     ": ",
@@ -102,11 +102,11 @@ impl Land {
     fn ask_again(
         &self,
         world: &World,
-        look: Vec<u8>,
+        look: super::Look,
         rejected: &[u8],
         theirs: &[Vec<u8>],
     ) -> Result<(), End> {
-        if look.is_empty() && rejected.is_empty() {
+        if look.message.is_empty() && rejected.is_empty() {
             return Ok(());
         }
         let parked = world.status().is_some_and(|s| s == "park");
@@ -136,7 +136,15 @@ impl Land {
                 "."
             )
         };
-        why.extend(look);
+        if let Some(dir) = world.check_observation_dir() {
+            let reason = look.reason.unwrap_or(if rejected.is_empty() {
+                "foreign_commits"
+            } else {
+                "rejected_work"
+            });
+            let _ = std::fs::create_dir(dir.join(reason));
+        }
+        why.extend(look.message);
         Err(End::Person(why))
     }
 }

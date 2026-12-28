@@ -449,6 +449,7 @@ impl Engine {
         self.write_sleep_in(lock)?;
         let before = lock.read().map_err(Refused::Unreadable)?;
         let Decision {
+            parks,
             queue,
             effects,
             own,
@@ -497,7 +498,7 @@ impl Engine {
                 .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
             // Under the same lock, so that the lines are in the order of the decisions
             let config = &self.settings.kernel;
-            let mut moves = moves(&before, &queue, event, config, now);
+            let mut moves = moves(&before, &queue, event, config, now, &parks);
             let answer = taken.and_then(|t| t.card.answers.last());
             if let Some(at) = saved.or_else(|| answer.map(|a| Some(a.at)))
                 && let Event::Approve { goal, .. }

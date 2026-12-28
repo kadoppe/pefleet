@@ -8,6 +8,7 @@ use crate::line::START_AGAIN_SECS;
 use crate::queue::Stamp;
 use crate::status::Status;
 use crate::text::{agent_name, fmt_secs, one_line};
+use crate::times::ParkReason;
 use serde_json::json;
 
 impl Work<'_> {
@@ -128,7 +129,7 @@ impl Work<'_> {
     pub fn launch_failed(&mut self, id: &str, seen: &Stamp, reason: &str, may_pass: bool) -> Done {
         self.launching(id, seen)?;
         if !may_pass || self.goal(id).failed_start().is_some() {
-            self.give_up(id, reason, false);
+            self.give_up(id, reason, false, ParkReason::LaunchFailed);
             return Ok(());
         }
         let again_at = self.now + START_AGAIN_SECS;
@@ -156,7 +157,7 @@ impl Work<'_> {
         }
         if self.goal(id).errand_launching() {
             let why = "pefleet had to stop before it was sent";
-            self.give_up(id, why, false);
+            self.give_up(id, why, false, ParkReason::LaunchInterrupted);
             return Ok(());
         }
         if self.goal(id).failed_start().is_some() {
@@ -237,7 +238,7 @@ impl Work<'_> {
 
     pub fn not_delivered(&mut self, id: &str, seen: &Stamp, what: What, reason: &str) -> Done {
         self.sending(id, seen, what)?;
-        self.give_up(id, reason, false);
+        self.give_up(id, reason, false, ParkReason::DeliveryFailed);
         Ok(())
     }
 
@@ -257,14 +258,14 @@ impl Work<'_> {
         }
         if goal.status() == Status::Launching {
             let why = "the last launch was interrupted (the prompt may or may not have been sent)";
-            self.give_up(id, why, false);
+            self.give_up(id, why, false, ParkReason::LaunchInterrupted);
             return Ok(());
         }
         // As with a launch for a step, whoever asks knows that nobody is at it any more.
         if goal.errand_launching() {
             let why =
                 "pefleet stopped while it started a new worker for the errand (nothing was sent)";
-            self.give_up(id, why, false);
+            self.give_up(id, why, false, ParkReason::LaunchInterrupted);
             return Ok(());
         }
         if !goal.errand_sending() {
@@ -291,7 +292,7 @@ impl Work<'_> {
             ));
         } else {
             let why = "pefleet stopped while it sent the errand (it may or may not have arrived)";
-            self.give_up(id, why, false);
+            self.give_up(id, why, false, ParkReason::DeliveryFailed);
         }
         Ok(())
     }

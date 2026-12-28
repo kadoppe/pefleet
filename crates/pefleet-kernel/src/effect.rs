@@ -8,6 +8,8 @@ use serde_json::Value;
 /// The new queue, and what to do once it has been written, in this order
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decision {
+    /// Only for history, consumed with this decision.
+    pub parks: std::collections::BTreeMap<String, crate::times::ParkReason>,
     pub queue: Queue,
     pub effects: Vec<Effect>,
     /// This answers a command. Whoever gave it gets to read what goes into the log.

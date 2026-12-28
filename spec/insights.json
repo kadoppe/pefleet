@@ -1,5 +1,32 @@
 [
   {
+    "name":"park counts use the stop time, even on a repeated visit, and ignore free text",
+    "steps":[{"name":"work"}],
+    "lines":[
+      [9,"c","park","work","parked"],
+      [10,"a","park","work","parked",{"park_reason_code":"worker_request"}],
+      [11,"a","park","work","parked",{"park_reason_code":"worker_request"}],
+      [12,"b","park","work","parked",{"park_reason_code":"worker_request"}],
+      [13,"a","remove","work",null],
+      [14,"d","park","work","parked",{"park_reason_code":{"worker_request":true}}],
+      [15,"d","park","work","parked",{"park_reason_code":"private"}],
+      [16,"b","park","work","parked",{"message":"worker_request"}],
+      [17,"b","return","work","gate",{"park_reason_code":"worker_request"}],
+      [20,"a","park","work","parked",{"park_reason_code":"worker_request"}],
+      [30,"a","park","work","parked"]
+    ],
+    "looks":[
+      {"from":10,"to":20,"expect":{"park_reasons":[{"reason":"worker_request","stops":3,"goals":2},{"reason":"unknown","stops":3,"goals":2}]}},
+      {"from":20,"to":30,"expect":{"park_reasons":[{"reason":"worker_request","stops":1,"goals":1}]}}
+    ],
+    "compares":[
+      {"before":[10,20],"after":[20,30],"expect":{},"has":[
+        {"what":"park_stops","reason":"worker_request","unit":"stops","before":3,"after":1,"difference":-2,"counts":{"before":2,"after":1}},
+        {"what":"park_stops","reason":"unknown","before":3,"after":0,"difference":-3,"counts":{"before":2,"after":0}}]},
+      {"before":[0,9],"after":[20,30],"expect":{},"has":[{"what":"park_stops","reason":"worker_request","before":null,"after":1,"difference":null,"counts":{"before":null,"after":1}}]}
+    ]
+  },
+  {
     "name":"a first-step continuation through pending needs the mark of that reset",
     "steps":[{"name":"work"}],
     "lines":[
@@ -2318,7 +2345,8 @@
             {"what": "at_gates", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
             {"what": "parked", "unit": "secs_per_done", "before": 300, "after": 100, "difference": -200, "counts": null},
             {"what": "held_by_parked", "unit": "secs_per_done", "before": 300, "after": 100, "difference": -200, "counts": null},
-            {"what": "alone", "unit": "percent_of_time", "before": 30, "after": 10, "difference": -20, "counts": null}
+            {"what": "alone", "unit": "percent_of_time", "before": 30, "after": 10, "difference": -20, "counts": null},
+            {"what": "park_stops", "reason": "unknown", "unit": "stops", "before": 1, "after": 1, "difference": 0, "counts": {"before": 1, "after": 1}}
           ]
         }
       }

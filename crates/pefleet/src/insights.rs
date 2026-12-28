@@ -79,6 +79,17 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     lines.extend(quick(found));
     lines.extend(longest(found));
     lines.extend(elsewhere(found));
+    if !found.park_reasons.is_empty() {
+        lines.push("PARKS".into());
+        for row in &found.park_reasons {
+            lines.push(format!(
+                "  {}  {} on {}",
+                row.reason.code(),
+                plural(row.stops, "stop"),
+                plural(row.goals, "goal")
+            ));
+        }
+    }
     lines.extend(cards(found));
     lines.extend(again(found));
     lines.extend(themes(found));
@@ -538,13 +549,14 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
 // --- Two periods ------------------------------------------------------------------
 
 /// The blocks of the table, in the order in which the kernel has the numbers
-const BLOCKS: [&str; 6] = [
+const BLOCKS: [&str; 7] = [
     "GOALS",
     "WAITED, PER GOAL DONE",
     "WORKED, PER VISIT TO THE STEP",
     "SLOTS, READY AND PERSON",
     "CARDS",
     "AGAIN, PER 100 VISITS TO THE STEP",
+    "PARKS (distinct goals)",
 ];
 
 /// The position of that about cards
@@ -688,6 +700,7 @@ fn label(number: &What) -> (usize, String) {
         What::WaitedToStart => (3, "waited to start, per goal done"),
         What::AtGates => (3, "at gates, per goal done"),
         What::AtQuickGates => (3, "for quick decisions, per goal done"),
+        What::ParkStops { reason } => (6, reason.code()),
         What::Parked => (3, "parked, per goal done"),
         What::HeldByParked => (3, "held up by parked goals, per goal done"),
         What::Alone => (3, "nobody worked while goals were there"),
@@ -735,7 +748,9 @@ fn row(number: &Number) -> Vec<String> {
 /// A value with its unit. `percent` is what stands behind a percentage.
 fn amount(unit: Unit, value: i64, percent: &str) -> String {
     match unit {
-        Unit::Goals | Unit::Cards | Unit::GoalsPerDay | Unit::Per100Visits => value.to_string(),
+        Unit::Stops | Unit::Goals | Unit::Cards | Unit::GoalsPerDay | Unit::Per100Visits => {
+            value.to_string()
+        }
         Unit::Secs | Unit::SecsPerDone | Unit::SecsPerVisit => fmt_secs(value),
         Unit::PercentOfDone | Unit::PercentOfTime => format!("{value}{percent}"),
     }

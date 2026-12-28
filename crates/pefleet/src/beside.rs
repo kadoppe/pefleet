@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use pefleet_kernel::{Answer, Queue};
+use pefleet_kernel::Queue;
 
 use crate::checks::Held;
-use crate::extension::Job;
+use crate::extension::{CheckAnswer, Job};
 use crate::stop;
 
 /// A check that has begun, as the queue says. Its lock file goes away with this, so drop it only after the answer is
@@ -31,13 +31,13 @@ pub struct Landed {
     pub id: String,
     pub begun: Begun,
     /// The answer, or what a panic in the thread left
-    pub ended: Result<(Answer, String), Box<dyn Any + Send>>,
+    pub ended: Result<CheckAnswer, Box<dyn Any + Send>>,
 }
 
 struct Flight {
     id: String,
     begun: Begun,
-    thread: JoinHandle<(Answer, String)>,
+    thread: JoinHandle<CheckAnswer>,
     stop: &'static AtomicBool,
 }
 
@@ -73,10 +73,11 @@ impl Beside {
         stop: &'static AtomicBool,
     ) -> Result<(), Box<(Begun, io::Error)>> {
         let name = format!("check {id}");
+        let run = begun.run.clone();
         let spawned = stop::without_signals(|| {
             thread::Builder::new()
                 .name(name)
-                .spawn(move || job.run(stop))
+                .spawn(move || job.run_check(&run, stop))
         });
         match spawned {
             Ok(thread) => {

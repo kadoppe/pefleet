@@ -269,17 +269,19 @@ impl Engine {
     }
 
     /// Run the program of a check, and wait for it. If pefleet is told to end meanwhile, there is no answer.
-    fn wait_for_check(&self, id: &str, begun: &Begun) -> Chain<(Answer, String)> {
+    fn wait_for_check(&self, id: &str, begun: &Begun) -> Chain<extension::CheckAnswer> {
         let held = match &begun.held {
             Ok(held) => held,
             Err(error) => {
                 let why = format!("cannot create its lock file: {error}");
-                return Ok((Answer::Broken, why));
+                return Ok((Answer::Broken, why, None));
             }
         };
         let goal = goal_in(&begun.queue, id)?;
         let job = extension::prepare(&self.settings, goal, &begun.name, Some(held.share()));
-        let answer = self.wait_for(&job);
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        let answer =
+            self.after_job(job.run_check(&begun.run, self.settings.stop.unwrap_or(&NEVER)));
         if matches!(answer, Err(Halt::Stopped)) {
             // The program has ended. If this cannot be written, the next round finds the lock free.
             let what = format!("{id}: stopping the check");
@@ -318,7 +320,7 @@ impl Engine {
             Ok(held) => held.share(),
             Err(error) => {
                 let why = format!("cannot create its lock file: {error}");
-                return self.answer_check(id, begun, (Answer::Broken, why));
+                return self.answer_check(id, begun, (Answer::Broken, why, None));
             }
         };
         let goal = goal_in(&begun.queue, id)?;
@@ -367,7 +369,7 @@ impl Engine {
         &self,
         id: &str,
         begun: Begun,
-        (answer, message): (Answer, String),
+        (answer, message, observation): extension::CheckAnswer,
     ) -> Chain<()> {
         let goal = goal_in(&begun.queue, id)?;
         // The kernel asks the check again if nobody knows the commit. It has no word for changes that nobody knows of, so
@@ -383,6 +385,7 @@ impl Engine {
         let settled = self.ask(Some(id), &|known| {
             let work = known.work(look);
             Event::CheckAnswered {
+                observation,
                 goal: id.into(),
                 run: begun.run.clone(),
                 answer,
@@ -403,7 +406,7 @@ impl Engine {
     fn check_for_accept(&self, id: &str, index: usize) -> Chain<CheckResult> {
         let begun = self.begin_check(id, Some(index))?;
         let begun = begun.ok_or_else(|| format!("the check {index} did not begin"))?;
-        let (answer, message) = self.wait_for_check(id, &begun)?;
+        let (answer, message, _) = self.wait_for_check(id, &begun)?;
         let goal = goal_in(&begun.queue, id)?;
         let result = CheckResult {
             name: begun.name.clone(),
@@ -428,7 +431,10 @@ impl Engine {
     /// Run a check, a watcher or a condition here and now. One that was cut off has no answer.
     pub(crate) fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
         static NEVER: AtomicBool = AtomicBool::new(false);
-        let answer = job.run(self.settings.stop.unwrap_or(&NEVER));
+        self.after_job(job.run(self.settings.stop.unwrap_or(&NEVER)))
+    }
+
+    fn after_job<T>(&self, answer: T) -> Chain<T> {
         if self.settings.stopped() {
             return Err(Halt::Stopped);
         }

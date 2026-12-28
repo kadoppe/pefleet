@@ -19,7 +19,7 @@ use crate::json::{get, items, text};
 use crate::past::{Hole, Past, Run, Stay};
 use crate::queue::{Goal, Queue, Step};
 use crate::status::{Status, Time};
-use crate::times::{Move, State, present};
+use crate::times::{Move, ParkReason, State, present};
 
 // These come from looking at one day, so the documentation does not promise them.
 
@@ -44,6 +44,14 @@ pub const AGAIN: usize = 3;
 pub struct Period {
     pub from: Time,
     pub to: Time,
+}
+
+/// A stop is a move, even if the goal resumes in the same second.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ParkCount {
+    pub reason: ParkReason,
+    pub stops: usize,
+    pub goals: usize,
 }
 
 /// This is what `pefleet insights --json` prints, whose keys docs/STABILITY.md does not promise yet. Durations are seconds. Those of
@@ -71,6 +79,7 @@ pub struct Insights {
     pub slots: Slots,
     pub not_started: NotStarted,
     pub person: Person,
+    pub park_reasons: Vec<ParkCount>,
     /// How long decisions waited, as far as the cards say. None if nobody knows that for all of the period
     pub cards: Option<CardInsights>,
     pub steps: Vec<StepInsights>,
@@ -445,6 +454,7 @@ pub fn find(
         slots: Slots::default(),
         not_started: NotStarted::default(),
         person: Person::default(),
+        park_reasons: Vec::new(),
         cards: cards.and_then(|cards| card_times::find(cards, &halts, past, queue, period)),
         steps: Vec::new(),
         themes: Vec::new(),
@@ -965,6 +975,7 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
     }
     let mut here: HashMap<&str, Visit> = HashMap::new();
     let mut moved: BTreeSet<&str> = BTreeSet::new();
+    let mut parks: BTreeMap<ParkReason, (usize, BTreeSet<&str>)> = BTreeMap::new();
     for line in past.moves.iter().filter(|line| line.at < period.to) {
         let counts = line.at >= period.from;
         if line.event == "fix" {
@@ -977,6 +988,12 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
             moved.insert(&line.goal);
         }
         match line.event.as_str() {
+            "park" if counts => {
+                let code = line.park_reason_code.unwrap_or(ParkReason::Unknown);
+                let (stops, goals) = parks.entry(code).or_default();
+                *stops += 1;
+                goals.insert(&line.goal);
+            }
             "done" if counts && line.was.is_some() => found.done.push(Done {
                 goal: line.goal.clone(),
                 at: line.at,
@@ -1030,6 +1047,14 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
         here.insert(&line.goal, next);
     }
     found.moved = moved.len();
+    found.park_reasons = parks
+        .into_iter()
+        .map(|(reason, (stops, goals))| ParkCount {
+            reason,
+            stops,
+            goals: goals.len(),
+        })
+        .collect();
 }
 
 /// Add up for each theme what its goals did.

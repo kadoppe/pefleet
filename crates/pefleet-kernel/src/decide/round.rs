@@ -10,6 +10,7 @@ use crate::queue::{Goal, Stamp, minutes};
 use crate::sleeps::Sleeps;
 use crate::status::{CheckRun, ParkedBy, Phase, Status, Time};
 use crate::text::{self, fmt_secs, one_line};
+use crate::times::ParkReason;
 
 /// The facts about the worker of a goal, and what follows from them. Asking for one that is missing ends the
 /// decision with [`Refusal::need`], so the order of the questions is the order in which the caller looks.
@@ -281,13 +282,13 @@ impl Work<'_> {
             false => look,
         };
         let worker = look.worker()?;
-        let give_up = |work: &mut Self, why: &str| {
-            work.give_up(id, why, false);
+        let give_up = |work: &mut Self, why: &str, code| {
+            work.give_up(id, why, false, code);
             Ok(())
         };
         if *worker == Worker::Gone {
             let why = format!("the worker is gone ({})", text::agent_name(id));
-            return give_up(self, &why);
+            return give_up(self, &why, ParkReason::WorkerGone);
         }
         self.leave_dialog(id, worker);
 
@@ -309,7 +310,9 @@ impl Work<'_> {
                 self.limit_is_over(id, look.goal.time("started_at").unwrap_or(self.now));
             }
             match screen {
-                Screen::Human { human, .. } => return give_up(self, &human_decision(human)),
+                Screen::Human { human, .. } => {
+                    return give_up(self, &human_decision(human), ParkReason::WorkerRequest);
+                }
                 Screen::Done if !look.agent_running()? => {
                     let unmet = look.unmet()?.join("\n");
                     if unmet.is_empty() {
@@ -362,7 +365,7 @@ impl Work<'_> {
                 "timed out ({} min, agent status: {status}{git})",
                 limit / 60
             );
-            return give_up(self, &why);
+            return give_up(self, &why, ParkReason::WorkerTimeout);
         }
         if silent {
             return Ok(());
@@ -410,7 +413,7 @@ impl Work<'_> {
                 return Ok(());
             }
         }
-        self.give_up(id, text::AT_DIALOG, false);
+        self.give_up(id, text::AT_DIALOG, false, ParkReason::Dialog);
         Ok(())
     }
 
@@ -536,7 +539,16 @@ impl Work<'_> {
     /// A worker that has declared completion needs a new token, because that declaration stays on the screen.
     fn nudge(&mut self, id: &str, what: What, text: &str, why: &str, token: &str) -> Done {
         if self.goal(id).int("nudges") >= 1 {
-            self.give_up(id, why, false);
+            self.give_up(
+                id,
+                why,
+                false,
+                if what == What::DeclareAgain {
+                    ParkReason::UnmetConditions
+                } else {
+                    ParkReason::WorkerStalled
+                },
+            );
             return Ok(());
         }
         let now = self.now;
@@ -561,7 +573,7 @@ impl Work<'_> {
             return Ok(());
         }
         if let Some(asked) = look.human_decision()? {
-            self.give_up(id, &asked, false);
+            self.give_up(id, &asked, false, ParkReason::WorkerRequest);
         } else if check.phase == Phase::Later {
             self.put_check(id, Phase::Queued, check);
         }

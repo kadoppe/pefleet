@@ -2294,6 +2294,7 @@
       "head": "abc",
       "facts": {"worker": "idle", "screen": {"human": "which one?", "after_done": true}}
     },
+    "moves": [{"at": 10000, "event": "park", "park_reason_code": "worker_request", "goal": "a", "was": "one/working", "since": 9900, "step": "one", "index": 0, "of": 1, "gate": false, "resources": [], "state": "parked", "commit": null, "ready": 0}],
     "change": {
       "a": {
         "set": {"status": "park", "park_reason": "needs a human decision: which one?", "parked_at": 10000},

@@ -38,6 +38,7 @@ pub fn decide(
     now: Time,
 ) -> Result<Decision, Refusal> {
     let mut work = Work {
+        parks: Default::default(),
         queue: queue.clone(),
         config,
         now,
@@ -127,6 +128,7 @@ pub fn decide(
             None => work.start_check(goal, run, facts)?,
         },
         Event::CheckAnswered {
+            observation,
             goal,
             run,
             answer,
@@ -138,6 +140,7 @@ pub fn decide(
             facts,
         } => {
             let checked = check::Checked {
+                observation: *observation,
                 id: goal,
                 run,
                 token,
@@ -414,6 +417,7 @@ pub fn decide(
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
     Ok(Decision {
+        parks: work.parks,
         queue: work.queue,
         effects: work.effects,
         own: event.is_command(),
@@ -424,6 +428,7 @@ type Done = Result<(), Refusal>;
 
 /// A decision in the making
 struct Work<'a> {
+    parks: std::collections::BTreeMap<String, times::ParkReason>,
     queue: Queue,
     config: &'a Config,
     now: Time,
@@ -580,7 +585,7 @@ impl Work<'_> {
 
     /// The worker cannot or must not go on with its current request. An errand ends, and the goal stays where
     /// it is. Otherwise the goal is parked: the worker stays, and a person takes over.
-    fn give_up(&mut self, id: &str, reason: &str, by_check: bool) {
+    fn give_up(&mut self, id: &str, reason: &str, by_check: bool, code: times::ParkReason) {
         let now = self.now;
         self.update(id, Goal::cancel_check);
         if let Some(reading) = self.goal(id).reading() {
@@ -607,6 +612,7 @@ impl Work<'_> {
             self.notify(format!("pefleet: an errand of {id} failed"), reason.into());
             return;
         }
+        self.parks.insert(id.into(), code);
         self.update(id, |g| {
             g.del(&["no_pr_request"]);
             g.set("status", "park");
@@ -638,7 +644,7 @@ impl Work<'_> {
             let why = format!(
                 "the agent {name} is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"
             );
-            self.give_up(id, &why, false);
+            self.give_up(id, &why, false, times::ParkReason::WorktreeMissing);
             return Ok(());
         }
         let limit = goal.usage_limit();

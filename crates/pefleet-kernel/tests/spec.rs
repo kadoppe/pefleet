@@ -1176,7 +1176,8 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
             &decision.queue,
             &event,
             &case.config,
-            case.now
+            case.now,
+            &decision.parks
         ));
         if !same(&moves, wanted) {
             return Err(format!("expected moves: {wanted}\nactual:         {moves}"));

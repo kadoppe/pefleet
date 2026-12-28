@@ -63,7 +63,7 @@ pub struct Number {
     /// `after` minus `before`, as they are here. None if one of them is
     pub difference: Option<i64>,
     /// How many goals waited, or how many visits to the step ended. For cards, how many answers there were, or how many
-    /// gates had no card. None for numbers that are about neither
+    /// gates had no card. For park stops, how many distinct goals stopped for this reason.
     pub counts: Option<Counts>,
 }
 
@@ -105,6 +105,9 @@ pub enum What {
     /// For quick decisions. This is part of the time at gates.
     AtQuickGates,
     Parked,
+    ParkStops {
+        reason: crate::times::ParkReason,
+    },
     /// Waiting for what parked goals held. This is part of the waiting above.
     HeldByParked,
     /// Nobody worked, and a goal was at a gate or parked.
@@ -135,6 +138,7 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
+    Stops,
     Goals,
     Cards,
     /// As it is, and divided by nothing
@@ -160,6 +164,7 @@ pub fn compare(before: Insights, after: Insights) -> Comparison {
     numbers.extend(both.slots_and_person());
     numbers.extend(both.cards());
     numbers.extend(both.again());
+    numbers.extend(both.parks());
     Comparison {
         doubts,
         numbers,
@@ -474,6 +479,28 @@ impl Both<'_> {
     }
 
     /// What was done more than once
+    fn parks(&self) -> Vec<Number> {
+        let reasons: BTreeSet<_> = self
+            .0
+            .iter()
+            .flat_map(|side| side.park_reasons.iter().map(|row| row.reason))
+            .collect();
+        reasons
+            .into_iter()
+            .map(|reason| {
+                let rows = self
+                    .0
+                    .map(|side| side.park_reasons.iter().find(|row| row.reason == reason));
+                self.row(
+                    What::ParkStops { reason },
+                    Unit::Stops,
+                    rows.map(|row| Some(int(row.map_or(0, |r| r.stops)))),
+                    Some(rows.map(|row| row.map_or(0, |r| r.goals))),
+                )
+            })
+            .collect()
+    }
+
     fn again(&self) -> Vec<Number> {
         let mut numbers = Vec::new();
         let steps = self.each_step();

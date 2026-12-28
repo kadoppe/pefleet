@@ -209,6 +209,10 @@ fn what_is_committed_while_a_gate_opens_does_not_land_unseen() {
             s.finish("a");
             s.run("tick");
             assert_eq!(s.status("a"), "park", "{way}");
+            let history = read(&s.home().join("history.jsonl"));
+            let last: Value = serde_json::from_str(history.lines().last().unwrap()).unwrap();
+            assert_eq!(last["park_reason_code"], "changes_after_approval");
+            assert!(!history.contains("later.txt"));
             let why = "the worker changed more than the conflicts: later.txt";
             assert!(s.log().contains(why), "{way}: {}", s.log());
             assert_eq!(s.tip("main"), main, "{way}");

@@ -225,6 +225,8 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 
 ## `insights.json`
 
+A `park` move can carry `park_reason_code`. The optional `observation` of `check_answered` can refine a check asking for a person only when that answer causes the stop. Each park in the half-open period contributes to `park_reasons` even if its code is unknown. The `park_stops` comparison gives stops and the distinct goal counts for the reason.
+
 This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or more of `looks` for a period, `compares` for two periods, `recap` for current needs and changes, and `retro` for a review with an empty current queue. Each entry of `retro` gives the signal, zero-based step index and occurrence count in report order.
 
 A case may also have a `recap` with inclusive `from` and `to`, a queue of `goals` at `as_of` and the IDs with pending verdicts in `answered`. Compare `gap` and the ordered rows in `expect`, each with ID, group, last event and completion time. Missing values are null.

@@ -119,4 +119,6 @@ Name the pipeline for real work in this repository. If that is not settled, offe
 
 When interpreting insights, distinguish time waiting on a condition from the person's time. Where available, subtract `parked_condition_secs` from `parked_secs`. Named question durations belong to cards and can overlap goal time. Do not add the two totals.
 
+When `insights --json` includes `park_reasons`, compare stops with distinct goals to see whether a reason recurs across goals. For `park_stops`, compare similar periods and check unknown coverage. Never infer causes from messages or treat recurrence alone as a reason to weaken a safeguard.
+
 When `insights --json` includes `cards.action`, separate the operator's wait after a take from the worker's wait after application. A direct inbox decision skips the take. An open reply can be a question. Keep missing links unknown and never add these overlapping times to time waiting for the person.

@@ -22,6 +22,7 @@ mod gates;
 mod goals;
 mod guide;
 mod inbox;
+mod insights;
 mod issues;
 mod landing;
 mod limits;

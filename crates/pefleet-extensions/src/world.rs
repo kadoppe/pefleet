@@ -18,6 +18,12 @@ pub struct World {
 }
 
 impl World {
+    pub fn check_observation_dir(&self) -> Option<PathBuf> {
+        set("PEFLEET_CHECK_OBSERVATION_DIR")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+    }
+
     pub fn user_home(&self) -> Option<PathBuf> {
         set("HOME").map(PathBuf::from)
     }

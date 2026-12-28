@@ -269,6 +269,12 @@ Use the exact listed pattern. For `added`, use the file's line number in that co
 
 After checking what the remaining checks may do, use `pefleet accept ID` to retry a parked goal. `pefleet done` skips checks.
 
+### Reporting a reason for a stop
+
+A check that exits with 20 can optionally tell [insights](REPORTS.md#why-goals-stopped) which safeguard applied. If `PEFLEET_CHECK_OBSERVATION_DIR` is set and nonempty, create one empty directory under it before exiting. Its name must be `changes_after_approval`, `approval_unknown`, `conflict_resolution_unproven`, `rejected_work` or `foreign_commits`. Use only a reason that the check established itself. Leave the directory alone if none fits. Ignore failures and keep the same message and exit code.
+
+The parent directory belongs to one run. Missing or conflicting observations leave the general `check_person` reason. The observation cannot grant approval or change the outcome.
+
 ### Exit codes
 
 | Exit code | Meaning | After a check | After a [watcher](#watching-goals-that-wait) |

@@ -143,6 +143,8 @@ pub enum Event {
     },
     /// This has no stamp. It counts if the goal still has the record of this run, and nobody has cancelled it.
     CheckAnswered {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observation: Option<crate::times::ParkReason>,
         goal: String,
         run: String,
         answer: Answer,

@@ -2230,6 +2230,8 @@ wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
 
+A park carries one reason code from the decision that stopped the goal. The code travels with that decision to its history line. Keeping it on the goal could let a later stop inherit it. Check messages can contain paths or private text, and the same exit code can cover several safeguards. A check can therefore report one of a few fixed observations separately. Only a check that actually parks the goal for a person can refine the reason. A missing observation changes no decision. Counting the moves keeps even a stop and a resumption in the same second visible.
+
 The history also knows what a follower said at a gate, so that `insights` can tell the time of the person from the
 time of others. It records the word of the follower, the fact, and not the result of `waits_elsewhere`. That
 result also changes with the clock and with watchers, without any decision, so no line could be written at the

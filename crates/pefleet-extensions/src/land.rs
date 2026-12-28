@@ -51,6 +51,12 @@ fn some(items: &[&[u8]]) -> OsString {
     OsString::from_vec(list)
 }
 
+#[derive(Default)]
+struct Look {
+    message: Vec<u8>,
+    reason: Option<&'static str>,
+}
+
 pub fn run(world: &World) -> Result<Answer, End> {
     let files = LandingFiles(world.state()?);
     let (Some(_), Some(branch)) = (world.worktree(), world.own_branch()) else {
@@ -113,7 +119,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
             "\""
         )));
     }
-    let mut look = Vec::new();
+    let mut look = Look::default();
     let conflicts = land.review(world, &mut look)?;
     land.history(world, look)?;
     world.may_change();
@@ -174,7 +180,7 @@ impl Land {
 
     /// Repeat the merge independently. Only paths that Git could not merge
     /// are left to the worker, and even those need proof after an automatic gate.
-    fn review(&self, world: &World, look: &mut Vec<u8>) -> Result<Vec<u8>, End> {
+    fn review(&self, world: &World, look: &mut Look) -> Result<Vec<u8>, End> {
         let approved = self.git.commit(&world.step_commit().unwrap_or_default())?;
         let mut expected = self.trunk.clone();
         let mut conflicts = Vec::new();
@@ -222,7 +228,8 @@ impl Land {
         if !others.is_empty() {
             let path = self.diff(&expected)?;
             if known.is_some() {
-                look.extend(message!(
+                look.reason = Some("changes_after_approval");
+                look.message.extend(message!(
                     " After the approval, the worker changed more than the conflicts: ",
                     some(&others),
                     ". See ",
@@ -230,7 +237,8 @@ impl Land {
                     "."
                 ));
             } else {
-                look.extend(message!(
+                look.reason = Some("approval_unknown");
+                look.message.extend(message!(
                     " It is not known which commit was approved. See ",
                     path,
                     " for all that would land."
@@ -244,7 +252,8 @@ impl Land {
             let fresh = self.unproven(&id, &conflicts)?;
             if !fresh.is_empty() {
                 let path = self.diff(&self.trunk)?;
-                look.extend(message!(" Nobody has looked at this work, and the worker resolved conflicts in another way than by keeping what both sides did: ",some(&fresh),". See ",path," for all that would land."));
+                look.reason.get_or_insert("conflict_resolution_unproven");
+                look.message.extend(message!(" Nobody has looked at this work, and the worker resolved conflicts in another way than by keeping what both sides did: ",some(&fresh),". See ",path," for all that would land."));
             }
         }
         Ok(conflicts)

@@ -10,10 +10,12 @@ use crate::json::{get, int};
 use crate::queue::{Check, Goal, object_at};
 use crate::status::{CheckRun, Phase, Time};
 use crate::text::{brief, first_line};
+use crate::times::ParkReason;
 use serde_json::{Value, json};
 
 /// What the caller has found after a check
 pub(super) struct Checked<'a> {
+    pub observation: Option<ParkReason>,
     pub id: &'a str,
     pub run: &'a str,
     /// For a new request
@@ -235,7 +237,7 @@ impl Work<'_> {
         };
         // The worker may have asked between the last round and the answer.
         if let Some(asked) = look.human_decision()? {
-            self.give_up(id, &asked, false);
+            self.give_up(id, &asked, false, ParkReason::WorkerRequest);
             return Ok(());
         }
         if is_silent(&record, checked.commit, checked.head) {
@@ -278,7 +280,7 @@ impl Work<'_> {
             }
             Answer::Fix if !check.warns => {
                 let why = format!("the check {name} still fails: {}", brief(message));
-                self.give_up(id, &why, true);
+                self.give_up(id, &why, true, ParkReason::CheckFailed);
                 return Ok(());
             }
             Answer::Fix => {
@@ -291,7 +293,15 @@ impl Work<'_> {
             Answer::Fine => {}
             Answer::Person => {
                 let why = format!("the check {name} needs a person: {}", brief(message));
-                self.give_up(id, &why, true);
+                self.give_up(
+                    id,
+                    &why,
+                    true,
+                    checked
+                        .observation
+                        .filter(|code| ParkReason::CHECK_OBSERVATIONS.contains(code))
+                        .unwrap_or(ParkReason::CheckPerson),
+                );
                 // A failed errand leaves the goal where it is.
                 if !goal.has_errand() {
                     let asked = asked_about(name, message, &record.commit, now);
@@ -301,7 +311,7 @@ impl Work<'_> {
             }
             Answer::Broken => {
                 let why = format!("cannot use the check {name}: {}", brief(message));
-                self.give_up(id, &why, true);
+                self.give_up(id, &why, true, ParkReason::CheckBroken);
                 return Ok(());
             }
             Answer::Later => {
@@ -368,7 +378,7 @@ impl Work<'_> {
         if waits >= CHECK_WAITS_MAX {
             let message = brief(message);
             let why = format!("the check {name} could not answer {waits} times: {message}");
-            self.give_up(id, &why, true);
+            self.give_up(id, &why, true, ParkReason::CheckWaitLimit);
             return;
         }
         let again = CheckRun { lost: 0, ..record };
@@ -390,7 +400,7 @@ impl Work<'_> {
         });
         if moves >= CHECK_MOVES_MAX {
             let why = format!("its work has changed {moves} times while it was checked");
-            return self.give_up(id, &why, true);
+            return self.give_up(id, &why, true, ParkReason::CheckWorkChanged);
         }
         self.log(format!(
             "CHECK {id}: its work has changed while it was checked, so the checks begin again"
@@ -419,7 +429,7 @@ impl Work<'_> {
                     g.object("check_run").insert("stuck".into(), true.into());
                 });
                 if wanted {
-                    self.give_up(id, &why, true);
+                    self.give_up(id, &why, true, ParkReason::CheckStuck);
                 } else {
                     self.log(format!("WARN {id}: {why}"));
                     self.notify(format!("pefleet: {id} needs a person"), why);
@@ -433,7 +443,7 @@ impl Work<'_> {
                         "the answer of the check {name} was lost {lost} times, because pefleet ended or could not write it. The check may be the reason"
                     );
                     self.update(id, |g| g.del(&["check_run"]));
-                    self.give_up(id, &why, true);
+                    self.give_up(id, &why, true, ParkReason::CheckLost);
                     return Ok(());
                 }
                 self.log(format!(

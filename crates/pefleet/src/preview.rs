@@ -90,6 +90,7 @@ impl Answered<'_> {
             },
         });
         let (goal, effects) = self.decide(goal, &|_| Event::CheckAnswered {
+            observation: None,
             goal: self.id.into(),
             run: RUN.into(),
             answer: self.answer,

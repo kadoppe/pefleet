@@ -132,6 +132,7 @@ NOT NOW
 - **OTHERS** is there if a [follower](OPERATING.md#who-has-the-next-move) has said that others or the worker had the next move at a gate, with the three places where goals waited for that longest. That time is a part of the time at gates, and PERSON leaves it out. The history has what the follower said whenever that changed. Lines that an older pefleet wrote do not have it, so for a goal that waited there already, the queue says since when the follower has said what it says now. What `inbox` decides by itself is not in the history: there, a watcher that asks for you, or a worker that has got no errand for long, makes the gate yours sooner. Without a follower, the line is missing, and everything at gates is the time of the person.
 - **PERSON** also says for how long nobody worked while goals were parked, or at gates where the next move was not somebody else's, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
 - **PERSON** has one more line if goals waited for [quick decisions](PIPELINES.md#quick-decisions). That time is a part of the time at gates where you had the next move. If an older pefleet has recorded the arrival, the time counts as that at other gates once the goal has left the gate.
+- **PARKS** shows how often work stopped for each reason and how many goals that affected. See [Why goals stopped](#why-goals-stopped).
 - **CARDS** says how long decisions waited, from the [cards](OPERATING.md#writing-a-card) of this queue. See [below](#how-long-decisions-wait). The line about cards without an answer at the end also says how many of them were at gates where others or the worker had the next move then.
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
 - **THEME** is a table that is only there if a goal with a [theme](CONCEPTS.md#themes-and-the-focus) was under way:
@@ -186,6 +187,30 @@ In `insights --json`, each period's `cards.action` has these fields.
 | `superseded`, `without_start`, `unlinked`, `partial` | Corrections replacing replies, decisions needing no worker step, unknown outcomes and a flag for incomplete evidence |
 
 Use the existing `cards.taken` and `cards.to_take` for collection across all cards. Standalone questions and program cards have no goal decision timing. Older commands, missing history or a stop that changed can leave the outcome unknown. An approval alone cannot recover the time of an earlier reply. Withdrawn or lost pending files cannot be counted retrospectively. The original card time to answer still uses the gate exit for direct verdicts. Use the new intervals to identify the portion after saving. Only timing and stop information accompany the decision in history. When a continuation goes back to pending, the next launch records the reset time that links it to that continuation. No reply text or answer reference is copied there.
+
+### Why goals stopped
+
+If one goal stopped twice and another once because the worker changed files outside the conflicts after approval, you see this line under PARKS.
+
+```text
+  changes_after_approval  3 stops on 2 goals
+```
+
+Each recorded `park` counts at the time of the stop, including the start of the period and excluding its end. A goal parked before the period can still add time to PERSON. Its earlier stop does not count again. Each goal ID counts once per reason in each period, even if reused. The same goal can appear under several reasons. A frequent safeguard may be doing its job.
+
+In `insights --json`, `park_reasons` lists `reason`, `stops` and `goals` for each reason observed, or is empty if none were recorded. The history keeps a code in `park_reason_code`. Missing, invalid and unfamiliar codes count as `unknown`, including stops from older versions. No message is used to guess a reason.
+
+| Reasons | What happened |
+|---|---|
+| `worker_request`, `dialog` | The worker asked for a person or waited at a dialog |
+| `worker_gone`, `worker_timeout`, `worker_stalled`, `unmet_conditions` | The worker disappeared, ran out of time, stalled after a reminder or again declared completion too early |
+| `launch_failed`, `launch_interrupted`, `delivery_failed`, `worktree_missing` | A launch failed or was interrupted, a request could not be delivered or the worktree of an adopted worker was gone |
+| `adopted_park` | Someone took over work with `adopt --park` |
+| `check_failed`, `check_broken`, `check_person` | A check still failed, could not run correctly or asked for a person without a specific code |
+| `check_wait_limit`, `check_work_changed`, `check_stuck`, `check_lost` | A check kept deferring, the work kept changing, a check was stuck or its answer kept getting lost |
+| `changes_after_approval`, `approval_unknown`, `conflict_resolution_unproven`, `rejected_work`, `foreign_commits` | A check reported changes outside conflicts after approval, an unknown approval, a resolution it could not verify, rejected work or other unexplained commits. If several apply, `trunk/land` reports the first in this order |
+
+In a comparison, PARKS shows stops with distinct goals in parentheses. The difference is the change in stops. A reason present on only one side counts as zero on the other if that period has history. Compare periods of similar length and check how many reasons were unknown before drawing conclusions.
 
 ### Comparing two periods
 
@@ -368,11 +393,11 @@ In `numbers`:
 
 | Key | Meaning |
 |---|---|
-| `what` | `done`, `done_rate`, `done_after` (with `step`), `waited` (with `kind`, `name`, `used_by` and `holder` as in `waiting`), `waited_other`, `waited_total`, `in_line_start`, `in_line_end`, `worked` (with `step`), `slots_full`, `ready_end`, `waited_to_start`, `at_gates`, `at_quick_gates` (only if one of the periods has such time), `parked`, `held_by_parked`, `alone`, `cards_written`, `cards_answered`, `answer_median`, `answer_longest`, `cards_waiting`, `cards_waiting_longest`, `take_median`, `take_longest`, `without_card`, `before_card` (those from `cards_written` on only if one of the periods had a card or a goal at a gate, or if its cards are not known), `fixes` (with `step` and `check`) or `sent_back` (with `step`) |
-| `unit` | `goals`, `cards`, `secs` (divided by nothing), `goals_per_day`, `percent_of_done`, `secs_per_done`, `secs_per_visit`, `percent_of_time` or `per_100_visits`. The visits are those to the step that ended in the period |
+| `what` | `done`, `done_rate`, `done_after` (with `step`), `waited` (with `kind`, `name`, `used_by` and `holder` as in `waiting`), `waited_other`, `waited_total`, `in_line_start`, `in_line_end`, `worked` (with `step`), `slots_full`, `ready_end`, `waited_to_start`, `at_gates`, `at_quick_gates` (only if one of the periods has such time), `parked`, `held_by_parked`, `alone`, `cards_written`, `cards_answered`, `answer_median`, `answer_longest`, `cards_waiting`, `cards_waiting_longest`, `take_median`, `take_longest`, `without_card`, `before_card` (those from `cards_written` on only if one of the periods had a card or a goal at a gate, or if its cards are not known), `fixes` (with `step` and `check`), `sent_back` (with `step`) or `park_stops` (with `reason`) |
+| `unit` | `stops`, `goals`, `cards`, `secs` (divided by nothing), `goals_per_day`, `percent_of_done`, `secs_per_done`, `secs_per_visit`, `percent_of_time` or `per_100_visits`. The visits are those to the step that ended in the period |
 | `before`, `after` | The values, rounded to whole numbers. `null` if a value is not known, or if there was nothing to divide by |
 | `difference` | `after` minus `before`, or `null` if one of them is |
-| `counts` | How many goals waited, or how many visits to the step ended, `before` and `after`. For `answer_median` and `take_median` it is the number of answers, and for `without_card` that of the gates. Each is `null` if nothing is recorded for that period, or if its cards are not known. `null` as a whole for numbers about neither |
+| `counts` | How many goals waited, or how many visits to the step ended, `before` and `after`. For `park_stops` it is the number of distinct goal IDs for the reason. For `answer_median` and `take_median` it is the number of answers, and for `without_card` that of the gates. Each is `null` if nothing is recorded for that period, or if its cards are not known. `null` as a whole for numbers about neither |
 
 All of these keys are always there. They can still change, because they are [not promised yet](STABILITY.md#not-yet). What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
 

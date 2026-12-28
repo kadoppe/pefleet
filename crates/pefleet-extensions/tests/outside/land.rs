@@ -543,7 +543,13 @@ fn changed_after_approval() {
         .unwrap();
     let tree = String::from_utf8(tree.stdout).unwrap();
     let expected = tree.lines().next().unwrap();
+    let observations = l.g.state("observations");
+    fs::create_dir(&observations).unwrap();
+    l.check.env("PEFLEET_CHECK_OBSERVATION_DIR", &observations);
     let said = l.stays(20, "more than the conflicts: ä b.txt.");
+    assert!(observations.join("changes_after_approval").is_dir());
+    l.check
+        .env("PEFLEET_CHECK_OBSERVATION_DIR", l.g.state("landing.diff"));
     assert_eq!(
         said.out,
         format!(

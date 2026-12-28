@@ -198,4 +198,6 @@ Then write the file of this queue in `runs/`, also if you found nothing. `until`
 
 If the person wants this every day, "Feedback about pefleet" in the documentation describes scheduling for Claude Code only.
 
+When `insights --json` includes `park_reasons`, compare stops with distinct goals to see whether a reason recurs across goals. For `park_stops`, compare similar periods and check unknown coverage. Never infer causes from messages or treat recurrence alone as a reason to weaken a safeguard.
+
 When `insights --json` includes `cards.action`, separate the operator's wait after a take from the worker's wait after application. A direct inbox decision skips the take. An open reply can be a question. Keep missing links unknown and never add these overlapping times to time waiting for the person.
