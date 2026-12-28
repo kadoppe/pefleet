@@ -747,6 +747,7 @@ fn what_insights_says() {
         "slots",
         "not_started",
         "person",
+        "park_reasons",
         "cards",
         "steps",
         "themes",

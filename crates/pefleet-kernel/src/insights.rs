@@ -988,7 +988,7 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
             moved.insert(&line.goal);
         }
         match line.event.as_str() {
-            "park" if counts => {
+            "park" if counts && !line.park_continues => {
                 let code = line.park_reason_code.unwrap_or(ParkReason::Unknown);
                 let (stops, goals) = parks.entry(code).or_default();
                 *stops += 1;

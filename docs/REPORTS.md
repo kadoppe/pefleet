@@ -196,7 +196,7 @@ If one goal stopped twice and another once because the worker changed files outs
   changes_after_approval  3 stops on 2 goals
 ```
 
-Each recorded `park` counts at the time of the stop, including the start of the period and excluding its end. A goal parked before the period can still add time to PERSON. Its earlier stop does not count again. Each goal ID counts once per reason in each period, even if reused. The same goal can appear under several reasons. A frequent safeguard may be doing its job.
+Each recorded `park` counts at the time of the stop, including the start of the period and excluding its end. A goal parked before the period can still add time to PERSON. Its earlier stop does not count again. When a worker writes a card during a stop, the history marks the same stop continuing with `park_continues`. Older histories can count the start and end of that errand as extra `unknown` stops because those lines look like fresh stops. Each goal ID counts once per reason in each period, even if reused. The same goal can appear under several reasons. A frequent safeguard may be doing its job.
 
 In `insights --json`, `park_reasons` lists `reason`, `stops` and `goals` for each reason observed, or is empty if none were recorded. The history keeps a code in `park_reason_code`. Missing, invalid and unfamiliar codes count as `unknown`, including stops from older versions. No message is used to guess a reason.
 

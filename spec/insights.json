@@ -4,8 +4,10 @@
     "steps":[{"name":"work"}],
     "lines":[
       [9,"c","park","work","parked"],
+      [10,"c","park","work","parked",{"park_continues":true}],
       [10,"a","park","work","parked",{"park_reason_code":"worker_request"}],
       [11,"a","park","work","parked",{"park_reason_code":"worker_request"}],
+      [11,"c","park","work","parked",{"park_continues":true}],
       [12,"b","park","work","parked",{"park_reason_code":"worker_request"}],
       [13,"a","remove","work",null],
       [14,"d","park","work","parked",{"park_reason_code":{"worker_request":true}}],
@@ -16,7 +18,7 @@
       [30,"a","park","work","parked"]
     ],
     "looks":[
-      {"from":10,"to":20,"expect":{"park_reasons":[{"reason":"worker_request","stops":3,"goals":2},{"reason":"unknown","stops":3,"goals":2}]}},
+      {"from":10,"to":20,"expect":{"person":{"parked_secs":24},"park_reasons":[{"reason":"worker_request","stops":3,"goals":2},{"reason":"unknown","stops":3,"goals":2}]}},
       {"from":20,"to":30,"expect":{"park_reasons":[{"reason":"worker_request","stops":1,"goals":1}]}}
     ],
     "compares":[

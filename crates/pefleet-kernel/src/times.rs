@@ -308,6 +308,10 @@ impl ParkReason {
     }
 }
 
+fn continues<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(from)? == true)
+}
+
 fn park_code<'de, D: Deserializer<'de>>(from: D) -> Result<Option<ParkReason>, D::Error> {
     let value = Value::deserialize(from)?;
     Ok(if value.is_string() {
@@ -327,6 +331,13 @@ pub struct Move {
         skip_serializing_if = "Option::is_none"
     )]
     pub park_reason_code: Option<ParkReason>,
+    /// Beginning or ending an errand can advance last_move during the same park.
+    #[serde(
+        default,
+        deserialize_with = "continues",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub park_continues: bool,
     /// Optional timing only. A malformed observation must not discard the move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_v1: Option<serde_json::Value>,
@@ -438,6 +449,7 @@ impl Move {
             of: goal.step_count(),
             gate: goal.at_no_pr() || goal.step(index).is_some_and(|step| step.is_gate()),
             park_reason_code: None,
+            park_continues: false,
             answer_v1: None,
             pending_since: was
                 .filter(|g| event == "launch" && matches!(g.status(), Status::Pending))
@@ -529,6 +541,11 @@ pub fn moves(
             let mut line = Move::new(name, was, goal, to, config, now);
             if name == "park" {
                 line.park_reason_code = parks.get(goal.id()).copied();
+                line.park_continues = line.park_reason_code.is_none()
+                    && was.is_some_and(|old| {
+                        matches!(old.status(), Status::Park { .. })
+                            && old.get("parked_at") == goal.get("parked_at")
+                    });
             }
             if goal.at_no_pr() && name == "arrive" {
                 line.no_pr = Some(
@@ -734,6 +751,29 @@ impl StepTimes {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_card_errand_keeps_the_same_park_at_both_ends() {
+        let mut goal = json!({"id":"a","prompt":"x","status":"park","parked_at":5});
+        let before = queue(goal.clone());
+        goal["errand"] = json!({"at":7,"kind":"card"});
+        let during = queue(goal.clone());
+        goal["errand"] = Value::Null;
+        goal["errands"] = json!([{"at":7,"ended_at":9,"kind":"card"}]);
+        let after = queue(goal);
+        for (from, to, now) in [(&before, &during, 7), (&during, &after, 9)] {
+            let lines = moves(
+                from,
+                to,
+                &Event::Start {},
+                &Config::default(),
+                now,
+                &Default::default(),
+            );
+            assert_eq!(lines[0].event, "park");
+            assert_eq!(json!(lines[0])["park_continues"], true);
+        }
+    }
 
     /// No event does both at the moment, so the data in `spec/` cannot say this.
     #[test]
