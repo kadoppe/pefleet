@@ -73,6 +73,7 @@ fn linear_preview_blocks_new_work_even_when_enabled() {
         setup(s, true);
         s.set("PEFLEET_TRACKER_PEOPLE", &format!("linear:{ID}"));
         let text = s.run("issues --planned");
+        assert!(!text.contains("provisional"));
         assert!(
             text.contains(URL) && text.contains("history") && text.contains("blocked"),
             "{text}"

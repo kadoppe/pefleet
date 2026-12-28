@@ -335,6 +335,7 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
         } else if let Some(Some(id)) = history.as_ref().and_then(|h| h.linked.get(&row.item)) {
             result["goal"] = json!(id);
         }
+        let mut progress = preview.then(Vec::new);
         let outcome = if duplicates.contains(&row.entry)
             || conflicts.contains(&row.item)
             || conflicts.contains(&row.url)
@@ -352,8 +353,11 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
                 _ => Err("unknown entry, check tracker access"),
             }
         } else if let (Some(h), Ok(steps)) = (&mut history, &prepared) {
+            if let Some(passed) = &mut progress {
+                passed.push("selection");
+            }
             h.free(row)
-                .and_then(|()| process(engine, b, row, h, steps, preview, &mut result))
+                .and_then(|()| process(engine, b, row, h, steps, progress.as_mut(), &mut result))
         } else {
             Err("cannot check admission")
         };
@@ -363,6 +367,10 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
                 result["state"] = json!("blocked");
                 result["reason"] = json!(why);
             }
+        }
+        if let Some(passed) = progress {
+            result["eligibility"] =
+                report::eligibility(&result["state"], passed, s.issue_check.is_some());
         }
         scan.rows.push(result);
     }
@@ -430,10 +438,13 @@ fn process(
     row: &Row,
     history: &mut History,
     steps: &Value,
-    preview: bool,
+    mut preview: Option<&mut Vec<&'static str>>,
     result: &mut Value,
 ) -> Result<&'static str, Problem> {
     let s = &engine.settings;
+    if let Some(passed) = &mut preview {
+        passed.push("history");
+    }
     ready(engine)?;
     b.unchanged(s)?;
     let reason = format!("{} ({})", b.fits.trim(), row.url);
@@ -442,6 +453,9 @@ fn process(
         .flatten()
         .filter(|f| f.policy)
         .ok_or("check policy.md")?;
+    if let Some(passed) = &mut preview {
+        passed.push("policy");
+    }
     let read = || {
         ready(engine)?;
         tracker::current(s, &b.selection, row)
@@ -451,8 +465,14 @@ fn process(
     if !issue.open {
         return Ok("closed");
     }
+    if let Some(passed) = &mut preview {
+        passed.push("current_issue");
+    }
     admit(&issue, &s.tracker_people)
         .map_err(|_| "check trusted author, acceptance and later edits")?;
+    if let Some(passed) = &mut preview {
+        passed.push("trust");
+    }
     let title = names::title(&issue.title);
     if history.local.is_none() {
         history.local = Some(names::Local::read(s, &history.branches)?);
@@ -476,7 +496,8 @@ fn process(
         return Err("pipeline changed during scan");
     }
 
-    if preview {
+    if let Some(passed) = preview {
+        passed.push("goal");
         result["goal"] = json!(id);
         history.ids.insert(chosen);
         return Ok("eligible");

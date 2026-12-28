@@ -124,8 +124,35 @@ All keys are required. Copy the exact text of a nonempty `policy.md`, including 
 }
 ```
 
-4. Run `pefleet issues --planned` or `pefleet issues --planned --json`. Both read the live board even with the switch off. They write no goals, reports or cards. Compare the binding, names and **whole backlog** with the board. JSON lines give the binding, an entry per item and an end record with count and completeness. An incomplete listing or configuration failure gives a nonzero exit. Eligible is provisional. Preview skips the issue check and final add validation. A running daemon can still act independently.
+4. Run `pefleet issues --planned` or `pefleet issues --planned --json`. Both read the live board even with the switch off. They write no goals, reports or cards. Compare the binding, names and **whole backlog** with the board. [Read the preview](#read-the-planned-preview) before deciding whether to proceed. A running daemon can still act independently.
 5. Stop an existing daemon once, away from launches, and wait for it to end. Set `enabled` to true and run `pefleet start` once. Check `pefleet list`, `pefleet inbox --here` and `planned-report.json` in the queue home. The daemon reads every page at startup and about every five minutes, even when idle. After an outage or restart it starts from page one. A move reversed between scans can go unseen.
+
+### Read the Planned preview
+
+Suppose entry 1 is a trusted open issue titled “Broken”. It reports a missing greeting in `hello.txt`. Only **Done when** is empty. With intake disabled and an issue check configured, `pefleet issues --planned` can show this line (shortened).
+
+```text
+1 x:i1 https://x.invalid/1 issue eligible (provisional) broken  Checked selection, history, policy, current open issue, trust, proposed goal. Project issue check deferred. …
+```
+
+The preview has neither verified the criteria nor run the project's program. The shipped `issue/form` would advise filling in **Done when**. That still allows the daemon to add `broken`. A project check that requires verification criteria can veto the same issue. If you require them, leave intake off until the project enforces that rule. For this issue you could specify that opening `hello.txt` must show the greeting. If intake is separately authorized, match `x:i1` in `planned-report.json` to the queue's taken record and check the actual goal in `pefleet list`. A pending goal may still be waiting for resources.
+
+For scripts, `--json` gives the binding, one entry per item and an end record. Adding `--url URL` filters after scanning the whole selection. Check the exit status, binding, stable item, `complete: true` and a null end `problem`. An incomplete listing or configuration failure gives a nonzero exit. Completeness alone says nothing about admission. Each preview entry keeps its `state` and adds `eligibility`. For the example, that object is
+
+```json
+{
+  "status": "provisional",
+  "checked": ["selection", "history", "policy", "current_issue", "trust", "goal"],
+  "issue_check": "deferred",
+  "deferred": ["issue_check", "fresh_issue", "local_recheck", "queue_add"],
+  "may_block": ["veto", "check_unavailable", "issue_changed_or_unverified", "local_change", "add_refused"]
+}
+```
+
+- `checked` lists successful steps toward first admission. In order these cover an unambiguous selection, free queue history, the owner's policy binding and reason, current membership and an open issue, trusted text including edits, and preparation of a proposed name, request and pipeline. The policy check cannot judge whether the work fits.
+- Only `state: eligible` has `status: provisional`. A deferred program can veto or fail to give a usable answer. Even a missing program is deferred because preview never tries it. With the check switched off, `issue_check` is `off`, `deferred` omits `issue_check` and `may_block` omits `veto` and `check_unavailable`.
+- The remaining checks still apply. A changed or unverifiable issue, selection or trust can stop the fresh read. Local settings, pipeline or name availability can change. The final queue add can fail or another goal can take the issue first.
+- Unknown entries and failed checks give `blocked`. Taken, closed and out-of-scope entries give `not_candidate`. Both report only the steps passed, `issue_check: not_reached` and empty remaining lists. Read the state, reason and takers. Older versions without `eligibility` give no assurance about deferred checks.
 
 **How to recognize a goal.** For “A dashboard for the state of a queue”, expect a name like `dashboard-state-queue`. New goals use up to four words from the trusted title within the 29-character limit. If the name is busy, the next choices end in `-2`, `-3` and so on. With no usable ASCII words, a numeric address ending gives a name like `issue-42`. Otherwise the name uses a fingerprint of the item. The first line of the request shows a short, quoted title with unsafe characters and command lines filtered out. It can show text in other scripts. If nothing remains it shows the ID. Title words may appear in local branches and logs.
 
