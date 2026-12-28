@@ -203,6 +203,9 @@ pub struct WorkOnIssue {
     pub parked: Vec<String>,
     #[serde(skip)]
     pub needs_owner: bool,
+    /// Current takers take precedence over outcomes saved before ID reuse.
+    #[serde(skip)]
+    pub parts: BTreeMap<String, String>,
     #[serde(skip)]
     pub finished: Option<String>,
     pub target: &'static str,
@@ -464,6 +467,21 @@ impl Queue {
                     target,
                     reason,
                     goals: t.in_words(),
+                    parts: t
+                        .goals
+                        .iter()
+                        .map(|by| {
+                            let outcome = match &by.status {
+                                Some(_) if by.planned => "plan",
+                                Some(status) => status,
+                                None => p.removed.get(by.goal).map_or(
+                                    if by.planned { "plan" } else { "unknown" },
+                                    String::as_str,
+                                ),
+                            };
+                            (by.goal.to_owned(), outcome.to_owned())
+                        })
+                        .collect(),
                     evidence: json!(p),
                     stamps: self.group(item),
                 },

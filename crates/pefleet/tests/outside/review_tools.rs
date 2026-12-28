@@ -1166,6 +1166,51 @@ fn action_gate(s: &mut Scene) {
     s.run("review a --wait");
 }
 
+#[test]
+fn inbox_action_linked_approval_keeps_each_ordinary_yes_goal_only() {
+    for key in ["typed", "L", "y"] {
+        play_on_one_terminal(|s| {
+            action_gate(s);
+            let path = s.home().join("queue.json");
+            let mut q: Value = serde_json::from_str(&read(&path)).unwrap();
+            let url = "https://example.org/issues/1";
+            q["goals"][0]["from"] = json!({"item":"x:i","url":url});
+            q["taken"] =
+                json!({"x:i":{"url":url,"goals":["a"],"at":1,"progress":{"generation":1}}});
+            write(&path, &q.to_string());
+            s.set("PEFLEET_TICK_SECS", "60");
+            {
+                let _daemon = waiting_daemon(s);
+                let (mut view, _inbox) = s.view("inbox --here");
+                view.wait_until_it_shows("Land locally?");
+                if key == "typed" {
+                    compose_y(&mut view);
+                    press(&mut view, "\r");
+                } else {
+                    press(&mut view, key);
+                }
+                let screen = view.wait_until_it_shows(if key == "y" {
+                    "Approve a at"
+                } else {
+                    "Land locally on main"
+                });
+                assert!(screen.contains("Target stays Building"), "{screen}");
+                press(&mut view, if key == "typed" { "L" } else { "\r" });
+                view.wait_until_it_shows(if key == "y" {
+                    "The next round applies it."
+                } else {
+                    "Recorded for the next round"
+                });
+            }
+            s.behave("a", "working");
+            s.run("tick");
+            assert_eq!(s.goal("a")["approvals"].as_array().unwrap().len(), 1);
+            let q: Value = serde_json::from_str(&read(&path)).unwrap();
+            assert!(q["taken"]["x:i"]["progress"]["whole"].is_null());
+        });
+    }
+}
+
 fn compose_y(view: &mut Pty) {
     view.wait_until_it_shows("Land locally?");
     press(view, "a");

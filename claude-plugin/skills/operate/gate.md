@@ -32,7 +32,9 @@ If `github/conflicts` or `follow/github` warns about a stale base or a larger di
 
 ## Scope at the final review
 
-State scope in the existing final review question. Name the linked issue and say whether approval covers a slice or the entire issue. Check actual child links, earlier changes, tests and outstanding work. A child can finish independently. Never infer parent completion from counts. A slice returns to Building. Review means someone must decide now. Do not request a second approval or schedule a parent just to move its card.
+State scope in the existing final review question, including when checking or replacing a worker card. Name the linked issue. Match each requirement to earlier slices, actual child links, reviewed changes and tests. Lead with the recommended scope and name remaining work or missing evidence and the next check. Preserve references before cleanup. A child can finish independently. Never infer parent completion from counts. Do not request a second approval or schedule a parent just to move its card.
+
+Both routes to `L` approve local landing alone. The mirror target stays Building. Explain the explicit whole-issue alternative before approval. If that approval fails, check what changed and report it. Never silently fall back to a slice or replay the decision.
 
 If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the final review when the owner explicitly confirms that the work covers the entire linked issue. Explain both consequences in that review. An inbox `y` directly approves the goal alone, even on a whole-scope card. Building can persist after cleanup. The owner can use the command instead for Done after normal completion. Neither closes the issue. A clear scoped decision in chat or an authorized written reply suffices after the usual checks. Apply it once without asking again. Check for pending or applied verdicts first. Use ordinary approval for a generic yes or a slice. Never combine it with a review bypass. Use `pefleet issues --project-sync` to explain a skip or troubleshoot the project-sync inbox notice. See “Mirror progress to a Project” in ISSUES.md.
 

@@ -362,10 +362,28 @@ pub(in crate::commands) fn preview(e: &Engine, args: &[&str]) -> Done {
             if let Some(goals) = w["goals"].as_str() {
                 line += &format!("  {goals}  {}  {}", text(&w["target"]), text(&w["reason"]));
             }
-            if w["active"] == false && w["target"] == "Building" {
-                line += "  (no active goal, inspect the issue against landed changes and tests before deciding what remains)";
+            if let Some(next) = row["inspection"]["next"].as_str() {
+                line += &format!(
+                    "  no active goal, {} {}. Owner: {next}",
+                    row["inspection"]["kind"].as_str().unwrap_or("-"),
+                    row["inspection"]["parts"]
+                );
+            } else if row["reason"] == "no linked goal"
+                && row["old"] == scan.header["grant"]["building"]
+            {
+                line += "  No queue evidence. Check identity, history and work outside this queue.";
             }
             say(&visible(line.as_bytes()));
+        }
+        let idle = inspections(&scan);
+        if !idle.is_empty() {
+            say(&format!(
+                "Idle Building entries to inspect ({})",
+                idle.len()
+            ));
+            for (item, url) in idle {
+                say(&visible(format!("  {item} {url}").as_bytes()));
+            }
         }
         say(&format!(
             "{} entries, complete = {}",
@@ -377,6 +395,51 @@ pub(in crate::commands) fn preview(e: &Engine, args: &[&str]) -> Done {
         return told(why);
     }
     Ok(())
+}
+
+/// A suggestion for the owner. It never changes the mirror's decision.
+fn describe(out: &mut Value, w: &WorkOnIssue) {
+    if w.active || w.needs_owner || w.target != "Building" {
+        return;
+    }
+    // The map has only one slot per ID, even if several admissions used it.
+    let (kind, next) = if w.generation != w.parts.len() as u64
+        || w.parts
+            .values()
+            .any(|s| !matches!(s.as_str(), "plan" | "unconfirmed" | "done" | "whole"))
+    {
+        (
+            "missing",
+            "Recover missing history and inspect removed work before deciding what remains.",
+        )
+    } else if w.parts.values().all(|s| s == "plan") {
+        (
+            "plan",
+            "Only planning is recorded. Check for implementation and existing children first.",
+        )
+    } else {
+        (
+            "unconfirmed",
+            "Compare each requirement with landed changes and tests. Reuse an existing child for a gap. If verified complete without a gate, move this entry manually.",
+        )
+    };
+    out["inspection"] = json!({"kind":kind,"parts":w.parts,"next":next});
+}
+
+/// Count observed Building entries, never a proposal or a suspended pin.
+fn inspections(scan: &Scan) -> BTreeMap<&str, &str> {
+    let mut idle = BTreeMap::new();
+    if scan.complete {
+        for row in &scan.rows {
+            if row["inspection"].is_object()
+                && (row["old"] == scan.header["grant"]["building"] || row["action"] == "changed")
+                && let (Some(item), Some(url)) = (row["item"].as_str(), row["url"].as_str())
+            {
+                idle.insert(item, url);
+            }
+        }
+    }
+    idle
 }
 
 fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan) -> ResultOf<()> {
@@ -426,6 +489,9 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
                 out["action"] = json!("blocked");
                 "issue address or pinned entry changed"
             } else if !w.active && state.historical.get(&item) == Some(&w.generation) {
+                if row["option"] == g.building {
+                    describe(&mut out, w);
+                }
                 "historical"
             } else {
                 state.historical.remove(&item);
@@ -450,6 +516,9 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
                 }
                 out["expected"] = json!(pin.expected);
                 pin.manual = row["option"] != pin.expected;
+                if !pin.manual {
+                    describe(&mut out, w);
+                }
                 if pin.manual {
                     "manual move, restore expected status to resume"
                 } else if &pin.expected == target {
@@ -486,10 +555,12 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
         match result {
             Ok(true) => out["action"] = json!("changed"),
             Ok(false) => {
+                out.as_object_mut().expect("entry").remove("inspection");
                 out["action"] = json!("deferred");
                 out["reason"] = json!("changed before dispatch");
             }
             Err(why) => {
+                out.as_object_mut().expect("entry").remove("inspection");
                 out["action"] = json!("blocked");
                 out["reason"] = json!(why);
                 scan.complete = false;
@@ -565,7 +636,7 @@ fn publish(e: &Engine, scan: &Scan) {
     if let Some(why) = scan.problem {
         problems.insert(why.into());
     }
-    let mut data = json!({"at":now(),"complete":scan.complete,"header":scan.header,"rows":scan.rows,"problems":problems});
+    let mut data = json!({"at":now(),"complete":scan.complete,"header":scan.header,"rows":scan.rows,"problems":problems, "inspections":inspections(scan)});
     if !scan.complete {
         data["last_complete"] = if old["complete"] == true {
             old.clone()
@@ -600,4 +671,20 @@ fn publish(e: &Engine, scan: &Scan) {
     if report::notice(e, "project-sync", "pefleet project sync", message, same).is_err() && !same {
         e.log("WARN check project-sync inbox permissions");
     }
+}
+
+/// Read only a saved observation for this binding. Never poll a tracker from inbox.
+pub(in crate::commands) fn inbox(s: &Settings) -> Option<Value> {
+    s.check_home().ok()?;
+    let g = grant(s).ok()??;
+    if !g.enabled || binding(s).ok()??.selection != g.selection {
+        return None;
+    }
+    let report = read_private::<Value>(s, REPORT).ok()??;
+    if report["complete"] != true || report["header"]["grant"] != json!(g) {
+        return None;
+    }
+    let count = report["inspections"].as_object()?.len();
+    let at = report["at"].as_i64()?;
+    (count > 0 && at > 0).then(|| json!({"count":count,"at":at}))
 }

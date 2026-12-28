@@ -34,6 +34,14 @@ struct Prompt {
     cursor: Option<(usize, usize)>,
 }
 
+fn scope(held: &Held) -> &'static str {
+    if held.value["issue_scope"]["command"].is_string() {
+        "\nTarget stays Building. See ISSUE SCOPE for the whole issue."
+    } else {
+        ""
+    }
+}
+
 fn landing(held: &Held) -> String {
     let offer = &held.value["land"];
     let queue = held
@@ -57,6 +65,15 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
             prompt.rows.push((1, line, style));
         }
     };
+    let mut confirm = |question: &str, require_all: bool| {
+        prompt.incomplete = require_all && flow(question, width - 2).len() > height / 2;
+        let message = if prompt.incomplete {
+            "Enlarge the terminal to confirm or press Esc."
+        } else {
+            question
+        };
+        say(message, Style::bold(INK), height / 2);
+    };
     let note = reader.note.as_deref();
     match &reader.mode {
         Mode::Look => {
@@ -74,21 +91,13 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
         }
         Mode::Landing(held, _) | Mode::Ask(held, Say::Land) => {
             let mut question = landing(held);
+            question.push_str(scope(held));
             if matches!(reader.mode, Mode::Landing(..)) {
                 question.push_str(
                     "\nL to approve locally, Enter to send y as text to the agent, Esc to edit.",
                 );
             }
-            if flow(&question, width - 2).len() > height / 2 {
-                prompt.incomplete = true;
-                say(
-                    "Enlarge the terminal to confirm or press Esc.",
-                    Style::bold(INK),
-                    height / 2,
-                );
-            } else {
-                say(&question, Style::bold(INK), height / 2);
-            }
+            confirm(&question, true);
         }
         Mode::Ask(held, answer) => {
             let entry = held.entry();
@@ -105,7 +114,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     text_of(&held.value["retry"], "commit"),
                     text_of(&held.value["retry"], "program")
                 ),
-                Say::Yes if entry.is_for_pefleet() => to_approve(&entry),
+                Say::Yes if entry.is_for_pefleet() => to_approve(&entry) + scope(held),
                 Say::Yes => format!("Answer yes to \"{title}\"?"),
                 Say::No => format!("Answer no to \"{title}\"?"),
                 Say::Option(n) => {
@@ -116,10 +125,9 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 // Neither of the two is asked about.
                 Say::Text(_) | Say::Reject(_) | Say::Ask(_) | Say::Back => String::new(),
             };
-            say(
+            confirm(
                 &format!("{changed}{question}"),
-                Style::bold(INK),
-                height / 2,
+                matches!(answer, Say::Yes) && !scope(held).is_empty(),
             );
         }
         Mode::Write(held, field) => {
@@ -264,6 +272,7 @@ pub fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
             &entries,
             &problems(objects, &names, look.now),
             &recoveries(objects),
+            &super::entries::inspections(objects, look.now),
             look,
             reader,
         )
@@ -276,6 +285,7 @@ fn picture(
     all: &Entries,
     problems: &[(String, bool)],
     warnings: &[Recovery],
+    inspections: &[String],
     look: &Look,
     reader: &mut Reader,
 ) -> Grid {
@@ -325,6 +335,17 @@ fn picture(
         };
         grid.put(1, y, "!", Style::bold(AMBER));
         grid.put(3, y, &cut(&message, width - 4), INK);
+        y += 1;
+    }
+    if !inspections.is_empty() && height >= y + prompt.rows.len() + 2 + min_body {
+        let message = match inspections {
+            [one] => one.clone(),
+            many => format!(
+                "Idle Building in {} queues · pefleet inbox | cat",
+                many.len()
+            ),
+        };
+        grid.put(1, y, &cut(&message, width - 2), MID);
         y += 1;
     }
     let body = Place {
@@ -392,6 +413,7 @@ fn picture(
         if entries.is_empty() {
             let mut text = match problems.iter().any(|(_, is_bad)| *is_bad) {
                 true => "Not every queue can be read, so something may need you all the same.",
+                false if !inspections.is_empty() => "No pending decisions.",
                 false => "Nothing needs you.",
             }
             .to_string();

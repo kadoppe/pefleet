@@ -329,6 +329,7 @@ fn in_words(objects: &[&Value], now: i64) -> String {
             warning.summary, warning.action
         ));
     }
+    lines.extend(entries::inspections(objects, now));
     for entry in &entries.shown {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.

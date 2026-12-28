@@ -1239,6 +1239,25 @@ fn new_commit(view: &mut View) {
 }
 
 #[test]
+fn a_hidden_scope_warning_prevents_approval_until_the_terminal_is_larger() {
+    let mut view = View::new((140, 40));
+    let entry = &mut view.objects[0]["entries"][0];
+    entry["issue_scope"] =
+        json!({"command":"pefleet approve search --whole-issue","url":"https://example.org/1"});
+    entry["verdict"]["next"] = json!("finish-the-local-landing");
+    entry["card"] = Value::Null;
+    view.text();
+    view.press(Key::Char('y'));
+    view.size = (40, 8);
+    let small = view.text();
+    assert!(small.contains("Enlarge the terminal"), "{small}");
+    assert!(matches!(view.act(Key::Enter), Act::Nothing));
+    view.size = (140, 40);
+    assert!(view.text().contains("Target stays Building"));
+    assert_eq!(view.say("\r", None), [own("search", "Yes")]);
+}
+
+#[test]
 fn at_a_gate_yes_names_the_commit_and_what_comes_next() {
     let mut view = View::new((140, 40));
     assert!(view.text().contains("for 2h00 \u{b7} 3f2a9c1 \u{b7} by"));
