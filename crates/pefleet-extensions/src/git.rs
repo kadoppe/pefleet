@@ -144,6 +144,88 @@ impl Git {
         Ok(said.succeeded().then(|| line(&said.out)))
     }
 
+    /// Prefer the target's upstream. Another fork can have a branch with the
+    /// same name that contains work pushed by the goal itself.
+    pub fn branch_tips(&self, branch: &str) -> Result<Vec<String>, End> {
+        let local = format!("refs/heads/{branch}");
+        let remotes = line(&self.read(&["remote"])?);
+        let mut names = vec![local.clone()];
+        names.extend(
+            remotes
+                .lines()
+                .map(|r| format!("refs/remotes/{r}/{branch}")),
+        );
+        let mut args = vec![
+            "for-each-ref",
+            "--format=%(objectname) %(refname) %(upstream)",
+        ];
+        args.extend(names.iter().map(String::as_str));
+        let refs = line(&self.read(&args)?);
+        let mut tips = Vec::new();
+        let mut tracking = Vec::new();
+        let mut upstream = None;
+        for entry in refs.lines() {
+            let mut fields = entry.split_ascii_whitespace();
+            let (Some(id), Some(name)) = (fields.next(), fields.next()) else {
+                return Err(End::Broken("cannot read git for-each-ref".into()));
+            };
+            if name == local {
+                tips.push(id.to_owned());
+                upstream = fields.next();
+            } else if names.iter().any(|n| n == name) {
+                tracking.push((name, id));
+            }
+        }
+        let origin = format!("refs/remotes/origin/{branch}");
+        let preferred = upstream.unwrap_or_else(|| match tracking.as_slice() {
+            [(only, _)] => only,
+            _ => &origin,
+        });
+        if let Some((_, id)) = tracking.into_iter().find(|(name, _)| *name == preferred) {
+            tips.push(id.to_owned());
+        }
+        Ok(tips)
+    }
+
+    /// Which of these commits contains all the others, if any?
+    pub fn newest(&self, commits: &[String]) -> Result<Option<String>, End> {
+        if let [only] = commits {
+            return Ok(Some(only.clone()));
+        }
+        let mut args = vec!["merge-base", "--independent"];
+        args.extend(commits.iter().map(String::as_str));
+        let newest = line(&self.read(&args)?);
+        Ok(commits.contains(&newest).then_some(newest))
+    }
+
+    /// Merge without checking anything out. Keep inherited lines in conflicting
+    /// hunks so a resolution can be counted against them. Never diff markers.
+    pub fn merged_tree(&self, inherited: &str, incoming: &str) -> Result<String, End> {
+        let mut args = vec![
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            inherited,
+            incoming,
+        ];
+        let mut result = self.ask(&args)?;
+        if result.code == Some(1) {
+            args.insert(3, "-Xours");
+            result = self.ask(&args)?;
+        }
+        let id = line(&result.out);
+        if !result.succeeded()
+            || !matches!(id.len(), 40 | 64)
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || self.tree(OsStr::new(&id))?.as_deref() != Some(&id)
+        {
+            return Err(End::Broken(format!(
+                "git merge-tree could not combine {inherited} and {incoming}. Check Git support for --write-tree and, for conflicts, -Xours, and check for unresolved conflicts."
+            )));
+        }
+        Ok(id)
+    }
+
     /// Does the history of `later` contain `earlier`?
     pub fn is_ancestor(&self, earlier: &str, later: &str) -> Result<bool, End> {
         let said = self.ask(&["merge-base", "--is-ancestor", earlier, later])?;

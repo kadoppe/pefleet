@@ -349,7 +349,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_INBOX_TEST` | empty | Absolute path of one administrator-approved diagnostic test outside the repository and worktree. [Run it once from inbox](OPERATING.md#yes-and-no-at-a-gate). Empty disables it |
 | `PEFLEET_REVIEW_TOOL` | empty | The extension in which you [review a goal](GATES.md#reviewing-in-a-tool-of-your-own) at a gate, such as `review/crit`. Empty means that `inbox` offers none. A project cannot set it |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
-| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
+| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change or a matching record after sending a prompt, or in tmux and Orca for a report of the agent |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
 | `PEFLEET_REX_READY_SECS` | `60` | Rex: seconds to wait until a started agent accepts input |
 | `PEFLEET_REX_ENTER_DELAY` | `1` | Rex: seconds between writing a prompt and pressing Enter |

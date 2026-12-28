@@ -71,6 +71,8 @@ pub fn decide(
         Event::Disk { rooms } => work.look_at_disks(rooms),
         Event::Follow {} => work.follow(),
         Event::Followed {
+            sample,
+            timed_out,
             asked,
             name,
             goals,
@@ -78,6 +80,8 @@ pub fn decide(
             tips,
             broken,
         } => work.followed(&follow::Followed {
+            sample: *sample,
+            timed_out: *timed_out,
             asked,
             name,
             goals,

@@ -10,9 +10,57 @@ use crate::status::{Status, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Milliseconds since boot, including sleep, and the part spent asleep.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    pub total: u64,
+    pub sleep: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    pub wall: Time,
+    pub sample: Option<Sample>,
+}
+
+impl Moment {
+    /// A reboot or a change to the wall clock makes the samples incomparable.
+    fn slept(self, at: Time, before: Option<Sample>) -> Time {
+        let (Some(old), Some(new)) = (before, self.sample) else {
+            return 0;
+        };
+        let Some(elapsed) = new.total.checked_sub(old.total) else {
+            return 0;
+        };
+        let delta = new.sleep.saturating_sub(old.sleep);
+        let wall = self.wall.saturating_sub(at);
+        if wall < 0
+            || old.sleep > old.total
+            || new.sleep > new.total
+            || wall.abs_diff((elapsed / 1000) as i64) > 2
+            || delta > elapsed.saturating_add(1)
+        {
+            return 0;
+        }
+        ((delta / 1000) as i64).min(wall)
+    }
+}
+
+/// Why a gate is hidden or has come back to the person.
+pub enum Gate {
+    Deferred(Turn),
+    Visible,
+    Expired,
+    Failed { retried: bool },
+}
+
 /// Zero means poll every round. Allow for the time taken by a single call.
 pub fn fresh(at: Time, now: Time, interval: Time) -> bool {
-    at > 0 && (0..interval.saturating_mul(2).max(30)).contains(&now.saturating_sub(at))
+    fresh_age(at, now.saturating_sub(at), interval)
+}
+
+fn fresh_age(at: Time, age: Time, interval: Time) -> bool {
+    at > 0 && (0..interval.saturating_mul(2).max(30)).contains(&age)
 }
 
 /// Who has the next move
@@ -120,8 +168,27 @@ pub struct NextMove {
     pub since: Time,
     /// When the follower last said it
     pub at: Time,
+    sample: Option<Sample>,
+    /// Awake age by start time. Keep the underlying wait when a resource wait temporarily takes precedence.
+    worker_wait: Vec<(Time, Time)>,
+    /// True until reserved, false while the single retry is outstanding.
+    pub(crate) retry: Option<bool>,
+    /// Only for a synthetic null. The flag records whether a retry was made.
+    failed: Option<bool>,
     /// With `over`: why the gate has not opened by itself, if it could have
     pub held: Option<String>,
+}
+
+impl NextMove {
+    pub fn age(&self, now: Moment) -> Time {
+        now.wall
+            .saturating_sub(self.at)
+            .saturating_sub(now.slept(self.at, self.sample))
+    }
+
+    pub(crate) fn woke(&self, now: Moment) -> bool {
+        now.slept(self.at, self.sample) > 0
+    }
 }
 
 impl Goal {
@@ -172,6 +239,11 @@ impl Goal {
             url: text("url"),
             since: int(get(record, "since")),
             at: int(get(record, "at")),
+            sample: serde_json::from_value(get(record, "sample").clone()).ok(),
+            worker_wait: serde_json::from_value(get(record, "worker_wait").clone())
+                .unwrap_or_default(),
+            retry: get(record, "retry").as_bool(),
+            failed: get(record, "failed").as_bool(),
             held: text("held").filter(|_| config.follow_approves),
         })
     }
@@ -203,43 +275,79 @@ impl Goal {
     /// Who else has the next move at the gate, `Others` or `Worker`. `None` if that is not sure, and also if pefleet
     /// itself has something for a person, which the follower does not know: a watcher has asked for them, its errand has
     /// not helped, or a later step wants somebody to look again. An errand goes before these.
-    pub fn waits_elsewhere(&self, config: &Config, now: Time) -> Option<Turn> {
-        let turn = self.turn(config)?;
-        if !self.has_repair()
-            && self
-                .next_move(config)
-                .is_some_and(|m| !fresh(m.at, now, config.watch_secs))
-        {
-            return None;
+    pub fn waits_elsewhere(&self, config: &Config, now: Moment) -> Option<Turn> {
+        match self.gate_wait(config, now) {
+            Gate::Deferred(turn) => Some(turn),
+            _ => None,
         }
-        if turn == Turn::Worker && !self.has_repair() && !self.may_get_errand(config, now) {
-            return None;
+    }
+
+    pub fn gate_wait(&self, config: &Config, now: Moment) -> Gate {
+        let Some(turn) = self.turn(config) else {
+            return Gate::Visible;
+        };
+        if self.has_repair() {
+            return Gate::Deferred(turn);
         }
         let watching = self.get("watching").as_object();
         let mut found = watching.into_iter().flat_map(|found| found.values());
         let has_note = found.any(|about| !get(about, "note").is_null());
-        let needs_person = !self.has_repair()
-            && (has_note
-                || self.look_again().is_some()
-                || self.card_failure().is_some()
-                || self.question_failure().is_some()
-                || self.has_stuck_check()
-                || self.at_dialog().is_some());
-        (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
+        let needs_person = has_note
+            || self.look_again().is_some()
+            || self.card_failure().is_some()
+            || self.question_failure().is_some()
+            || self.has_stuck_check()
+            || self.at_dialog().is_some();
+        if needs_person {
+            return Gate::Visible;
+        }
+        let Some(known) = self.next_move(config) else {
+            return Gate::Visible;
+        };
+        if let Some(retried) = known.failed {
+            return Gate::Failed { retried };
+        }
+        if !matches!(turn, Turn::Others | Turn::Worker) {
+            return Gate::Visible;
+        }
+        if !fresh_age(known.at, known.age(now), config.watch_secs) {
+            return Gate::Expired;
+        }
+        if turn == Turn::Worker
+            && self
+                .worker_wait(&known, now)
+                .all(|(_, age)| age > config.watch_secs.saturating_mul(3))
+        {
+            return Gate::Visible;
+        }
+        Gate::Deferred(turn)
     }
 
-    /// Can it still be that a watcher sends the worker what the follower has seen? Not if that has not happened for long.
-    /// The worker can be at a dialog, its terminal can be silent, no daemon may run, or the watchers see it differently.
-    fn may_get_errand(&self, config: &Config, now: Time) -> bool {
-        let moved = self.next_move(config).map(|known| known.since);
+    /// A repeated worker answer must not restart the time allowed to send an errand.
+    pub(crate) fn worker_wait<'a>(
+        &self,
+        known: &'a NextMove,
+        now: Moment,
+    ) -> impl Iterator<Item = (Time, Time)> + 'a {
         let errands = items(self.get("errands")).iter();
         let errands = errands.filter(|errand| Reading::of(errand).is_none());
         let ended = errands.filter_map(|errand| get(errand, "ended_at").as_i64());
         // It is set with each look, and an errand that waits for a resource stays there only as long as somebody looks.
         let waited = *self.get("errand_wait") == true;
         let waited = waited.then(|| self.int("watched_at"));
-        let last = moved.into_iter().chain(ended).chain(waited).max();
-        last.is_some_and(|last| now - last <= 3 * config.watch_secs)
+        let base = ended.max().unwrap_or(known.since).max(known.since);
+        let since_answer = known.age(now).max(0);
+        std::iter::once(base)
+            .chain(waited.filter(|at| *at > base))
+            .map(move |start| {
+                let wall = now.wall.saturating_sub(start).max(0);
+                let age = known
+                    .worker_wait
+                    .iter()
+                    .find(|(at, _)| *at == start)
+                    .map_or_else(|| known.at.saturating_sub(start).max(0), |(_, age)| *age);
+                (start, age.saturating_add(since_answer).min(wall))
+            })
     }
 
     /// The news that a person has heard of at this stop
@@ -264,7 +372,7 @@ impl Queue {
         (at, broken)
     }
 
-    /// Is it time to ask the follower?
+    /// Is it time for the regular batch, independently of early retries?
     pub fn follow_due(&self, config: &Config, now: Time) -> bool {
         if !config.follows || self.followed().next().is_none() {
             return false;
