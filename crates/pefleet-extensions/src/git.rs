@@ -144,27 +144,45 @@ impl Git {
         Ok(said.succeeded().then(|| line(&said.out)))
     }
 
-    /// Pin the local branch and its fetched counterparts. A ref prefix can
-    /// also match a whole directory, so keep only exact names.
+    /// Prefer the target's upstream. Another fork can have a branch with the
+    /// same name that contains work pushed by the goal itself.
     pub fn branch_tips(&self, branch: &str) -> Result<Vec<String>, End> {
-        let remotes = self.read(&["remote"])?;
-        let mut names = vec![format!("refs/heads/{branch}")];
+        let local = format!("refs/heads/{branch}");
+        let remotes = line(&self.read(&["remote"])?);
+        let mut names = vec![local.clone()];
         names.extend(
-            line(&remotes)
+            remotes
                 .lines()
                 .map(|r| format!("refs/remotes/{r}/{branch}")),
         );
-        let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+        let mut args = vec![
+            "for-each-ref",
+            "--format=%(objectname) %(refname) %(upstream)",
+        ];
         args.extend(names.iter().map(String::as_str));
-        let refs = self.read(&args)?;
+        let refs = line(&self.read(&args)?);
         let mut tips = Vec::new();
-        for entry in line(&refs).lines() {
-            let (id, name) = entry
-                .split_once(' ')
-                .ok_or_else(|| End::Broken("cannot read git for-each-ref".into()))?;
-            if names.iter().any(|n| n == name) {
+        let mut tracking = Vec::new();
+        let mut upstream = None;
+        for entry in refs.lines() {
+            let mut fields = entry.split_ascii_whitespace();
+            let (Some(id), Some(name)) = (fields.next(), fields.next()) else {
+                return Err(End::Broken("cannot read git for-each-ref".into()));
+            };
+            if name == local {
                 tips.push(id.to_owned());
+                upstream = fields.next();
+            } else if names.iter().any(|n| n == name) {
+                tracking.push((name, id));
             }
+        }
+        let origin = format!("refs/remotes/origin/{branch}");
+        let preferred = upstream.unwrap_or_else(|| match tracking.as_slice() {
+            [(only, _)] => only,
+            _ => &origin,
+        });
+        if let Some((_, id)) = tracking.into_iter().find(|(name, _)| *name == preferred) {
+            tips.push(id.to_owned());
         }
         Ok(tips)
     }

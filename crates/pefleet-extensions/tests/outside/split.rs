@@ -634,6 +634,33 @@ fn split_parts_without_an_answer_of_git() {
 const SIZE: &str = "split/size";
 
 #[test]
+fn size_does_not_drop_work_pushed_to_a_forks_same_named_branch() {
+    let mut g = goal_with_work();
+    g.set.push(("PEFLEET_PR_LINES", "0".into()));
+    for remote in ["origin", "fork"] {
+        g.git(&["remote", "add", remote, "."]);
+        g.git(&["update-ref", &format!("refs/remotes/{remote}/main"), "main"]);
+    }
+    g.git(&["update-ref", "refs/remotes/fork/main", "pefleet/a~1"]);
+    g.run(SIZE).answers(10, "2 added, 0 deleted");
+    g.git(&["branch", "--set-upstream-to=fork/main", "main"]);
+    g.git(&["update-ref", "refs/remotes/fork/main", "main"]);
+    g.git(&["update-ref", "refs/remotes/origin/main", "pefleet/a~1"]);
+    g.run(SIZE).answers(10, "2 added, 0 deleted");
+}
+
+#[test]
+fn size_is_zero_after_only_a_fast_forward() {
+    let mut g = goal_with_work();
+    g.anew();
+    g.set.push(("PEFLEET_PR_LINES", "0".into()));
+    g.commit("repo", "incoming");
+    g.git_in("a", &["merge", "--ff-only", "main"]);
+    g.commit("repo", "later");
+    g.run(SIZE).answers(0, "");
+}
+
+#[test]
 fn size_counts_only_the_merged_remote_history_as_inherited() {
     let mut g = goal_with_work();
     g.set.push(("PEFLEET_PR_LINES", "0".into()));

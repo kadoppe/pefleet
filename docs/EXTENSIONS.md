@@ -78,7 +78,7 @@ if [ "$older" = 0 ]; then base=$merged; fi    # otherwise the goal began with wo
 
 `PEFLEET_GOAL_TARGET` is the branch that the goal is meant for, such as `main`. If a goal has none, this check counts as broken. It is the local branch, so keep that up to date if workers merge `origin/main`. And once the goal has landed on that branch, nothing is left to find, so use this only in steps before that.
 
-If the starting commit includes work absent from the target, the example keeps the starting commit and can still count incoming changes. [`split/size`](PIPELINES.md#how-much-there-is-to-review) handles that case by merging the shared target history into the inherited work for comparison. It also checks fetched remote-tracking branches.
+If the starting commit includes work absent from the target, the example keeps the starting commit and can still count incoming changes. [`split/size`](PIPELINES.md#how-much-there-is-to-review) handles that case by merging the shared target history into the inherited work for comparison. It also looks for a fetched target.
 
 ### When a person has to decide
 

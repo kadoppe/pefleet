@@ -429,26 +429,33 @@ pub fn size(world: &World) -> Result<Answer, End> {
         vec![(world.branch()?, String::new())]
     };
 
+    // Pin every part before reading targets. A concurrent fetch and merge
+    // must not pair a new part with the target from before the fetch.
+    let mut tips = HashMap::new();
+    for (branch, _) in &branches {
+        let tip = git
+            .commit(OsStr::new(&local(branch)))?
+            .ok_or_else(|| End::Broken(format!("cannot read branch {branch}")))?;
+        tips.insert(branch, tip);
+    }
     let target = world.target().and_then(|name| name.into_string().ok());
     let mut targets = HashMap::new();
-    let parts: HashSet<_> = branches.iter().map(|(name, _)| name.as_str()).collect();
     for name in branches.iter().map(|(_, base)| base).chain(target.iter()) {
-        if !name.is_empty() && !parts.contains(name.as_str()) && !targets.contains_key(name) {
-            targets.insert(name.clone(), git.branch_tips(name)?);
+        if !name.is_empty() && !tips.contains_key(name) && !targets.contains_key(name) {
+            targets.insert(name, git.branch_tips(name)?);
         }
     }
-    let mut tips = HashMap::<String, (String, String)>::new();
+    let mut roots = HashMap::new();
     let mut large = Vec::new();
-    for (branch, base) in branches {
-        let tip = git
-            .commit(OsStr::new(&local(&branch)))?
-            .ok_or_else(|| End::Broken(format!("cannot read branch {branch}")))?;
+    for (branch, base) in &branches {
+        let tip = &tips[branch];
         // Like split/check, start at the goal's original commit for an external base.
-        let (below, external) = tips
-            .get(&base)
-            .map_or((&start, &base), |(tip, name)| (tip, name));
+        let (below, external) = roots
+            .get(base)
+            .map_or((&start, base), |root| (&tips[base], *root));
+        roots.insert(branch, external);
         let from = git
-            .fork(below, &tip)?
+            .fork(below, tip)?
             .ok_or_else(|| End::Broken(format!("no common history for {branch} and {below}")))?;
         let refs = [Some(external), target.as_ref()]
             .into_iter()
@@ -456,12 +463,11 @@ pub fn size(world: &World) -> Result<Answer, End> {
             .filter_map(|name| targets.get(name))
             .flatten()
             .collect::<HashSet<_>>();
-        let from = comparison(&git, &branch, &tip, from, refs)?;
-        let (added, deleted) = counts(&git, &from, &tip, &paths)?;
+        let from = comparison(&git, branch, tip, from, refs)?;
+        let (added, deleted) = counts(&git, &from, tip, &paths)?;
         if added * 100 + deleted * u128::from(weight) > u128::from(limit) * 100 {
             large.push(format!("{branch}: {added} added, {deleted} deleted"));
         }
-        tips.insert(branch, (tip, external.clone()));
     }
     if large.is_empty() {
         return Ok(Answer::Fine);
@@ -473,7 +479,7 @@ pub fn size(world: &World) -> Result<Answer, End> {
 }
 
 /// Add only target history already present in this part to the inherited work.
-/// A target containing the entire part would erase its own changes after landing.
+/// Before landing, a tip already on the target can be a pure fast-forward.
 fn comparison(
     git: &Git,
     branch: &str,
@@ -484,7 +490,6 @@ fn comparison(
     let mut merged = Vec::new();
     for target in refs {
         if let Some(point) = git.fork(tip, target)?
-            && point != tip
             && point != from
             && !git.is_ancestor(&point, &from)?
         {
