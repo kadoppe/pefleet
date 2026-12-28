@@ -149,6 +149,7 @@ impl CardGuard {
     fn login(
         engine: &Engine,
         goal: &pefleet_kernel::Goal,
+        alive: bool,
         reference: &str,
     ) -> Result<Self, Refused> {
         let settings = &engine.settings;
@@ -167,6 +168,20 @@ impl CardGuard {
         }
         if !crate::facts::login::check(&page).failed() {
             return Err("The page already answers. Check inbox.".to_string().into());
+        }
+        // Neither a worker nor the terminal it occupied is reserved during the probe.
+        let unchanged = match crate::facts::presence(settings, goal) {
+            drivers::Presence::Gone => !alive,
+            drivers::Presence::Alive {
+                status: drivers::Status::Idle | drivers::Status::Done,
+                ..
+            } => alive && matches!(crate::facts::intruder(settings, goal), Ok(None)),
+            _ => false,
+        };
+        if !unchanged {
+            return Err("The worker changed or is no longer idle. Check inbox."
+                .to_string()
+                .into());
         }
         Ok(Self {
             preparing: true,
@@ -426,10 +441,16 @@ impl Engine {
                 };
                 Some(CardGuard::check(self, id, reference, event)?)
             } else if let Some(AnswerSource::PrepareLogin(goal, reference)) = source {
-                if !matches!(event,Event::Continue{goal:id,..} if id==goal.id()) {
+                let Event::Continue {
+                    goal: id, alive, ..
+                } = event
+                else {
                     return Err("Unexpected login request".to_string().into());
+                };
+                if id != goal.id() {
+                    return Err("The login request changed.".to_string().into());
                 }
-                Some(CardGuard::login(self, goal, reference)?)
+                Some(CardGuard::login(self, goal, *alive, reference)?)
             } else {
                 None
             };

@@ -299,6 +299,10 @@ impl Watcher {
                                 .into();
                         }
                         entry["login_status"] = page.message().into();
+                        if page != facts::login::ResultOfCheck::Unchecked {
+                            entry["login_url"] =
+                                card.rest[pefleet_kernel::cards::login::KEY].clone();
+                        }
                         entry["login_pending"] =
                             (page != facts::login::ResultOfCheck::Answered).into();
                     }

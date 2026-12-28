@@ -8,7 +8,7 @@ If inbox warns about collection, follow [the recovery instructions](events.md) i
 
 ## Before asking
 
-If `pefleet help` lists `--login-page`, a running worker can use it with `pefleet card --goal ID --park TOKEN` for a safe [local login](parked.md). Check the current page status in inbox before asking. Never infer readiness from a URL in the text.
+If `pefleet help` lists `--login-page`, a running worker can use it with `pefleet card` on a park request for a safe [local login](parked.md). Check the current page status in inbox before asking. Never infer readiness from a URL in the text.
 
 If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Check scan times and retry deadlines. Even a complete scan can miss nearby messages and replies. Never collect the private drafts or forward Slack content.
 

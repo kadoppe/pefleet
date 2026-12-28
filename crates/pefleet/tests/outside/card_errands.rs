@@ -842,6 +842,15 @@ mod login_page {
     }
 
     fn answer(socket: &TcpListener, status: &str, run: impl FnOnce() -> String) -> String {
+        during(socket, status, || {}, run)
+    }
+
+    fn during(
+        socket: &TcpListener,
+        status: &str,
+        change: impl FnOnce() + Send,
+        run: impl FnOnce() -> String,
+    ) -> String {
         std::thread::scope(|scope| {
             let server = scope.spawn(|| {
                 let end = Instant::now() + Duration::from_secs(5);
@@ -869,6 +878,7 @@ mod login_page {
                     )
                 );
                 assert!(input.buffer().is_empty());
+                change();
                 if !status.is_empty() {
                     write!(stream, "HTTP/1.1 {status}\r\n\r\n").unwrap();
                 } else {
@@ -920,6 +930,15 @@ mod login_page {
             assert_eq!(s.status("search"), "park");
             answer(&socket, "200 OK", || s.refused(&prepare));
             s.refused("continue --prepare-login wrong search");
+            let stage = &s.stage;
+            during(
+                &socket,
+                "503 Unavailable",
+                || stage.agent("pf-search", "working 100"),
+                || s.refused(&prepare),
+            );
+            assert_eq!(s.status("search"), "park");
+            s.stage.agent("pf-search", "idle 101");
             answer(&socket, "503 Unavailable", || s.run(&prepare));
             assert!(
                 s.last_request("search")
@@ -934,7 +953,12 @@ mod login_page {
             park(s, &next, "Local page answered. Check inbox");
             assert_eq!(s.notices_about("Local page answered"), 1);
             s.refused(&prepare);
-            assert!(answer(&socket, "200 OK", || s.run("inbox")).contains("Page answered"));
+            let ready = answer(&socket, "200 OK", || s.run("inbox"));
+            assert!(
+                ready.contains("Page answered")
+                    && ready.contains(&format!("http://{}/login", socket.local_addr().unwrap())),
+                "{ready}"
+            );
             drop(socket);
             assert!(s.run("list").contains("No answer"));
             let stale = s.run("inbox");

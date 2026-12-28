@@ -457,6 +457,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         },
     };
     if let Some(status) = value["login_status"].as_str() {
+        if let Some(url) = value["login_url"].as_str() {
+            pages.put(0, url, INK);
+        }
         if value["login_pending"] == true {
             pages.warn(0, status);
             if let Some(command) = value["prepare_login"].as_str() {

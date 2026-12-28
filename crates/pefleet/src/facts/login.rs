@@ -150,10 +150,10 @@ impl Samples {
                     last
                 } else {
                     let now = Instant::now();
-                    if now >= end {
+                    if now + LIMIT > end {
                         continue;
                     }
-                    let answer = sample(&page, end.min(now + LIMIT));
+                    let answer = sample(&page, now + LIMIT);
                     if cards.same(card).as_ref() != Some(card)
                         || !settings
                             .store()
