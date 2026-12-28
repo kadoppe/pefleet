@@ -237,8 +237,11 @@ async def submit(watch, host, guard):
     try:
         done, _ = await asyncio.wait((submitted, stopped, host.pump, guard), timeout=10,
                                      return_when=asyncio.FIRST_COMPLETED)
+        if guard in done and guard.result() == "collected":
+            return False
         require(done == {submitted} and submitted.result() == 0 and host.attached,
                 "Attempt outcome unknown")
+        return True
     finally:
         stopped.cancel()
         if process.returncode is None:
@@ -312,7 +315,8 @@ class Continuing:
             while not (await asyncio.wait([line], timeout=INTERVAL))[0]:
                 await self.thread()
                 state = await self.observe()
-                if state["pending"] is not None or state["scan"] == "recent":
+                # A saved offer with no complete line also needs recovery.
+                if state["pending"] is None and state["scan"] == "recent":
                     stalled = None
                 elif stalled is None:
                     stalled = time.monotonic()
@@ -340,8 +344,10 @@ class Continuing:
     async def guard_send(self):
         while True:
             await asyncio.sleep(INTERVAL)
-            await self.observe()
-            await self.thread()
+            # Cancellation must not leave a half-read RPC on the shared socket.
+            # The pump watches for disconnects throughout the bounded send.
+            if await self.collected():
+                return "collected"
 
     async def notify(self):
         watch, host = self.watch, self.host
@@ -361,7 +367,8 @@ class Continuing:
         host.checking_offer = False
         guard = asyncio.create_task(self.guard_send())
         try:
-            await submit(watch, host, guard)
+            if not await submit(watch, host, guard):
+                return
         finally:
             guard.cancel()
             await asyncio.gather(guard, return_exceptions=True)
@@ -421,6 +428,12 @@ class Continuing:
             await asyncio.gather(reader, stopped, return_exceptions=True)
 
 
+def decimal(value):
+    if not re.fullmatch("[0-9]+", value):
+        raise argparse.ArgumentTypeError("Expected decimal digits")
+    return int(value)
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("program", type=Path)
@@ -430,8 +443,8 @@ async def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--allow-paid-notice", action="store_true")
     mode.add_argument("--allow-paid-notices", metavar="EPOCH")
-    parser.add_argument("--max-attempts", type=int)
-    parser.add_argument("--minutes", type=int)
+    parser.add_argument("--max-attempts", type=decimal)
+    parser.add_argument("--minutes", type=decimal)
     args = parser.parse_args()
     flags = [word.split("=")[0] for word in sys.argv[1:] if word.startswith("--")]
     if len(set(flags)) != len(flags):

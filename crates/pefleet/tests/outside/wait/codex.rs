@@ -724,13 +724,58 @@ time.sleep(5)
 Path("sent").touch()
 "#,
         );
+        s.set("CODEX_THREAD_ID", OWNER);
         let mut blocked = continuing(s);
         crate::inbox::answer_in_the_file(s);
         s.wait_until("blocked send", || s.dir().join("started").exists());
+        collect_offer(s);
+        fs::remove_file(s.dir().join("started")).unwrap();
+        correct(s, "Another answer");
+        s.wait_until("new send after foreground collection", || {
+            assert!(!s.dir().join("sent").exists());
+            s.dir().join("started").exists()
+        });
         let id = sample(s)["pending"]["id"].clone();
         s.run("monitor off");
         assert!(!blocked.wait().unwrap().success());
         assert!(!s.dir().join("sent").exists());
         assert_eq!(poll(s)["batch"], id);
+    });
+}
+
+#[test]
+fn continuing_hints_require_explicit_decimal_limits_and_separate_consent() {
+    play_on_one_terminal(|s| {
+        let epoch = "a".repeat(32);
+        for options in [
+            "--minutes 1",
+            "--max-attempts 2",
+            "--max-attempts 0 --minutes 1",
+            "--max-attempts 101 --minutes 1",
+            "--max-attempts 1 --minutes 1441",
+            "--max-attempts 1 --minutes 0",
+            "--max-attempts 1 --minutes 2 --minutes 3",
+            "--max-attempts 2 --minutes 1 --allow-paid-notice",
+            "--max-attempts 1_0 --minutes 1",
+        ] {
+            let result = s
+                .stage
+                .command("python3", s.terminal)
+                .current_dir(s.dir())
+                .arg("-IB")
+                .arg(root().join("claude-plugin/skills/operate/scripts/codex_hint.py"))
+                .args([
+                    "unused",
+                    "unused",
+                    "unused",
+                    OWNER,
+                    "--allow-paid-notices",
+                    &epoch,
+                ])
+                .args(options.split_whitespace())
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(2), "{options}");
+        }
     });
 }
