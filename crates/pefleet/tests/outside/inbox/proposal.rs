@@ -175,9 +175,7 @@ fn proposal_rejection_needs_local_feedback() {
             view.wait_until_it_shows("The next round applies it.");
             write(&file, "other");
             daemon.signal(libc::SIGCONT);
-            s.wait_until("stale rejection ignored", || {
-                archived("ignored").is_some()
-            });
+            s.wait_until("stale rejection ignored", || archived("ignored").is_some());
             assert_eq!(s.step("search"), "2/3 look");
         }
         comment["body"] = format!("pefleet propose {} reject", target(s)).into();
