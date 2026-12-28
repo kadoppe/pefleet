@@ -158,6 +158,18 @@ fn check_card_writing(request: &str) {
     };
     let rules = advice(form);
     assert_eq!(rules, advice(writing));
+    let (lead, _) = rules.split_once("then the strongest evidence").unwrap();
+    for phrase in [
+        "title and first sentence of `about` without the chat",
+        "who does what, where and when",
+        "app, command, view or device",
+        "sender, recipient and trigger",
+        "misunderstanding that could change the decision",
+        "unfamiliar terms by their effect",
+        "only facts that affect the choice",
+    ] {
+        assert!(lead.contains(phrase), "missing {phrase}");
+    }
     for phrase in [
         "yes or no alone",
         "independent decisions",

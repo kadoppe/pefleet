@@ -637,7 +637,7 @@ A person returning to a project should be able to decide from the card alone. Pu
 | Field | What the reader needs |
 | --- | --- |
 | `title` | One short question naming the work, action and scope. A yes or no should settle a binary choice |
-| `about` (WHY NOW / EVIDENCE) | Give the impact and why now in one sentence. Then give the strongest evidence first. Say where to look, what to verify and what you found |
+| `about` (WHY NOW / EVIDENCE) | Start with one short sentence on what changes, when and why it matters now. Include the limit most likely to affect the choice. Then give the strongest evidence first. Say where to look, what to verify and what you found |
 | `more` | One safe target per line or list entry in the order cited in `about`. Keep paths and URLs intact |
 | `decide` (CHOICES) | Give the effect of each choice, what stays unchanged, what still needs approval and the cost of waiting |
 | `recommend` (RECOMMENDED) | Pick one choice and explain the deciding fact. Distinguish local tests, CI and unresolved review findings |
@@ -648,6 +648,25 @@ Use [1], [2] in `about` to match the numbers that `inbox` shows beside the targe
 Keep simple fields to a line. Include exact commands and limits in `decide` when they define the scope. Ask independent questions separately. Use `options` for alternatives outside gates, and keep the numbered answers at a gate for questions. Read the action labels in the inbox. For example, `y` may open a required review first. Rejecting at a gate can send work back, while leaving it unanswered keeps it waiting.
 
 **Writing in the reader's language.** The worker request and the [operate skill](../claude-plugin/skills/operate/cards.md) give the same advice without project rules. Lead with what approval changes here and what remains unresolved, especially if the reader's app cannot do it. Use the request or observed events and their effects. Leave out examples when the facts suffice. Never make up dialogue or history or repeat an illustration the reader rejected. Localize the prose and check every product name, command, subcommand, feature name and UI label against the original after each edit, including capitalization.
+
+Read just the title and first sentence of `about` without the chat. Can you tell who does what, where and when? Name the device, app, command or view where the action happens. If one tool asks another to do something, say who sends what to whom and what triggers it. Explain unfamiliar terms by what they change for the reader. Keep only facts that affect the choice.
+
+**Three fictional card openings.** Each pair shows a title and the start of `about` for a proposed change to a fictional app called Larkspur.
+
+```text
+Allow reply suggestions on phones in Larkspur?
+You can suggest a reply on your phone, but you must confirm it in Larkspur on your computer before it takes effect.
+```
+
+```text
+Check drafts before publication in Larkspur?
+When you select Publish, Larkspur asks the review agent to check the draft for missing links.
+```
+
+```text
+Warn editors in Larkspur when a draft fails its check?
+Editors see the warning only in Drafts and Preview, never on the editor canvas.
+```
 
 **Hypothetical Japanese edit.** Both drafts are shown in English. When writing them in Japanese, translate the prose and keep the names and labels below exactly as displayed. Assume monitoring is off, a goal is unfinished, the daemon is running and desktop notifications work.
 
