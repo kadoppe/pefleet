@@ -3,6 +3,8 @@
 //! These are facts. Whether a worker that looks busy has settled, whether its declaration counts, and what its
 //! silence means are questions for the kernel, so there is no limit and no judgement here.
 
+pub(crate) mod login;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
