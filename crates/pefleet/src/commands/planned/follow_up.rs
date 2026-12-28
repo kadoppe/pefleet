@@ -271,7 +271,9 @@ pub(super) fn inspect(
             .ok_or(CHECK)?;
             let snapshot =
                 next::observations(&queue, row).map_err(|_| "check issue history and links")?;
-            let work = queue.issue_work(&s.kernel, now()).map_err(|_| CHECK)?;
+            let work = queue
+                .issue_work(&s.kernel, crate::asleep::moment(now()))
+                .map_err(|_| CHECK)?;
             let mut view = assessment(work.get(&row.item).ok_or(CHECK)?, row, &issue)?;
             let c = cards::Cards::of(s.given.as_ref()).map_err(|_| CHECK)?;
             let prior = Receipt::load(s, &row.item)?;

@@ -656,7 +656,7 @@ impl Requests<'_> {
             ));
         }
         if !goal.has_errand() {
-            lines.push(format!("- If verification needs a person, finish all preparation you can within this step and ask once on a single park card. Never sign in for them or automate sign-in. Resume in the same window and session for each account. Do not sign out or undo their work. {MANUAL_STEPS}"));
+            lines.push(format!("- If verification needs a person, finish all preparation you can within this step and ask once on a single park card. Never sign in for them or automate sign-in. Resume in the same window and session for each account. Do not sign out or undo their work. For a safe local login page, record non-secret startup steps, required services, disposable state and the URL in goal notes. Check the app and dependencies. Add --login-page URL after --park TOKEN for a public read-only HTTP page on 127.0.0.1 or [::1] with an explicit port and simple path, no query. Keep the title neutral and the checklist conditional on readiness. Only after the card succeeds, park saying the page answered and to check inbox. On failure park for the blocker without asking for login. {MANUAL_STEPS}"));
             let rule = "- If you need a human decision or action, write a card before you stop. Explain the options, consequences and recommendation. Even if writing fails, report the reason with PEFLEET_NEED_HUMAN as above.";
             if goal.no_pr_plan(&self.settings.kernel).is_some() {
                 let command = self.card_command(goal);

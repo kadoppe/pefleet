@@ -51,6 +51,10 @@ pub enum Event {
     /// What the follower has said. It has no stamp: an entry counts if its goal is still at the stop that it was asked
     /// about.
     Followed {
+        #[serde(default)]
+        sample: Option<follow::Sample>,
+        #[serde(default)]
+        timed_out: bool,
         asked: Vec<follow::Asked>,
         /// The follower, for the record of a gate that it opens
         #[serde(default)]

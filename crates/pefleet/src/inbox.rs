@@ -159,6 +159,7 @@ pub struct Watcher {
     cards: Cards,
     queue: QueueFile,
     works: Works,
+    pages: facts::login::Samples,
 }
 
 /// What this queue can verify without hearing from the operator.
@@ -218,6 +219,7 @@ impl Watcher {
             home,
             cards,
             works: Works::default(),
+            pages: facts::login::Samples::default(),
         }
     }
 
@@ -239,6 +241,7 @@ impl Watcher {
 
     fn read(&mut self) -> Value {
         let (settings, now) = (&self.settings, now());
+        let moment = crate::asleep::moment(now);
         let mut own = self.cards.all();
         own.retain(|card| card.home.as_ref() == Some(&self.home));
         let has_daemon = daemon::running(&settings.home).is_some();
@@ -271,7 +274,41 @@ impl Watcher {
                     Some((goal, card))
                 });
                 let cards: BTreeMap<&str, &Card> = cards.collect();
-                let mut entries = of_queue(settings, queue, &cards, &mut self.works, &gates, now);
+                let mut entries =
+                    of_queue(settings, queue, &cards, &mut self.works, &gates, moment);
+                let pages = self
+                    .pages
+                    .scan(settings, queue, &self.cards, &own, |goal, card| {
+                        self.works.known.get(goal.id()).is_some_and(|(key, work)| {
+                            key == &id(card)
+                                && work.tip.as_ref().is_some_and(|tip| {
+                                    card.fit(Some(goal), Some(tip), Some(&work.files)) == Fit::Now
+                                })
+                        })
+                    });
+                for entry in &mut entries {
+                    let name = entry["name"].as_str().unwrap_or_default();
+                    if let Some(&page) = pages.get(name)
+                        && let Some(card) = cards.get(name)
+                        && entry["card"].is_object()
+                    {
+                        if page.failed() {
+                            entry["prepare_login"] = settings
+                                .command(&format!(
+                                    "continue --prepare-login {} {name}",
+                                    crate::cards::id(card)
+                                ))
+                                .into();
+                        }
+                        entry["login_status"] = page.message().into();
+                        if page != facts::login::ResultOfCheck::Unchecked {
+                            entry["login_url"] =
+                                card.rest[pefleet_kernel::cards::login::KEY].clone();
+                        }
+                        entry["login_pending"] =
+                            (page != facts::login::ResultOfCheck::Answered).into();
+                    }
+                }
                 let left = cards.into_values().filter(|card| {
                     (card.answers.last().is_some_and(|last| counts(last, now))
                         || unresolved(card, Some(queue)))
@@ -305,7 +342,7 @@ impl Watcher {
                 ended = over.collect();
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
-                let follower = why_doubtful(settings, queue, &entries, now);
+                let follower = why_doubtful(settings, queue, &entries, moment);
                 let problem = queue.check_usable().err();
                 if problem.is_none() {
                     warning = match monitor::read(&settings.home) {
@@ -431,20 +468,28 @@ fn why_doubtful(
     settings: &Settings,
     queue: &Queue,
     entries: &[Value],
-    now: Time,
+    moment: pefleet_kernel::follow::Moment,
 ) -> Option<String> {
     let others = entries.iter().filter(|entry| {
         let rank = entry["rank"].as_u64().unwrap_or_default();
         rank >= FOR_OTHERS.into() || entry["next"]["next"] == "others"
     });
     // An errand is no word of the follower, and has no time here.
-    let oldest = others.filter_map(|entry| entry["next"]["at"].as_i64());
+    let oldest = others.filter_map(|entry| {
+        entry["next"]["at"].as_i64()?;
+        let known = queue
+            .goal(entry["goal"].as_str()?)?
+            .next_move(&settings.kernel)?;
+        (known.age(moment) > settings.kernel.watch_secs.saturating_mul(3)).then_some(known.at)
+    });
     if let Some(why) = queue.follow_record().1 {
         return Some(format!("the follower is broken: {why}"));
     }
-    let age = now.saturating_sub(oldest.min()?);
-    (age > 3 * settings.kernel.watch_secs)
-        .then(|| format!("who has the next move is as of {} ago", fmt_secs(age)))
+    let age = moment.wall.saturating_sub(oldest.min()?);
+    Some(format!(
+        "who has the next move is as of {} ago",
+        fmt_secs(age)
+    ))
 }
 
 /// Who has the next move at the gate, for the view. `null` if nobody has said it
@@ -471,8 +516,9 @@ fn of_queue(
     cards: &BTreeMap<&str, &Card>,
     works: &mut Works,
     gates: &Gates,
-    now: Time,
+    moment: pefleet_kernel::follow::Moment,
 ) -> Vec<Value> {
+    let now = moment.wall;
     let waits = queue.waits(&settings.kernel);
     let wanted = queue.goals().iter().filter_map(|goal| {
         // A card for an earlier stop says nothing about this one, and neither does one for a gate to which the goal is
@@ -491,7 +537,7 @@ fn of_queue(
     let mut entries = Vec::new();
     for goal in queue.goals() {
         let id = goal.id();
-        let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
+        let elsewhere = goal.waits_elsewhere(&settings.kernel, moment);
         let needs = goal.for_person().filter(|needs| {
             // If somebody else has the next move, also during an errand, so that nothing is missing in the count. During one
             // that only reads, the person still has to decide, and sees that something is on its way.

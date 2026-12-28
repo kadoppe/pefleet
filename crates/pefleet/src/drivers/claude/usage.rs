@@ -260,7 +260,7 @@ fn time_of(record: &Value) -> Option<i64> {
 
 /// The text that somebody has typed. While the agent works, that is an attachment. What a tool has printed does
 /// not count, because an agent may look at the requests of others.
-fn typed(record: &Value) -> String {
+pub(super) fn typed(record: &Value) -> String {
     let attachment = &record["attachment"];
     if record["type"] == "attachment" && attachment["type"] == "queued_command" {
         return attachment["prompt"].as_str().unwrap_or_default().into();

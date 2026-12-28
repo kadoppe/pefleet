@@ -40,7 +40,7 @@ On return use `pefleet recap --since TIME [--until TIME]` if listed in `pefleet 
 | [withdraw.md](withdraw.md) | Before acting on a refusal, deferral, withdrawal or request to close an issue |
 | [release.md](release.md) | Preparing a release after selected goals land |
 | [gate.md](gate.md) | Before inspecting, discussing or acting on a gate, judging a design or requesting another review |
-| [parked.md](parked.md) | Before handling a parked goal, including after `ready` |
+| [parked.md](parked.md) | Before handling a parked goal, including local logins and `ready` |
 | [cards.md](cards.md) | Before decisions, on replies, follow-ups, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |
@@ -77,7 +77,7 @@ Run one `pefleet wait` at a time. Collect background results by handle if they w
 - **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Check ownership and consent before restoring any missing listener. Never renew hints automatically.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
-- On `wait_changed` or `planned_follow_up`, recheck [cards.md](cards.md).
+- On `wait_changed` or `planned_follow_up`, check the reason and recheck [cards.md](cards.md).
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.

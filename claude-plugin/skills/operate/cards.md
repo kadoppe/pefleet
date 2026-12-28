@@ -8,6 +8,8 @@ If inbox warns about collection, follow [the recovery instructions](events.md) i
 
 ## Before asking
 
+If `pefleet help` lists `--login-page`, a running worker can use it with `pefleet card` on a park request for a safe [local login](parked.md). Check the current page status in inbox before asking. Never infer readiness from a URL in the text.
+
 If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Check scan times and retry deadlines. Even a complete scan can miss nearby messages and replies. Never collect the private drafts or forward Slack content.
 
 Filing an issue and starting work are separate decisions. If you notice a bug while watching a queue and need permission for both, give each its own card. A yes to filing alone leaves the work pending. Apply the same check to a design choice, a setup change or a release, even without a goal.
@@ -82,4 +84,4 @@ For other clauses use review (including a clear restatement), disagreement, new_
 
 ### Waiting for a condition
 
-If `pefleet help` lists `card --until`, give a named question or park card an `until` line as described under “Writing a card” in OPERATING.md. When only the person can resolve it, write `until: only the person can end this`. Only use `obsolete-if` if the event would make the question pointless. A `wait_changed` event asks you to check the current inbox. Show the reason if the evidence is missing or the card may be obsolete. Never treat the event, a chat reply or a closure proposal as permission to answer, close, approve or continue.
+If `pefleet help` lists `card --until`, give a named question or park card an `until` line as described under “Writing a card” in OPERATING.md. When only the person can resolve it, write `until: only the person can end this`. Only use `obsolete-if` if the event would make the question pointless. A `wait_changed` event asks you to check the current inbox. If it says a follower answer expired or the next move could not be checked, inspect `pefleet list` and check whether the daemon is running. Report the missing evidence without assuming the review changed. Show the reason if the evidence is missing or the card may be obsolete. Never treat the event, a chat reply or a closure proposal as permission to answer, close, approve or continue.

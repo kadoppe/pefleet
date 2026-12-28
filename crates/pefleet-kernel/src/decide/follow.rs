@@ -3,7 +3,7 @@
 use super::Work;
 use crate::effect::Effect;
 use crate::event::Origin;
-use crate::follow::{Asked, Move, Next, clean};
+use crate::follow::{Asked, Moment, Move, Next, clean};
 use crate::json::{self, get};
 use crate::queue::Goal;
 use serde_json::json;
@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 /// The whole answer of the follower, with what the caller has found out after it
 pub(super) struct Followed<'a> {
+    pub sample: Option<crate::follow::Sample>,
+    pub timed_out: bool,
     pub asked: &'a [Asked],
     pub name: &'a str,
     pub goals: &'a [Move],
@@ -22,28 +24,52 @@ pub(super) struct Followed<'a> {
 impl Work<'_> {
     /// Ask the follower if that is due. The time is written first, so that of two processes only one asks.
     pub fn follow(&mut self) {
-        if !self.queue.follow_due(self.config, self.now) {
+        if !self.config.follows {
             return;
         }
+        let regular = self.queue.follow_due(self.config, self.now);
+        let pending = |goal: &Goal| {
+            goal.next_move(self.config)
+                .is_some_and(|m| m.retry == Some(true))
+        };
         let scan = (!self.config.follow_source.is_empty()).then(|| {
             self.queue.top("follow")["scan"]
                 .as_u64()
                 .unwrap_or_default()
                 .wrapping_add(1)
         });
-        let goals = self.queue.followed().map(|goal| Asked {
-            scan,
-            goal: goal.id().into(),
-            since: goal.get("gate_since").clone(),
-        });
-        let goals = goals.collect();
+        let goals = self
+            .queue
+            .followed()
+            .filter(|g| regular || pending(g))
+            .map(|goal| Asked {
+                scan,
+                goal: goal.id().into(),
+                since: goal.get("gate_since").clone(),
+            });
+        let goals: Vec<_> = goals.collect();
+        if goals.is_empty() {
+            return;
+        }
+        for asked in &goals {
+            if pending(self.goal(&asked.goal)) {
+                self.update(&asked.goal, |g| {
+                    g.object("next_move").insert("retry".into(), false.into());
+                });
+            }
+        }
         let mut record = self
             .queue
             .top("follow")
             .as_object()
             .cloned()
             .unwrap_or_default();
-        record.insert("at".into(), self.now.into());
+        if regular {
+            record.insert("at".into(), self.now.into());
+            record.shift_remove("retry_only");
+        } else {
+            record.insert("retry_only".into(), true.into());
+        }
         if let Some(scan) = scan {
             record.insert("scan".into(), scan.into());
         }
@@ -61,17 +87,34 @@ impl Work<'_> {
         {
             return;
         }
-        // A partial answer must never leave a decision hidden by the previous poll.
+        let now = Moment {
+            wall: self.now,
+            sample: said.sample,
+        };
+        let mut pending = false;
+        let mut exhausted = false;
+        // A missing row is different from an explicit answer with next null.
         for asked in said.asked {
             if !said.goals.iter().any(|answer| answer.goal == asked.goal)
                 && let Some(goal) = self.queue.goal(&asked.goal)
                 && goal.is_followed()
                 && json::same(goal.get("gate_since"), &asked.since)
-                && matches!(
-                    goal.next_move(self.config).and_then(|m| m.next),
-                    Some(Next::Others | Next::Worker)
-                )
+                && let Some(known) = goal.next_move(self.config)
+                && matches!(known.next, Some(Next::Others | Next::Worker))
             {
+                if (said.broken.is_none() || said.timed_out)
+                    && known.retry.is_none()
+                    && known.woke(now)
+                    && goal.waits_elsewhere(self.config, now).is_some()
+                {
+                    self.update(&asked.goal, |g| {
+                        g.object("next_move").insert("retry".into(), true.into());
+                    });
+                    pending = true;
+                    continue;
+                }
+                let retried = known.retry.is_some();
+                exhausted |= retried;
                 self.take_move(
                     &Move {
                         goal: asked.goal.clone(),
@@ -83,8 +126,21 @@ impl Work<'_> {
                     },
                     false,
                     None,
+                    now,
                 );
+                self.update(&asked.goal, |g| {
+                    g.object("next_move")
+                        .insert("failed".into(), retried.into());
+                });
             }
+        }
+        if said.timed_out && (pending || exhausted) {
+            // The gate transition reports this outage. Remember it so the next regular timeout
+            // does not announce the same failure again as a broken follower.
+            if exhausted {
+                self.set_broken(said.broken.map(clean));
+            }
+            return;
         }
         let (_, was_broken) = self.queue.follow_record();
         if let Some(why) = said.broken {
@@ -96,7 +152,7 @@ impl Work<'_> {
             self.set_broken(Some(why));
             return;
         }
-        if was_broken.is_some() {
+        if was_broken.is_some() && self.queue.top("follow")["retry_only"] != true {
             self.log("INFO the follower answers again".into());
             self.set_broken(None);
         }
@@ -129,7 +185,7 @@ impl Work<'_> {
                 }
             }
             let gone = said.gone.contains(&answer.goal);
-            self.take_move(answer, gone, held.as_deref());
+            self.take_move(answer, gone, held.as_deref(), now);
         }
     }
 
@@ -188,7 +244,7 @@ impl Work<'_> {
     }
 
     /// The answer about one goal that is still at its stop. `held` is why its gate has not opened, if it could have.
-    fn take_move(&mut self, answer: &Move, gone: bool, held: Option<&str>) {
+    fn take_move(&mut self, answer: &Move, gone: bool, held: Option<&str>, moment: Moment) {
         let (id, now) = (answer.goal.as_str(), self.now);
         let goal = self.goal(id);
         let (next, text) = self.whose_move(goal, answer.next, &clean(&answer.text), gone);
@@ -223,6 +279,15 @@ impl Work<'_> {
         });
         if !self.config.follow_source.is_empty() {
             record["source"] = json!(self.config.follow_source);
+        }
+        if let Some(sample) = moment.sample {
+            record["sample"] = json!(sample);
+            if next == Some(Next::Worker)
+                && same
+                && let Some(known) = goal.next_move(self.config)
+            {
+                record["worker_wait"] = json!(goal.worker_wait(&known, moment).collect::<Vec<_>>());
+            }
         }
         if let Some(held) = held {
             record["held"] = held.into();

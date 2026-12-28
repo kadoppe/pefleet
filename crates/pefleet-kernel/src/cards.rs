@@ -4,6 +4,7 @@
 //! No decision about the queue depends on what a card says. A goal that needs a person does so with or without one. Only at
 //! a gate with `only_if_asked`, it matters whether the worker has written one, or has said that nothing is open.
 
+pub mod login;
 pub mod until;
 use crate::json::Map;
 use crate::problems::is_id;

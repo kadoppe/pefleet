@@ -152,6 +152,8 @@ Rules are text added to the request for each step, and to errands. [What a worke
 
 Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to record findings worth keeping, what it decided, what it left out and what it could not check. The worker appends these notes to `{{state}}/notes.md`, even if your requests do not mention them. [Tidying](WORKTREES.md#cleaning-up) keeps this file. Notes in a directory that git ignores disappear with the worktree. A worker can finish without writing notes if it has nothing to say or cannot write the file. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
 
+Before parking for a [local login](OPERATING.md#checking-a-local-login-page), the worker records how to start the app again, the services and disposable state it needs, and the safe page in the notes. Keep credentials out. After a preparation request, check the app and dependencies again before asking for sign-in in the same window and session.
+
 ### A card for the gate
 
 For the final review of a linked issue, the worker's request asks for evidence by requirement, earlier slices and child results, any remaining work and the next check. A replacement card should give the same comparison. Keep the evidence in the goal notes before cleanup. The worker can recommend a scope. Only the owner can [confirm the whole issue](ISSUES.md#what-counts-as-finished).

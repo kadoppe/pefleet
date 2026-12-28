@@ -1643,17 +1643,39 @@ fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, 
 fn resume(engine: &Engine, words: &[&str]) -> Done {
     let (source, words) = from_answer(words);
     need_queue(engine)?;
+    let (prepare, words) = match words {
+        ["--prepare-login", reference, id] if source.is_none() => {
+            if card::worker(engine).is_some() {
+                return told("Only the owner can request login preparation.");
+            }
+            (Some(*reference), std::slice::from_ref(id))
+        }
+        _ => (None, words),
+    };
     let id = first(words, CONTINUE_USAGE)?;
     if id.starts_with('-') {
         return told(CONTINUE_USAGE);
     }
-    let text = more_to_say(&engine.settings, &id, &words[1..])?;
-    recover_check(engine, &id);
+    let text = if prepare.is_some() {
+        "Prepare the local login page again using the goal notes and existing permissions only. Preserve data, accounts and the same window and session. Never sign in, submit data or ask for credentials. Check the app and dependencies. Write a fresh --park card with --login-page for this request. Only after it succeeds, park with a reason saying the local page answered and to check inbox. Otherwise park for the actual blocker without asking for login. Do no other work.".to_string()
+    } else {
+        let text = more_to_say(&engine.settings, &id, &words[1..])?;
+        recover_check(engine, &id);
+        text
+    };
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     // One that waits for the end of a usage limit has its worker too.
     let resumable = |goal: &&Goal| parked(goal) || goal.waits_for_reset().is_some();
     let goal = queue.goal(&id).filter(resumable);
+    let source = if let Some(reference) = prepare {
+        let Some(goal) = goal.filter(parked) else {
+            return told("The login request is no longer parked.");
+        };
+        Some(crate::engine::AnswerSource::PrepareLogin(goal, reference))
+    } else {
+        source
+    };
     let stays = match goal.is_some_and(|goal| parked(&goal)) {
         true => "The goal stays parked",
         false => "The goal goes on waiting for the end of the usage limit",
@@ -1675,6 +1697,12 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let mut alive = goal.is_none();
     if let Some(goal) = goal {
         match facts::presence(&engine.settings, goal) {
+            Presence::Alive { status, .. }
+                if prepare.is_some()
+                    && !matches!(status, drivers::Status::Idle | drivers::Status::Done) =>
+            {
+                return told("The worker is not idle. Check inbox before preparing the page.");
+            }
             Presence::Alive { .. } => match facts::intruder(&engine.settings, goal) {
                 Ok(None) => alive = true,
                 Ok(Some(why)) => {

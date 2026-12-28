@@ -339,7 +339,13 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("turn of {id}"), expected.clone(), answer));
     }
     for (id, expected) in &case.waits_elsewhere {
-        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
+        let answer = json!(goal(id).waits_elsewhere(
+            &case.config,
+            pefleet_kernel::follow::Moment {
+                wall: case.now,
+                sample: None
+            }
+        ));
         answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
@@ -468,6 +474,7 @@ struct CardData {
     text: Map<String, Value>,
     /// What pefleet adds
     added: Map<String, Value>,
+    login_pages: BTreeMap<String, bool>,
     texts: Vec<CardText>,
     fits: Vec<CardFit>,
     answers: Vec<CardAnswer>,
@@ -559,6 +566,11 @@ fn card_data() {
     };
     let queue = |goal: &Value| Queue::from_json(json!({"goals": [goal]})).unwrap();
     let mut wrong = Vec::new();
+    for (url, allowed) in &file.login_pages {
+        if cards::login::Page::parse(url).is_some() != *allowed {
+            wrong.push(format!("unexpected login page decision for {url:?}"));
+        }
+    }
     for case in &file.texts {
         let written = with(&file.text, &case.text).into();
         let read = cards::Text::read(&written, case.goal);
@@ -723,7 +735,10 @@ fn recap_data() {
             &queue,
             &Config::default(),
             period,
-            test.as_of,
+            pefleet_kernel::follow::Moment {
+                wall: test.as_of,
+                sample: None,
+            },
             &test.answered.iter().map(String::as_str).collect(),
         );
         let rows: Vec<_> = found
