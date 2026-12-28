@@ -682,6 +682,7 @@ fn put_entry(
     let kind = end - 12;
     grid.put(kind, y, entry.kind(), if is_chosen { INK } else { MID });
     let waiting = match list(entry.value, "holds_up").len() {
+        _ if entry.value["login_pending"] == true => "no login".into(),
         _ if entry.value["direct"].as_u64().unwrap_or(0) > 0 => {
             format!("{} direct", entry.value["direct"])
         }

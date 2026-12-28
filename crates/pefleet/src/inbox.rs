@@ -178,6 +178,7 @@ pub struct Watcher {
     cards: Cards,
     queue: QueueFile,
     works: Works,
+    pages: facts::login::Samples,
 }
 
 /// What this queue can verify without hearing from the operator.
@@ -237,6 +238,7 @@ impl Watcher {
             home,
             cards,
             works: Works::default(),
+            pages: facts::login::Samples::default(),
         }
     }
 
@@ -291,6 +293,39 @@ impl Watcher {
                 });
                 let cards: BTreeMap<&str, &Card> = cards.collect();
                 let mut entries = of_queue(settings, queue, &cards, &mut self.works, &gates, now);
+                let pages = self
+                    .pages
+                    .scan(settings, queue, &self.cards, &own, |goal, card| {
+                        self.works.known.get(goal.id()).is_some_and(|(key, work)| {
+                            key == &id(card)
+                                && work.tip.as_ref().is_some_and(|tip| {
+                                    card.fit(Some(goal), Some(tip), Some(&work.files)) == Fit::Now
+                                })
+                        })
+                    });
+                for entry in &mut entries {
+                    let name = entry["name"].as_str().unwrap_or_default();
+                    if let Some(&page) = pages.get(name)
+                        && let Some(card) = cards.get(name)
+                        && entry["card"].is_object()
+                    {
+                        if page.failed() {
+                            entry["prepare_login"] = settings
+                                .command(&format!(
+                                    "continue --prepare-login {} {name}",
+                                    crate::cards::id(card)
+                                ))
+                                .into();
+                        }
+                        entry["login_status"] = page.message().into();
+                        if page != facts::login::ResultOfCheck::Unchecked {
+                            entry["login_url"] =
+                                card.rest[pefleet_kernel::cards::login::KEY].clone();
+                        }
+                        entry["login_pending"] =
+                            (page != facts::login::ResultOfCheck::Answered).into();
+                    }
+                }
                 let left = cards.into_values().filter(|card| {
                     (card.answers.last().is_some_and(|last| counts(last, now))
                         || unresolved(card, Some(queue)))

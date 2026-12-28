@@ -49,6 +49,17 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     let queue = shown;
     let waits = queue.waits(&settings.kernel);
     let conditions = crate::facts::waits(settings, queue, now);
+    let pages = crate::cards::Cards::of(settings.given.as_ref())
+        .map(|cards| {
+            facts::login::Samples::default().scan(
+                settings,
+                queue,
+                &cards,
+                &cards.all(),
+                |goal, card| facts::login::verified(settings, goal, card),
+            )
+        })
+        .unwrap_or_default();
     let rows = waits.all().map(|(goal, on)| {
         let mut row = row(settings, queue, goal, on, now);
         if let Some((_, view)) = conditions
@@ -81,6 +92,9 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
                 "-" => over.clone(),
                 _ => format!("{note}; {over}"),
             };
+        }
+        if let Some(page) = pages.get(goal.id()) {
+            row[NOTE] = format!("{} · {}", page.message(), row[NOTE]);
         }
         with_theme(row, goal.theme().unwrap_or("-"))
     });
