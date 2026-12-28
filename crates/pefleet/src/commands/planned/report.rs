@@ -72,7 +72,10 @@ pub(super) fn show(scan: &Scan, json: bool) {
             say("Planned intake is disabled in this binding.");
         }
         say(
-            "Preview starts nothing and does not assess verification criteria. A running daemon can act independently. Added goals may wait for capacity or resources.",
+            "These results use preview settings. A running daemon may use different settings and act independently.",
+        );
+        say(
+            "Preview starts nothing and does not assess verification criteria. Added goals may wait for capacity or resources.",
         );
         for row in &scan.rows {
             let evidence = &row["eligibility"];

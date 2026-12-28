@@ -62,6 +62,8 @@ fn planned_eligibility_precedes_the_project_check_and_fresh_read() {
             let text = s.run("issues --planned");
             for phrase in [
                 "disabled",
+                "preview settings",
+                "daemon may use different settings",
                 "eligible (provisional)",
                 "Project issue check deferred",
                 "Advice",
@@ -80,6 +82,7 @@ fn planned_eligibility_precedes_the_project_check_and_fresh_read() {
                 .collect();
             assert_eq!(records.len(), 3);
             assert_eq!(records[0]["enabled"], false);
+            assert_eq!(records[0]["daemon_settings_compared"], false);
             assert_eq!(records[1], rows[0]);
             assert_eq!(records[2]["complete"], true);
             assert_eq!(rows[0]["state"], "eligible");
@@ -111,6 +114,7 @@ fn planned_eligibility_precedes_the_project_check_and_fresh_read() {
             let _daemon = s.daemon();
             s.wait_until("first live decision", || report(s).contains("x:i1"));
             let scan: Value = serde_json::from_str(&report(s)).unwrap();
+            assert!(scan["header"].get("daemon_settings_compared").is_none());
             let row = &scan["rows"][0];
             assert_eq!(row["item"], "x:i1");
             assert_eq!(row["state"], outcome, "{scan}");
@@ -145,6 +149,7 @@ fn planned_eligibility_reports_only_completed_checks() {
         );
         let off = &preview_rows(s)[0]["eligibility"];
         assert_eq!(off["issue_check"], "off");
+        assert!(text.contains("daemon may use different settings"));
         assert_eq!(
             off["deferred"],
             json!(["fresh_issue", "local_recheck", "queue_add"])

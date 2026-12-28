@@ -126,6 +126,7 @@ pub(super) fn preview(engine: &Engine, args: &[&str]) -> Done {
         .map(|url| tracker::preview_identity(&engine.settings, &b.selection, url))
         .transpose()?;
     let mut scan = scan(engine, &b, true);
+    scan.header["daemon_settings_compared"] = json!(false);
     if let Some((item, url)) = identity {
         scan.rows.retain(|r| r["item"] == item && r["url"] == url);
         if scan.problem.is_none() && scan.rows.len() != 1 {

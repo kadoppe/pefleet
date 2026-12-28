@@ -137,6 +137,8 @@ Suppose entry 1 is a trusted open issue titled “Broken”. It reports a missin
 
 The preview has neither verified the criteria nor run the project's program. The shipped `issue/form` would advise filling in **Done when**. That still allows the daemon to add `broken`. A project check that requires verification criteria can veto the same issue. If you require them, leave intake off until the project enforces that rule. For this issue you could specify that opening `hello.txt` must show the greeting. If intake is separately authorized, match `x:i1` in `planned-report.json` to the queue's taken record and check the actual goal in `pefleet list`. A pending goal may still be waiting for resources.
 
+The preview uses the settings of this invocation. The binding header includes `daemon_settings_compared: false`. A running daemon keeps its startup settings. If you changed the issue check since then, the daemon may still use the old check or have it switched off. Never rely on a new veto until the operator has restarted the daemon with the reviewed settings.
+
 For scripts, `--json` gives the binding, one entry per item and an end record. Adding `--url URL` filters after scanning the whole selection. Check the exit status, binding, stable item, `complete: true` and a null end `problem`. An incomplete listing or configuration failure gives a nonzero exit. Completeness alone says nothing about admission. Each preview entry keeps its `state` and adds `eligibility`. For the example, that object is
 
 ```json
