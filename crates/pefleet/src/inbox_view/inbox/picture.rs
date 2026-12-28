@@ -58,8 +58,32 @@ fn landing(held: &Held) -> String {
     )
 }
 
-fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
+fn prompt(reader: &mut Reader, (width, height): (usize, usize)) -> Prompt {
     let mut prompt = Prompt::default();
+    if let Mode::Compare(held, preview, top) = &mut reader.mode {
+        let mut lines = flow(text_of(preview, "message"), width - 2);
+        let action = if preview["equal"] == true {
+            format!(
+                "Finish review of {} at {}? This approves nothing.",
+                held.entry().name,
+                text_of(&held.value, "commit")
+            )
+        } else {
+            "Review the current change with r after Esc.".into()
+        };
+        lines.extend(flow(&action, width - 2));
+        let page = height / 2;
+        *top = (*top).min(lines.len().saturating_sub(page));
+        prompt.incomplete = *top + page < lines.len();
+        prompt.rows.extend(
+            lines
+                .into_iter()
+                .skip(*top)
+                .take(page)
+                .map(|line| (1, line, Style::bold(INK))),
+        );
+        return prompt;
+    }
     let mut say = |text: &str, style: Style, most: usize| {
         for line in flow(text, width - 2).into_iter().take(most) {
             prompt.rows.push((1, line, style));
@@ -205,6 +229,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
             say(&question, Style::bold(INK), height / 2);
         }
         Mode::Again(_, _, question) => say(question, Style::bold(INK), height / 2),
+        Mode::Compare(..) => {}
     }
     prompt
 }
@@ -438,6 +463,13 @@ fn picture(
         grid.cursor = Some((x, body.y + body.height + line));
     }
     let help = match &reader.mode {
+        Mode::Compare(_, preview, _) => {
+            let mut help = vec![(0, ("j/k", "scroll")), (0, ("esc", "back"))];
+            if !prompt.incomplete && preview["equal"] == true {
+                help.insert(0, (0, ("enter", "finish review")));
+            }
+            help
+        }
         _ if prompt.incomplete => vec![(0, ("esc", "back"))],
         Mode::Landing(..) => vec![
             (0, ("L", "approve")),
@@ -662,7 +694,16 @@ fn put_entry(
         room = room.saturating_sub(columns(&waiting).max(7) + 1);
         grid.put(room + 1, y, &waiting, Style::bold(INK));
     }
-    let mark = if reader.is_new(entry) { " new" } else { "" };
+    let stale = list(&entry.value["review"], "list")
+        .iter()
+        .any(|r| r["state"] == "open" && r["has_moved"] == true);
+    let mark = if stale {
+        " stale"
+    } else if reader.is_new(entry) {
+        " new"
+    } else {
+        ""
+    };
     let name = entry.label(room.saturating_sub(x + 1 + columns(mark)));
     let style = if is_chosen {
         Style::bold(INK)

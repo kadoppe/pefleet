@@ -69,7 +69,7 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
-        &["review --base", "review --wait"],
+        &["review --base"],
         "for a person at their own terminal, and for scripts",
     ),
     (

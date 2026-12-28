@@ -728,6 +728,33 @@ impl Repo<'_> {
         entries(&self.exactly(&args)?)
     }
 
+    /// The actual parents, without history simplification or replacement objects.
+    pub fn parents_of(&self, id: &str) -> Result<Vec<String>, String> {
+        let bytes = self.exactly(&["cat-file", "commit", id])?;
+        bytes
+            .split(|b| *b == b'\n')
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| line.strip_prefix(b"parent "))
+            .map(|id| {
+                std::str::from_utf8(id)
+                    .ok()
+                    .filter(|s| is_full(s))
+                    .map(String::from)
+                    .ok_or_else(|| "Invalid commit parent".into())
+            })
+            .collect()
+    }
+
+    pub fn unique_base(&self, a: &str, b: &str) -> Result<String, String> {
+        let bytes = self.exactly(&["merge-base", "--all", a, b])?;
+        std::str::from_utf8(&bytes)
+            .ok()
+            .map(str::trim_end)
+            .filter(|id| is_full(id))
+            .map(String::from)
+            .ok_or_else(|| "Cannot identify a single merge base".into())
+    }
+
     /// All files of a tree, also links and submodules
     pub fn tree_files(&self, id: &str) -> Result<Vec<Entry>, String> {
         entries(&self.exactly(&["ls-tree", "-r", "-z", "--full-tree", id])?)

@@ -138,6 +138,7 @@ pub enum Mode {
     Pick(Held, Vec<String>, Option<String>),
     /// Does the person want to end the review that is open? With the question
     Again(Held, Order, String),
+    Compare(Held, Value, usize),
 }
 
 impl Mode {
@@ -149,6 +150,7 @@ impl Mode {
             | Mode::Write(held, _)
             | Mode::Landing(held, _)
             | Mode::Pick(held, ..)
+            | Mode::Compare(held, ..)
             | Mode::Again(held, ..) => Some(held),
         }
     }
@@ -157,7 +159,11 @@ impl Mode {
     pub fn asks(&self) -> bool {
         matches!(
             self,
-            Mode::Ask(..) | Mode::Landing(..) | Mode::Pick(..) | Mode::Again(..)
+            Mode::Ask(..)
+                | Mode::Landing(..)
+                | Mode::Pick(..)
+                | Mode::Again(..)
+                | Mode::Compare(..)
         )
     }
 
@@ -180,6 +186,8 @@ impl Mode {
 /// What to open in the review tool
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Order {
+    /// Null requests a preview, otherwise the preview the person confirmed.
+    pub compare: Option<Value>,
     /// The part of a split goal. `None` is the whole
     pub part: Option<String>,
     /// Has the person chosen between the parts already?
@@ -255,6 +263,7 @@ impl Reader {
         let held = self.mode.held().map(|held| &held.key);
         let is_shown = |entry: &Entry| {
             !entry.waits_elsewhere()
+                || entry.is_in_review()
                 || self.shows_all
                 || [held, self.kept.as_ref()].contains(&Some(&entry.key))
         };
@@ -308,6 +317,17 @@ impl Reader {
                 .no_landing("The stop or evidence changed. Nothing sent.".into());
         }
         match (&mut self.mode, found) {
+            (Mode::Compare(held, ..), found)
+                if !found.is_some_and(|at| {
+                    let entry = &entries[at];
+                    is_as_before(entry, held)
+                        && entry.work() == held.entry().work()
+                        && entry.value["comparison"] == held.value["comparison"]
+                }) =>
+            {
+                self.mode = Mode::Look;
+                self.note = Some("The work changed. Nothing recorded.".into());
+            }
             (Mode::Write(held, _), found) => {
                 held.is_gone = !found.is_some_and(|at| held.may_go_to(&entries[at]));
             }
@@ -430,9 +450,9 @@ impl Reader {
     /// With `may_send`, enter sends a text. Otherwise it is a new line in it.
     pub fn press(&mut self, key: Key, entries: &Entries, may_send: bool) -> Act {
         // The last picture can be of other entries, or of none if the terminal was too small.
-        let choosing = matches!(self.mode, Mode::Landing(..));
+        let choosing = matches!(self.mode, Mode::Landing(..) | Mode::Compare(..));
         self.settle(entries);
-        if choosing && !matches!(self.mode, Mode::Landing(..)) {
+        if choosing && !matches!(self.mode, Mode::Landing(..) | Mode::Compare(..)) {
             return Act::Again;
         }
         if matches!(self.mode, Mode::Look) {
@@ -449,6 +469,18 @@ impl Reader {
         self.note = None;
         match &mut self.mode {
             Mode::Look => {}
+            Mode::Compare(_, preview, top) => match key {
+                Key::Escape => self.mode = Mode::Look,
+                Key::Up | Key::Char('k') => *top = top.saturating_sub(1),
+                Key::Down | Key::Char('j') => *top = top.saturating_add(1),
+                Key::Enter if may_send && preview["equal"] == true => {
+                    return Act::Review(Order {
+                        compare: Some(preview.clone()),
+                        ..Order::default()
+                    });
+                }
+                _ => {}
+            },
             Mode::Landing(..) => match key {
                 Key::Escape => self.mode.edit_again(),
                 Key::Char('L') if self.reads && may_send => return Act::Give(false),
@@ -473,6 +505,7 @@ impl Reader {
                     return Act::Review(Order {
                         part,
                         is_chosen: true,
+                        compare: None,
                         again: false,
                     });
                 }
@@ -603,6 +636,15 @@ impl Reader {
             'T' if entry.offers("retry") && !self.has_changed => Say::Retry,
             'f' if entry.value["selectable"] == true => return Act::Select,
             'r' if entry.can_be_reviewed() => return Act::Review(Order::default()),
+            'y' if entry.compares() => {
+                if self.has_changed {
+                    self.read_again(Some(entry));
+                }
+                return Act::Review(Order {
+                    compare: Some(Value::Null),
+                    ..Order::default()
+                });
+            }
             'y' if entry.opens_review_first() && !entry.offers("back") => {
                 return Act::Review(Order::default());
             }
@@ -745,7 +787,7 @@ impl Reader {
                 Some(entry) => give(entry.value, Say::Back),
                 None => return,
             },
-            Mode::Look | Mode::Pick(..) | Mode::Again(..) => return,
+            Mode::Look | Mode::Pick(..) | Mode::Again(..) | Mode::Compare(..) => return,
             Mode::Ask(held, say) => give(&held.value, *say),
             Mode::Landing(held, _) => give(&held.value, Say::Land),
             Mode::Write(held, field) => {
@@ -897,13 +939,14 @@ impl Reader {
         open: &mut dyn FnMut(&Value, &Order) -> Result<Opened, String>,
     ) {
         let held = match std::mem::take(&mut self.mode) {
-            Mode::Pick(held, ..) | Mode::Again(held, ..) => held,
+            Mode::Pick(held, ..) | Mode::Again(held, ..) | Mode::Compare(held, ..) => held,
             _ => match entries.get(self.at) {
                 Some(entry) => Held::of(entry),
                 None => return,
             },
         };
         match open(&held.value, &order) {
+            Ok(Opened::Comparison(preview)) => self.mode = Mode::Compare(held, preview, 0),
             Err(why) => self.note = Some(why),
             Ok(Opened::Said(text)) => self.note = Some(text),
             Ok(Opened::Parts(parts, why)) => self.mode = Mode::Pick(held, parts, why),

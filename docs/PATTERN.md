@@ -1778,6 +1778,8 @@ that nobody ends would stay for days.
 **A review without comments approves nothing.** A tool can call it an approval if somebody closes it, or if other people
 can press a button there. So `inbox` asks, and the yes goes the same way as every other one.
 
+After a base merge, the person can review the comparison in `inbox`. Matching the objects and modes on both sides of every changed path avoids treating whitespace or binary edits as equivalent. Only explicit confirmation creates a second review for the displayed range. The old review and the separate decision to approve keep their original meaning.
+
 **Comments go back at once, but only if they are about the work as it is.** If it has changed during the review, if the
 review is about one part of several, or if no daemon runs, they wait, and the person sends them with their own no.
 

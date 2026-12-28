@@ -292,9 +292,9 @@ The setting leaves out [quick decisions](PIPELINES.md#quick-decisions), [gates f
 
 At such a gate:
 
-- **`y` in `inbox` opens the review** until you have finished one, as `r` does. After that, it approves. Finishing a review still approves nothing by itself.
+- **`y` in `inbox` opens the missing review** or offers the comparison below. After review it asks for approval. Finishing a review still approves nothing by itself.
 - **`pefleet approve` is refused,** and says why and what to do.
-- **The review counts only for the commit that you have seen.** If the branch has moved since, you have to look again. A review counts only for the present stop at the gate.
+- **The review counts only for the commit you saw at this stop.** If the branch has moved since, review the new commit.
 - **It must have no comments that wait.** Send them back with `n`, or open the same review again and finish it without any. The refusal names the part or the base of that one.
 - For a split goal, review the whole, or each of its parts. If the branch of the goal has got more since the split than the parts have, only the whole counts. A review with `--base` counts only if pefleet does not know with what to compare the branch, for example because the goal began at a tag.
 - **You can reject from everywhere,** as always.
@@ -311,6 +311,14 @@ pefleet approve search --without-review
 The log then says `approved 3/4 await-review without a review at 3f2a9c1`, and the goal keeps `"without_review": true` in its `approvals`. After a review, they have its tool and commit in `reviewed`.
 
 This is against a slip, yours or that of the agent that looks after your queue. It does not stop a worker that wants to get around it. `pefleet done` asks for no review either, but says that the gate needed one. If `PEFLEET_REVIEW_TOOL` is empty, the rule stays on, and `doctor` warns you.
+
+### When the base was merged during review
+
+Keep `pefleet inbox` visible, or run `pefleet review ID --wait` beside a browser review. Both check the branch about every five seconds while the review is open. The warning appears there, outside the review tool. A move just before you finish may only show up afterwards. A foreground tool has the terminal to itself. Your drafts stay open until you finish or ask to reopen the review.
+
+After you finish the whole change without comments, look for **y compares** in REVIEW at a gate requiring review. This also works if you started with `pefleet review ID`. Press `y` to see the old and new ranges, the files changed on the base and any differences in the goal's changes. Scroll with `j` and `k`. When the changes match, Enter finishes a separate review of the new commit in `inbox`. Esc cancels. You still have to approve the new commit separately. A card about old work still needs attention.
+
+This takes a direct merge of the local target into the reviewed commit. For each path changed by the goal, both sides must match in contents and mode. Even an edit elsewhere in the same file can require another look. Changes in other files on the base can still affect behavior. If anything differs or cannot be verified, use `r` to review the current work. This includes a remote merge that the local target cannot yet confirm. The comparison needs a new review record from pefleet using the default base, with no split, open reviews, pending comments or active errand. A script that writes verdicts independently supplies no such record.
 
 ### crit
 

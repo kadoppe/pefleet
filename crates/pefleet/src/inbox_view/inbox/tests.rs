@@ -1645,9 +1645,15 @@ fn what_became_of_a_review_is_above_the_card() {
     let older = json!({"address": "http://localhost:1", "commit": "1a2b3c4", "has_moved": true});
     let words = [
         "http://localhost:1",
-        "! It is about 1a2b3c4, and the work is at 3f2a9c1. r opens it anew.",
+        "! Review out of date.",
+        "It is about 1a2b3c4, and the work is at 3f2a9c1.",
     ];
     says("open", older, &words);
+    says(
+        "open",
+        json!({"has_moved":null}),
+        &["current branch tip is unknown"],
+    );
     says(
         "nothing",
         json!({}),
@@ -1712,6 +1718,12 @@ fn a_yes_opens_the_review_that_a_gate_needs_or_says_what_is_missing() {
     );
     assert!(!text.contains("y yes"), "{text}");
     assert!(matches!(view.act(Key::Char('y')), Act::Review(order) if !order.is_chosen));
+    view.entries(0)[0]["comparison"] = json!({"number":1});
+    assert!(view.text().contains("y compares"));
+    assert!(
+        matches!(view.act(Key::Char('y')),Act::Review(order) if order.compare==Some(Value::Null))
+    );
+    assert!(matches!(view.act(Key::Char('r')),Act::Review(order) if order.compare.is_none()));
 
     for (first, offers) in [(false, true), (true, false)] {
         let mut view = at_gate(first.into(), offers);

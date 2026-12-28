@@ -49,6 +49,7 @@ pub enum Opened {
 
 /// What to show, and where the goal is
 struct Found {
+    default_target: Option<String>,
     tool: Tool,
     goal: Goal,
     gate: String,
@@ -68,7 +69,14 @@ impl Found {
     }
 
     fn begin(&self, settings: &Settings, again: bool) -> Result<Begun, String> {
-        reviews::begin(settings, self.at(), &self.tool, &self.subject, again)
+        reviews::begin(
+            settings,
+            self.at(),
+            &self.tool,
+            &self.subject,
+            self.default_target.clone(),
+            again,
+        )
     }
 
     /// Let another process wait for the tool.
@@ -83,7 +91,17 @@ impl Found {
         answer::after_review(settings, new.run(settings, &self.goal, &self.tool))
     }
 
-    fn in_words(&self, review: &Review) -> String {
+    fn in_words(&self, settings: &Settings, review: &Review) -> String {
+        let shown = &review.record.subject;
+        if review.ended(How::Nothing)
+            && shown.is_change()
+            && reviews::observed_tip(settings, review).as_ref() != Some(&shown.to)
+        {
+            return format!(
+                "Review of {} finished without comments. Cannot confirm it is current. Check inbox before deciding.",
+                shown.to
+            );
+        }
         in_words(review, self.is_parked)
     }
 
@@ -146,6 +164,10 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
         }
     };
     Ok(Found {
+        default_target: goal
+            .text("target")
+            .filter(|_| which.base.is_none() && which.part.is_none() && subject.is_change())
+            .map(String::from),
         tool,
         gate: goal.step_name(),
         goal: goal.clone(),
@@ -153,6 +175,42 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
         subject,
         is_parked,
     })
+}
+
+/// Compare on the first key. Only a second, explicit confirmation can finish the review.
+pub fn compare(places: &Places, entry: &Value, seen: &Value) -> Result<Option<Value>, String> {
+    let stop = &entry["verdict"];
+    let (_, settings) = places
+        .queues
+        .iter()
+        .find(|(home, _)| stop["home"] == **home)
+        .ok_or("Unknown queue")?;
+    let mut bounded = settings.as_ref().clone();
+    bounded.git_limit = bounded.git_limit.min(Duration::from_secs(5));
+    let settings = &bounded;
+    settings.check_home()?;
+    let id = entry["goal"].as_str().ok_or("Unknown goal")?;
+    let found = find(settings, id, &Which::default())?;
+    let at = found.at();
+    let pending = || {
+        crate::verdicts::Files::of(&settings.verdicts)
+            .waiting(at)
+            .is_some()
+    };
+    if stop["gate"] != found.gate || stop["since"] != found.since || pending() {
+        return Err("The gate changed or already has an answer.".into());
+    }
+    let comparison =
+        reviews::comparison::compare(settings, &found.goal, at, entry, found.subject.clone())?;
+    if seen.is_null() {
+        return Ok(Some(comparison.preview));
+    }
+    settings.check_home()?;
+    if pending() {
+        return Err("There is an answer already.".into());
+    }
+    comparison.finish(settings, at, seen)?;
+    Ok(None)
 }
 
 // --- The key in `inbox` ---------------------------------------------------------------
@@ -217,7 +275,7 @@ pub fn open(
             None => format!("{tool} is starting."),
         }),
         Begun::New(new) if found.tool.terminal => {
-            Opened::Said(found.in_words(&found.run_here(settings, new)))
+            Opened::Said(found.in_words(settings, &found.run_here(settings, new)))
         }
         Begun::New(new) => {
             found.start(settings, new)?;
@@ -329,7 +387,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
             // Ctrl-C there is for the tool.
             let _deaf = stop::Deaf::to_keys();
             let review = found.run_here(settings, new);
-            complain(&found.in_words(&review));
+            complain(&found.in_words(settings, &review));
             return Ok(());
         }
         Begun::New(new) => found.start(settings, new)?,
@@ -348,7 +406,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     }
     let review = follow(settings, id, review, waits)?;
     if !review.is_open {
-        complain(&found.in_words(&review));
+        complain(&found.in_words(settings, &review));
         if !review.ended(How::Comments) && !review.ended(How::Nothing) {
             return Err(Failure::Exit(1));
         }
@@ -359,6 +417,9 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 /// Print the address as soon as there is one. With `waits`, stay until the review has ended. Returns how it is then.
 fn follow(settings: &Settings, id: &str, review: Review, waits: bool) -> Result<Review, Failure> {
     let begun = Instant::now();
+    let shown = &review.record.subject;
+    let mut last = Some(shown.to.clone());
+    let mut next = begun;
     let mut has_address = false;
     loop {
         let now = reviews::of_goal(settings, id).into_iter();
@@ -368,6 +429,18 @@ fn follow(settings: &Settings, id: &str, review: Review, waits: bool) -> Result<
         if !has_address && let Some(address) = now.address()? {
             say(&address);
             has_address = true;
+        }
+        if waits && shown.is_change() && (Instant::now() >= next || !now.is_open) {
+            let tip = reviews::observed_tip(settings, &now);
+            if tip != last {
+                complain(&format!(
+                    "{id}: review shows {}, branch now at {}.",
+                    shown.to,
+                    tip.as_deref().unwrap_or("an unknown commit")
+                ));
+                last = tip;
+            }
+            next = Instant::now() + Duration::from_secs(5);
         }
         if !now.is_open || (has_address && !waits) {
             return Ok(now);

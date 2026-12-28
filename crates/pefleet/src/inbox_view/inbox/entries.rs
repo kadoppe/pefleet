@@ -158,6 +158,10 @@ impl Entry<'_> {
         self.value["verdict"]["review_first"] == true && self.can_be_reviewed()
     }
 
+    pub fn compares(&self) -> bool {
+        self.opens_review_first() && self.value["comparison"].is_object() && !self.offers("back")
+    }
+
     /// Is the person still reviewing it?
     pub fn is_in_review(&self) -> bool {
         list(&self.value["review"], "list")
@@ -644,6 +648,9 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     pages.heading("REVIEW");
     if !first.is_null() {
         let text = match reading {
+            Reading::Open(..) if entry.compares() => {
+                "y compares the two revisions. r opens the current review."
+            }
             Reading::Open(..) if entry.opens_review_first() => {
                 "This gate needs a finished review of the work as it is now. y opens it."
             }
@@ -711,7 +718,12 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                     trouble => pages.warn(2, &format!("{trouble}. What it says: {errors}")),
                 }
                 if has_moved {
-                    pages.warn(2, &format!("{older} {}", open("opens it anew.")));
+                    pages.warn(
+                        2,
+                        &format!("Review out of date. {older} {}", open("opens it anew.")),
+                    );
+                } else if one["has_moved"].is_null() && !commit.is_empty() {
+                    pages.warn(2, "The current branch tip is unknown.");
                 }
             }
             "comments" => {

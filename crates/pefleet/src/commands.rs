@@ -479,6 +479,15 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         };
         let open = |entry: &Value, order: &inbox_view::Order, on_terminal: bool| {
             check()?;
+            if let Some(seen) = &order.compare {
+                return match review::compare(&places, entry, seen) {
+                    Ok(Some(preview)) => Ok(inbox_view::Opened::Comparison(preview)),
+                    Ok(None) => Ok(inbox_view::Opened::Said(
+                        "Review finished. Nothing approved.".into(),
+                    )),
+                    Err(why) => Err(format!("Nothing recorded. {why}")),
+                };
+            }
             let which = review::Which {
                 part: order.part.as_deref(),
                 again: order.again,

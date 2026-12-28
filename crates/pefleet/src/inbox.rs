@@ -60,14 +60,21 @@ struct Work {
 }
 
 /// The goal, what its work was looked up for, and how the work is
-type Found = (String, String, Work);
+type Found = (String, About, Work);
+
+#[derive(Clone, PartialEq)]
+struct About {
+    stop: String,
+    reviews: Vec<(std::path::PathBuf, bool)>,
+    watching: bool,
+}
 
 /// What is known about the work of the goals at a gate or with a card. Another thread finds it out, because git can take long, and the
 /// list must not wait for that: a goal needs the person whether or not its card is still right.
 #[derive(Default)]
 struct Works {
     /// For each goal, what somebody has looked for, as [`about`] says it, and what was found
-    known: BTreeMap<String, (String, Work)>,
+    known: BTreeMap<String, (About, Work)>,
     /// As long as a thread is at it
     answers: Option<Receiver<Found>>,
     has_asked: bool,
@@ -75,36 +82,48 @@ struct Works {
 
 /// What somebody wants to know the work of a goal for: its card, or else its stop. An answer changes the card, but not its
 /// `id`.
-fn about(goal: &Goal, card: Option<&Card>) -> String {
-    match card {
+fn about(settings: &Settings, goal: &Goal, card: Option<&Card>) -> About {
+    let stop = match card {
         Some(card) => id(card),
         None => format!("{} {}", goal.id(), json!(Stop::of(goal))),
+    };
+    let mut reviews = Vec::new();
+    let mut watching = false;
+    if !settings.review_tool().is_empty() || goal.needs_review(&settings.kernel) {
+        for review in reviews::of_goal(settings, goal.id()) {
+            if facts::is_stopped_at(goal, review.record.at()) {
+                watching |= review.is_open && review.record.subject.is_change();
+                reviews.push((review.dir, review.is_open));
+            }
+        }
+    }
+    About {
+        stop,
+        reviews,
+        watching,
     }
 }
 
 impl Works {
     /// Bring this up to date for these goals, as far as it goes within a moment.
     fn learn(&mut self, settings: &Arc<Settings>, wanted: &[(&Goal, Option<&Card>)], now: Time) {
-        let wanted: Vec<(&Goal, String)> = wanted
+        let wanted: Vec<(&Goal, About)> = wanted
             .iter()
-            .map(|(goal, card)| (*goal, about(goal, *card)))
+            .map(|(goal, card)| (*goal, about(settings, goal, *card)))
             .collect();
-        let is_wanted = |card: &String| wanted.iter().any(|(_, other)| other == card);
+        let is_wanted = |card: &About| wanted.iter().any(|(_, other)| other == card);
         self.known.retain(|_, (card, _)| is_wanted(card));
         let mut patience = Duration::ZERO;
         if self.answers.is_none() {
             let is_old = |goal: &Goal| {
                 let known = self.known.get(goal.id());
-                known.is_none_or(|(_, work)| {
-                    // Whether a yes can follow a review depends on the work that it has shown.
-                    let after_review = goal.needs_review(&settings.kernel)
-                        || matches!(goal.status(), Status::Park { .. });
-                    !(work.at..work.at + LOOK_AGAIN).contains(&now)
-                        || after_review && reviews::has_ended_since(settings, goal, work.at)
+                known.is_none_or(|(key, work)| {
+                    let interval = if key.watching { 5 } else { LOOK_AGAIN };
+                    !(work.at..work.at + interval).contains(&now)
                 })
             };
             let due = wanted.iter().filter(|(goal, _)| is_old(goal));
-            let due: Vec<(Goal, String)> = due
+            let due: Vec<(Goal, About)> = due
                 .map(|(goal, card)| ((*goal).clone(), card.clone()))
                 .collect();
             if !due.is_empty() {
@@ -130,7 +149,7 @@ impl Works {
     }
 }
 
-fn ask(settings: Arc<Settings>, due: Vec<(Goal, String)>) -> Receiver<Found> {
+fn ask(settings: Arc<Settings>, due: Vec<(Goal, About)>) -> Receiver<Found> {
     let (to, answers) = mpsc::channel();
     let work = move || {
         for (goal, card) in due {
@@ -498,6 +517,11 @@ fn of_queue(
             needs.is_now()
                 || elsewhere.is_some()
                 || matches!(needs.errand, Some(OnErrand::Card | OnErrand::Question))
+                || needs.errand == Some(OnErrand::Repair)
+                    && !settings.review_tool().is_empty()
+                    && reviews::of_goal(settings, id)
+                        .iter()
+                        .any(|r| r.is_open && facts::is_stopped_at(goal, r.record.at()))
         });
         let needs = needs.map(|needs| in_words(settings, queue, goal, &needs));
         // Also while a yes or no waits to be applied, so that the person can take it back
@@ -765,6 +789,9 @@ fn add_verdict(
         _ => None,
     };
     let mut review_first = None;
+    let retry = missing
+        .as_ref()
+        .is_some_and(|(m, can)| *can && matches!(m.state, pefleet_kernel::review::State::Again));
     let not_yes = match tip {
         _ if goal.writes_card() => Some(
             "Its worker is on the errand for the card. You can say yes when that has ended.".into(),
@@ -775,6 +802,7 @@ fn add_verdict(
         _ if since.is_none() => Some(format!(
             "Nobody knows since when it waits, so this works only with: {approve}"
         )),
+        _ if goal.has_errand() => Some("Wait for the errand to end before approving.".into()),
         None => Some("git has not answered, so nobody knows which work this is about.".into()),
         Some("") if goal.text("branch").is_some() => Some(format!(
             "git does not find its branch, so there is no commit to approve. If that is right: {approve}"
@@ -850,6 +878,14 @@ fn add_verdict(
         let answer = waiting.as_ref().map(|(own, _)| own);
         let answer = answer.filter(|own| own.does != Does::Asks);
         entry["review"] = review(settings, at, work.map(|work| &work.outlook), answer);
+        if retry
+            && waiting.is_none()
+            && let Some(tip) = tip
+            && let Some(source) =
+                reviews::comparison::candidate(&reviews::of_stop(settings, at), goal, tip)
+        {
+            entry["comparison"] = source;
+        }
         entry["review"]["stop"] = json!({"home": gates.home, "gate": at.gate, "since": at.since});
     }
     if let Some((own, fate)) = waiting {

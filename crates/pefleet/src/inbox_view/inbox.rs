@@ -65,6 +65,7 @@ pub type Pause<'a> = &'a dyn Fn(&Value, bool) -> Result<String, String>;
 
 /// What came of opening a review
 pub enum Opened {
+    Comparison(Value),
     /// For the person
     Said(String),
     /// The goal was split into these. With why there can be more

@@ -33,6 +33,8 @@ use crate::scratch::Scratch;
 use crate::settings::{REVIEW_PARTS, Settings};
 use crate::{daemon, facts, files, stop};
 
+pub mod comparison;
+
 /// How often the process that waits looks whether somebody has told it to end, and whether the goal is still at its gate
 const LOOK: Duration = Duration::from_millis(250);
 const LOOK_AT_QUEUE: Duration = Duration::from_secs(5);
@@ -221,6 +223,22 @@ fn compared(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Comp
     })
 }
 
+pub fn observed_tip(settings: &Settings, review: &Review) -> Option<String> {
+    let mut bounded = settings.clone();
+    bounded.git_limit = bounded.git_limit.min(LOOK_AT_QUEUE);
+    let queue = settings.store().read().ok()?;
+    let at = review.record.at();
+    let goal = queue.goal(at.goal).filter(|g| is_stopped_at(g, at))?;
+    let dir = goal.text("repo").or(goal.text("worktree"))?;
+    Repo {
+        git: &bounded.git_for_questions(),
+        dir: Path::new(dir),
+    }
+    .hear_branch_tip(&review.record.subject.branch)
+    .ok()
+    .flatten()
+}
+
 /// How the work is that reviews of a goal are about
 #[derive(Default)]
 pub struct Outlook {
@@ -361,6 +379,10 @@ pub struct Ended {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<u64>,
     pub goal: String,
     pub gate: String,
     pub since: Time,
@@ -575,13 +597,6 @@ pub fn has_finished(settings: &Settings, goal: &Goal) -> bool {
     finished.next().is_some_and(|last| last.ended(How::Nothing))
 }
 
-/// Has one ended at this stop since then?
-pub fn has_ended_since(settings: &Settings, goal: &Goal, then: Time) -> bool {
-    let all = of_goal(settings, goal.id()).into_iter();
-    let mut ended = all.filter_map(|review| review.record.ended);
-    ended.any(|ended| ended.at >= then)
-}
-
 /// What is known about the reviews at the present stop of a goal, for the kernel, which judges it
 pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
     let mut known = Reviews {
@@ -790,11 +805,10 @@ pub fn begin(
     at: At,
     tool: &Tool,
     subject: &Subject,
+    default_target: Option<String>,
     again: bool,
 ) -> Result<Begun, String> {
     let dir = files::reviews_path(settings, at.goal)?;
-    let failed = |error| format!("cannot write into {}: {error}", dir.display());
-    let private = |dir: &Path| DirBuilder::new().recursive(true).mode(0o700).create(dir);
     let _locked = lock_reviews(settings, at.goal)?;
     // The goal may have gone back to review while we waited for the lock.
     if !settings
@@ -813,14 +827,13 @@ pub fn begin(
             false => return Ok(Begun::Open(open)),
         }
     }
-    let names = fs::read_dir(&dir).into_iter().flatten().flatten();
-    let numbers = names.filter_map(|entry| number_of(&entry.file_name().to_string_lossy()));
-    let number = numbers.max().unwrap_or(0) + 1;
-    let own = dir.join(format!("{}-{number}", at.since));
-    private(&own).map_err(failed)?;
+    let own = next_directory(&dir, at.since)?;
     // Before the record, so that nobody takes it for one that was broken off
-    let held = hold(&own.join(ALIVE)).map_err(failed)?;
+    let held = hold(&own.join(ALIVE))
+        .map_err(|error| format!("cannot write into {}: {error}", own.display()))?;
     let record = Record {
+        default_target,
+        compared_with: None,
         goal: at.goal.into(),
         gate: at.gate.into(),
         since: at.since,
@@ -839,6 +852,20 @@ pub fn begin(
         },
         held,
     }))
+}
+
+fn next_directory(dir: &Path, since: Time) -> Result<PathBuf, String> {
+    let mut last = 0;
+    let failed = |error| format!("cannot allocate a review in {}: {error}", dir.display());
+    for entry in fs::read_dir(dir).map_err(failed)? {
+        if let Some(n) = number_of(&entry.map_err(failed)?.file_name().to_string_lossy()) {
+            last = last.max(n);
+        }
+    }
+    let number = last.checked_add(1).ok_or("Too many reviews")?;
+    let own = dir.join(format!("{since}-{number}"));
+    DirBuilder::new().mode(0o700).create(&own).map_err(failed)?;
+    Ok(own)
 }
 
 /// The review of the same thing that is open at this stop

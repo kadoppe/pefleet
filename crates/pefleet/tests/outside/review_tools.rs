@@ -1480,3 +1480,143 @@ fn inbox_action_refuses_a_correction_or_changed_scope() {
         });
     }
 }
+
+fn merge_base_into_review(s: &Scene, resolution: bool) {
+    let file = if resolution { "work.txt" } else { "base.txt" };
+    write(&s.dir().join(file), "from main\n");
+    s.git(&format!("add {file}"));
+    s.git("commit -qm base");
+    if resolution {
+        s.run_script("git -C ../repo.worktrees/a merge main || test -f \"$(git -C ../repo.worktrees/a rev-parse --absolute-git-dir)/MERGE_HEAD\"", &[]);
+        write(&s.worktree("a").join(file), "resolved\n");
+        s.git("-C ../repo.worktrees/a commit -qam resolved");
+    } else {
+        s.git("-C ../repo.worktrees/a merge -q --no-edit main");
+    }
+}
+
+#[test]
+fn moved_review_warns_before_finishing_and_needs_a_new_yes() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.extension("merge", "exit 0\n");
+        let mut gate = gate_with_review();
+        gate["watch"] = json!(["merge"]);
+        at_gate(s, &gate);
+        let old = tip(s);
+        let (_output, _waiting) = s.view("review a --wait");
+        s.wait_until("the tool opens", || s.stage.stub.join("shown.log").exists());
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("http://localhost:5");
+        s.behave("a", "working");
+        s.extension("merge", "printf 'merge:1\\nMerge main\\n'; exit 10\n");
+        s.run("tick");
+        assert!(s.goal("a")["errand"]["sent_at"].is_number(), "{}", s.log());
+        merge_base_into_review(s, false);
+        let new = tip(s);
+        view.wait_until_it_shows("Review out of date");
+        s.wait_until("the waiting command warns too", || {
+            read(&s.stage.stub.join("review a --wait.said")).contains(&new)
+        });
+        assert!(is_alive(s, &shown(s)[0]));
+        s.extension("merge", "exit 0\n");
+        s.finish("a");
+        s.run("tick");
+        finish(s, &old, "0\n");
+        wait_for_end(s, "nothing");
+        s.refused("approve a");
+        let _daemon = waiting_daemon(s);
+        view.wait_until_it_shows("y compares");
+        press(&mut view, "y");
+        view.wait_until_it_shows("base.txt");
+        press(&mut view, "\x1b");
+        view.wait_until_it_shows("y compares");
+        assert_eq!(records(s).len(), 1);
+        press(&mut view, "y");
+        view.wait_until_it_shows("Finish review");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Approve it? y");
+        assert_eq!((shown(s).len(), verdicts(s)), (1, 0));
+        assert_eq!(s.status("a"), "gate");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Approve it at");
+        press(&mut view, "\r");
+        s.wait_until("the new commit is approved", || s.status("a") == "done");
+        assert_eq!(
+            s.goal("a")["approvals"][0]["reviewed"],
+            json!({"tool":"inbox","commit":new})
+        );
+    });
+}
+
+#[test]
+fn moved_review_shows_resolution_edits_without_counting_them() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        let old = tip(s);
+        s.run("review a");
+        merge_base_into_review(s, true);
+        finish(s, &old, "0\n");
+        wait_for_end(s, "nothing");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y compares");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Changed: work.txt");
+        press(&mut view, "\r");
+        s.refused("approve a");
+        assert_eq!((records(s).len(), verdicts(s)), (1, 0));
+    });
+}
+
+#[test]
+fn moved_review_rechecks_the_head_at_confirmation_and_at_approval() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        finish(s, &tip(s), "0\n");
+        s.run("review a --wait");
+        merge_base_into_review(s, false);
+        let merged = tip(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y compares");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Finish review");
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Nothing recorded");
+        assert_eq!((records(s).len(), verdicts(s)), (1, 0));
+        s.git(&format!("-C ../repo.worktrees/a reset --hard {merged}"));
+        let (mut fresh, _other) = s.view("inbox");
+        fresh.wait_until_it_shows("y compares");
+        press(&mut fresh, "y");
+        fresh.wait_until_it_shows("Finish review");
+        press(&mut fresh, "\r");
+        fresh.wait_until_it_shows("Approve it? y");
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+        s.refused("approve a");
+        assert_eq!(s.status("a"), "gate");
+    });
+}
+
+#[test]
+fn moved_review_requires_the_local_target_and_compares_file_modes() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        finish(s, &tip(s), "0\n");
+        s.run("review a --wait");
+        merge_base_into_review(s, false);
+        s.git("-C ../repo.worktrees/a update-index --chmod=+x work.txt");
+        s.git("-C ../repo.worktrees/a commit --amend -q --no-edit");
+        let target = s.tip("main");
+        s.git("reset -q --hard main~1");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y compares");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Cannot verify a direct merge");
+        s.git(&format!("reset -q --hard {}", target.trim()));
+        press(&mut view, "y");
+        view.wait_until_it_shows("Changed: work.txt");
+        press(&mut view, "\r");
+        s.refused("approve a");
+        assert_eq!(records(s).len(), 1);
+    });
+}
