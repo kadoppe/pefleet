@@ -191,7 +191,7 @@ In the preview, look for the owner’s next check. In JSON lines and the daemon'
 
 | Kind | What the owner should check |
 |---|---|
-| `missing` | Recover missing history or inspect unfinished removals. Keep evidence from the other parts. |
+| `missing` | Recover missing history or inspect unfinished removals. A reused goal ID has room for only its latest outcome. Keep evidence from the other parts. |
 | `plan` | Only plans are recorded. Look for actual implementation before requesting any work. |
 | `unconfirmed` | Check each requirement against delivered work. A finished goal or an older whole review may cover only part of the current scope. |
 

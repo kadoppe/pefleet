@@ -402,7 +402,8 @@ fn describe(out: &mut Value, w: &WorkOnIssue) {
     if w.active || w.needs_owner || w.target != "Building" {
         return;
     }
-    let (kind, next) = if w.generation == 0
+    // The map has only one slot per ID, even if several admissions used it.
+    let (kind, next) = if w.generation != w.parts.len() as u64
         || w.parts
             .values()
             .any(|s| !matches!(s.as_str(), "plan" | "unconfirmed" | "done" | "whole"))

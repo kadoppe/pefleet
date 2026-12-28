@@ -65,6 +65,15 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
             prompt.rows.push((1, line, style));
         }
     };
+    let mut confirm = |question: &str, require_all: bool| {
+        prompt.incomplete = require_all && flow(question, width - 2).len() > height / 2;
+        let message = if prompt.incomplete {
+            "Enlarge the terminal to confirm or press Esc."
+        } else {
+            question
+        };
+        say(message, Style::bold(INK), height / 2);
+    };
     let note = reader.note.as_deref();
     match &reader.mode {
         Mode::Look => {
@@ -80,16 +89,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     "\nL to approve locally, Enter to send y as text to the agent, Esc to edit.",
                 );
             }
-            if flow(&question, width - 2).len() > height / 2 {
-                prompt.incomplete = true;
-                say(
-                    "Enlarge the terminal to confirm or press Esc.",
-                    Style::bold(INK),
-                    height / 2,
-                );
-            } else {
-                say(&question, Style::bold(INK), height / 2);
-            }
+            confirm(&question, true);
         }
         Mode::Ask(held, answer) => {
             let entry = held.entry();
@@ -117,10 +117,9 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 // Neither of the two is asked about.
                 Say::Text(_) | Say::Reject(_) | Say::Ask(_) | Say::Back => String::new(),
             };
-            say(
+            confirm(
                 &format!("{changed}{question}"),
-                Style::bold(INK),
-                height / 2,
+                matches!(answer, Say::Yes) && !scope(held).is_empty(),
             );
         }
         Mode::Write(held, field) => {

@@ -71,6 +71,7 @@ fn project_sync_distinguishes_plans_removal_and_missing_history() {
             .remove("progress");
         says(s, "queue.json", &old.to_string());
         assert_eq!(entry(s)["inspection"]["parts"]["next"], "unknown");
+        assert_eq!(entry(s)["inspection"]["parts"]["design"], "plan");
         says(s, "mode", "duplicate");
         assert!(entry(s)["inspection"].is_null());
     });
@@ -149,11 +150,21 @@ fn project_sync_explains_a_cleaned_slice_without_requesting_more_work() {
         }
         assert_eq!(moves(s), "vb");
         says(s, "option", "b");
+        s.run("rm slice");
+        s.worker_exits("slice");
         add(s, "slice", "--again --steps-file steps.json");
         let again = entry(s);
         assert_eq!(again["work"]["generation"], 2);
         assert!(again["inspection"].is_null());
         assert!(again["work"]["evidence"]["removed"]["slice"].is_null());
+        s.behave("slice", "working");
+        s.run("tick");
+        s.finish("slice");
+        s.run("tick");
+        s.run("approve slice");
+        let reused = entry(s);
+        assert_eq!(reused["inspection"]["parts"]["slice"], "plan");
+        assert_eq!(reused["inspection"]["kind"], "missing");
     });
 }
 

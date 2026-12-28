@@ -900,7 +900,7 @@ fn gate_note(goal: &Goal, gate: &Step, settings: &Settings, index: usize) -> Str
         && !goal.stops_for_questions(gate)
         && !(index + 1..goal.step_count()).any(|i| goal.step(i).is_some_and(|s| s.is_gate()))
     {
-        note.push_str(" In this final gate card, name the linked issue. Compare each supplied requirement with this change, earlier slices and verified child results. Cite commits and tests in about and more. Name remaining work or unverified requirements and the next check in unsure. Recommend only this slice if uncertain. Explain in decide that ordinary yes or local landing alone leaves the mirror target Building. Only explicit owner confirmation with approve --whole-issue when eligible targets Done after normal completion. Neither closes the issue. Never approve or ask again for a settled decision.");
+        note.push_str(" In this final gate card, name the linked issue. Compare each supplied requirement with this change, earlier slices and verified child results. Cite commits and tests in about and more. Name remaining work or unverified requirements and the next check in unsure. Recommend only this slice if uncertain. Explain in decide that ordinary yes or local landing alone leaves the mirror target Building. Only explicit owner confirmation with pefleet approve ID --whole-issue when eligible targets Done after normal completion. Neither closes the issue. Never approve or ask again for a settled decision.");
         if !goal.writes_card() {
             note.push_str(" Keep this evidence with the issue and commit in your notes.");
         }

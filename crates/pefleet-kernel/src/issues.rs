@@ -474,7 +474,10 @@ impl Queue {
                             let outcome = match &by.status {
                                 Some(_) if by.planned => "plan",
                                 Some(status) => status,
-                                None => p.removed.get(by.goal).map_or("unknown", String::as_str),
+                                None => p.removed.get(by.goal).map_or(
+                                    if by.planned { "plan" } else { "unknown" },
+                                    String::as_str,
+                                ),
                             };
                             (by.goal.to_owned(), outcome.to_owned())
                         })
