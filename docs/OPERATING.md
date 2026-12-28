@@ -1241,6 +1241,10 @@ Use `pefleet monitor on` in a queue that someone has agreed to look after contin
 
 **If inbox warns about collection**, run `pefleet monitor status` in that queue. Return to the original conversation and check `pefleet inbox --here` and earlier actions with the operator before retrying anything.
 
+When you save a reply for the operator in a monitored queue, the inbox can tell you to **return to the original chat** immediately. This is a snapshot for you, even when a listener is scanning. A pending batch still needs its owner's receipt. Even after a receipt, check that the operator took your reply and followed up. The hint adds no notification. It disappears on the next key or when the reply no longer waits. If the queue or card cannot be verified, you may see no hint.
+
+Text stays a message. For a direct gate approval, return to the original entry and use `y` only if offered there. Check the work and confirmation first. A separate reply can still need attention. For reviewed local landing use `L` when offered before sending text. Neither key is a shortcut past review.
+
 - “Batch overdue, no receipt” means a batch has waited at least 120 awake seconds for confirmation. Have its owner [collect it](#collecting-batches). Reconnecting a listener alone leaves the batch pending. Check the batch ID against `Last collected`. A receipt says the owner claimed collection. It cannot tell you whether the operator read or acted on your reply.
 - An unverified recovery or unknown collection means pefleet lacks evidence. The daemon may still have a gap recorded, or an untaken operator reply may have waited 120 awake seconds without appearing in the saved or offered position. If the records cannot be read, preserve them and check access and versions. A host that cannot reach the queue cannot report why. Even a quiet inbox cannot confirm that the host can wake the operator.
 
@@ -1258,6 +1262,10 @@ If a person answers a card between turns, the operator who wrote it should hear 
 6. **Roll back** with `pefleet monitor off`. Cancel this session's scheduled check and watch. Follow the downgrade instructions below for pending work.
 
 ### Catching up in Codex
+
+When you request continuous monitoring, the operator checks before leaving whether this conversation can collect replies while idle. A bounded follow ends with its first batch. A recent scan cannot predict who will read the next reply. Without proof, expect a report of the gap and any outstanding or unknown work. Return to the same chat after saving a reply or receiving a warning. A warning can fail to arrive.
+
+In an eligible local Codex CLI conversation the operator can offer [continuing hints](#continuing-hints-in-codex-cli) once. They can start paid turns and race with typing. Declining or leaving the offer unanswered keeps foreground recovery available. An existing grant keeps its original limits. Expiry requires a fresh request and consent. No hints in workers or remote chats. Desktop support is unverified.
 
 If you write a reply after a wait ends, there may be **no offered batch** yet. Check `pefleet monitor status`. `Untaken card replies` counts replies the operator has yet to read. **Unresolved operator replies** also includes replies already read on open questions and at the current stop. Both counts cover visible cards in this queue and exclude programs. A zero cannot rule out unreadable cards.
 
@@ -1282,6 +1290,13 @@ If the daemon cannot read `wait.json`, it can still see untaken replies on the c
 Return to the original conversation and check `pefleet inbox --here` even if `pefleet monitor status` fails. Check earlier actions before acting on a reply or replaying a batch with a compatible version. Neither notice takes an answer, acknowledges a batch or proves collection. A crash after saving, a daemon stopping during the check or a failed notifier can leave a silent reply. Check again on return even after silence.
 
 **Choose the host path.** A command handle lets the CLI collect output during a turn. We found no documented [CLI command](https://developers.openai.com/codex/cli/reference/) that wakes an idle conversation on each output line. Use [bounded turns](#collecting-batches) by default. Where the host offers a [scheduled task in this chat](https://developers.openai.com/codex/app/automations/) with local access, the owner can authorize one periodic check in the original conversation. It may cost turns and be delayed. Follow the Codex steps in [operate](../claude-plugin/skills/operate/events.md). A standalone task starts another conversation. Do not use it.
+
+**Verify a rollout only with separate permission for the live trial and any costs.**
+
+1. Check the launcher and running copies above. Verify the loaded skill and helper options separately. Keep the same queue, original conversation and sole owner. Confirm the independent warning route.
+2. Have the operator write harmless cards and end a turn. Save a reply in inbox without prompting the chat. Check the save hint. After the first result, answer the other cards and let the handle expire or disconnect.
+3. Record which warnings arrived and whether this very conversation woke without a prompt. Match each event to the offer and receipt in `Last collected`. Check each actual card take and outcome separately. A hint alone proves none of these.
+4. Recover any remaining work in that chat, checking earlier actions before replay. Try a second cycle. Stop the trial's own helper and restore the agreed monitoring state. Without a matching idle turn and receipt, report wake as unverified.
 
 ### A one-shot hint in Codex CLI
 

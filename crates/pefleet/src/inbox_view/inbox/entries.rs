@@ -548,6 +548,16 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             "Operator: read the latest reply. It has not been taken yet."
         };
         pages.put(2, next, MID);
+        if value["monitored"] == true
+            && reply["taken_at"].is_null()
+            && matches!(reading, Reading::Open(_, false))
+            && value["fit"] != "changed"
+            && entry.is_for_pefleet()
+            && !entry.is_parked()
+            && entry.offers("yes")
+        {
+            pages.put(2, "For gate approval, use y on this entry.", MID);
+        }
     }
     let more = words(card, "more");
     pages.part("NEXT MOVE", &next_move(value, now, &more), INK);

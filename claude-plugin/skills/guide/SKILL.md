@@ -31,7 +31,7 @@ Choose one row. Check its command or option in installed help and read only the 
 | Pipeline | Pick a local result or a pull request and the review point | `add --pipeline` | `add-goals` | docs/PIPELINES.md / Shipped pipelines and checks |
 | Parallel | Separate independent issues and serialize only shared resources | `add --resources` | `add-goals` | docs/CONCEPTS.md / Dependencies and resources |
 | Reviews | Gather scattered decisions in the inbox | `inbox` | `operate` | docs/OPERATING.md / Everything that needs you, in one place |
-| Monitoring | Detect gaps in an agreed watch | `monitor` | `operate` | docs/OPERATING.md / When you expect continuous monitoring |
+| Monitoring | Check idle delivery before yielding an agreed watch | `monitor` | `operate` | docs/OPERATING.md / When you expect continuous monitoring |
 | Individual issues | Check trust and existing takers before adding one | `add --from` | `add-goals` | docs/ISSUES.md / Whose text counts |
 | Planned | For repeated manual adds without active intake, preview automatic intake from a Project | `issues --planned` | `setup` | docs/ISSUES.md / Start implementation from Planned |
 | Feedback | Turn recurring friction into a private draft | `list` | `give-feedback` | docs/OPERATING.md / Feedback about pefleet |

@@ -60,7 +60,15 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
     let note = reader.note.as_deref();
     match &reader.mode {
         Mode::Look => {
-            if let Some(note) = note {
+            if let Some(reason) = reader.last.as_ref().and_then(|last| last.handoff.as_ref()) {
+                say("Saved. Return to the original chat.", Style::bold(INK), 1);
+                let undo = if columns(reason) + 17 <= width - 2 {
+                    "u takes it back"
+                } else {
+                    "u undo"
+                };
+                say(&format!("{reason}. {undo}"), Style::bold(INK), 1);
+            } else if let Some(note) = note {
                 say(note, Style::bold(INK), 2);
             }
         }

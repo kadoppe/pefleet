@@ -2,6 +2,8 @@
 
 For a monitored queue, use the listener's trusted launcher, directory and queue settings for `pefleet inbox --here` when available and for all card commands. Verify STATE before taking an answer.
 
+The inbox save hint is for the sender. Follow [continuous monitoring](events.md#continuous-monitoring) before yielding. A suggested key grants no permission. Check for an actual decision and reconcile it before acting on text.
+
 If inbox warns about collection, follow [the recovery instructions](events.md) in the original conversation. Leave existing replies in place. A queue warning needs no vote and a batch receipt does not settle a card.
 
 ## Before asking

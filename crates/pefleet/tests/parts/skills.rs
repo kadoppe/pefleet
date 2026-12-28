@@ -772,6 +772,25 @@ fn feedback_reads_one_decision_at_a_time() {
 }
 
 #[test]
+fn bounded_handoff_is_offered_once_before_yielding() {
+    let skills = root().join("claude-plugin/skills");
+    let events = read(&skills.join("operate/events.md"));
+    for rule in [
+        "Before yielding",
+        "offer continuing hints once",
+        "even with a recent scan",
+        "refusal",
+        "existing consent",
+        "foreground recovery only",
+    ] {
+        assert!(events.contains(rule), "missing {rule}");
+    }
+    for path in ["guide/SKILL.md", "operate/SKILL.md"] {
+        assert!(read(&skills.join(path)).contains("before yielding"));
+    }
+}
+
+#[test]
 fn the_japanese_card_edit_keeps_names_and_distinguishes_reading_from_acting() {
     let operate = root().join("claude-plugin/skills/operate");
     assert!(read(&operate.join("SKILL.md")).contains("(../operate/cards.md)"));

@@ -55,7 +55,7 @@ pub enum Say<'a> {
 
 /// Answers an entry, as it was on the screen. Returns what is kept, which is then in the `answered` of the entry as
 /// `given`. The error is for the person, and then nothing was answered.
-pub type Give<'a> = &'a dyn Fn(&Value, Say) -> Result<Value, String>;
+pub type Give<'a> = &'a dyn Fn(&Value, Say) -> Result<(Value, Option<String>), String>;
 
 /// Lets the person go on with their text about an entry in an editor, while the terminal is lent.
 pub type Edit<'a> = &'a dyn Fn(&Value, &str) -> Result<String, String>;

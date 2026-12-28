@@ -591,6 +591,7 @@ fn stop_between_card_writes(s: &Scene, daemon: &mut crate::scene::Daemon) {
 fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);
+        s.run("monitor on");
         let tip = s.tip("pefleet/search").trim().to_string();
         write_card(s, TITLE);
         s.run(&format!("card --goal search --commit {tip} card.json"));
@@ -605,9 +606,11 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         send_later(&mut view, "Why?");
         send_later(&mut view, "\r");
         view.wait_until_it_shows("Not read yet.");
+        view.wait_until_it_shows("For gate approval, use y");
         let question = format!("Approve search at {}? Next: again.", &tip[..7]);
         say_yes(&mut view, &question);
         let screen = view.wait_until_it_shows("The next round applies it.");
+        assert!(!screen.contains("Return to the original chat"));
         assert!(screen.contains("ANSWERED"), "{screen}");
         let recovery = s.run("inbox --here");
         assert!(
@@ -740,7 +743,12 @@ fn only_a_monitored_queue_warns_of_an_inbox_reply_without_a_daemon() {
         for mode in ["on", "off"] {
             s.run(&format!("monitor {mode}"));
             say_yes(&mut view, "Answer yes to");
-            view.wait_until_it_shows("Not read yet.");
+            let shown = view.wait_until_it_shows("Not read yet.");
+            assert_eq!(
+                shown.contains("Return to the original chat"),
+                mode == "on",
+                "{shown}"
+            );
             assert_eq!(s.notices_about("unread inbox reply"), 1);
             send(&mut view, "u");
             view.wait_until_it_shows("Taken back.");

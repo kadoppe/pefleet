@@ -101,7 +101,10 @@ impl View {
             given.borrow_mut().push((name, format!("{say:?}")));
             match refusal {
                 Some(why) => Err(why.to_string()),
-                None => Ok(json!({"answer": "yes", "at": 5, "via": "here"})),
+                None => Ok((
+                    json!({"answer": "yes", "at": 5, "via": "here"}),
+                    entry["test_hint"].as_str().map(String::from),
+                )),
             }
         };
         for ch in keys.chars() {
@@ -1048,6 +1051,22 @@ fn the_editor_gets_the_text_and_gives_it_back_without_sending_it() {
     view.reader.take_text(Ok("one\ntwo".into()));
     let sent = own("release-0-12", "Text(\"one\\ntwo\")");
     assert_eq!(view.say("\r", None), [sent]);
+}
+
+#[test]
+fn bounded_handoff_fits_the_smallest_screen_and_clears_on_take() {
+    let mut view = View::at_question((140, 40));
+    view.question()["test_hint"] = "No listener".into();
+    view.say("y\r", None);
+    view.size = (40, 8);
+    let text = view.text();
+    assert!(
+        text.contains("Return to the original chat") && text.contains("u takes it back"),
+        "{text}"
+    );
+    let question = view.question();
+    question["answered"] = json!({"state":"taken","given":{"answer":"yes","at":5,"via":"here"}});
+    assert!(!view.text().contains("Return to the original chat"));
 }
 
 #[test]

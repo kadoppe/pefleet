@@ -555,6 +555,75 @@ fn sample(s: &Scene) -> Value {
     .unwrap()
 }
 
+#[test]
+fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
+    crate::scene::play_with_fake_clock(|s| {
+        gate(s);
+        let _daemon = crate::inbox::waiting_daemon(s);
+        for cycle in 0..2 {
+            s.set("CODEX_THREAD_ID", OWNER);
+            let (mut wait, output) = s.in_background_to(
+                "wait --follow --json --timeout-min 5",
+                &format!("bounded{cycle}"),
+            );
+            s.wait_until("healthy bounded listener", || {
+                let status = sample(s);
+                status["listener"] == "follow"
+                    && status["scan"] == "recent"
+                    && status["pending"].is_null()
+                    && status["wake"] == "unverified"
+            });
+            s.forget("CODEX_THREAD_ID");
+            let (mut view, _inbox) = s.view("inbox --here");
+            view.wait_until_it_shows("a write");
+            send(&mut view, "a");
+            view.wait_until_it_shows("To the agent, about");
+            let message = format!("Why {cycle}?");
+            send_later(&mut view, &message);
+            send_later(&mut view, "\r");
+            view.wait_until_it_shows("Return to the original chat");
+            assert_eq!(wait.ends(), Some(0));
+            let first: Value = serde_json::from_str(lines(&read(&output)).next().unwrap()).unwrap();
+            assert_eq!(first["events"][0]["event"], "answer");
+            let start = cycle * 2;
+            s.set("CODEX_THREAD_ID", OWNER);
+            for i in start..start + 2 {
+                s.run(&format!("card private{i} card.json"));
+                reply(s, i, now() + cycle as i64 * 180);
+            }
+            s.wait_until("gap", || sample(s)["monitoring"] == "missing");
+            s.ahead((cycle as u32 + 1) * 180);
+            s.wait_until("warning before recovery", || {
+                s.notices_about("unread inbox replies") == cycle + 1
+            });
+            assert_eq!(sample(s)["pending"]["id"], first["batch"]);
+            assert!(s.run("monitor status").contains("Untaken card replies: 3"));
+            assert_eq!(poll(s), first);
+            let take = |name: &str| -> Value {
+                serde_json::from_str(&s.run(&format!("card --take {name}"))).unwrap()
+            };
+            let answer = take("--goal search");
+            assert_eq!(answer["text"], message);
+            assert!(answer["taken_at"].is_null());
+            assert_eq!(poll(s), first);
+            assert!(take("--goal search")["taken_at"].is_number());
+            ack(s, &first);
+            let rest = poll(s);
+            assert_eq!(rest["events"].as_array().unwrap().len(), 2);
+            for i in start..start + 2 {
+                let answer = take(&format!("private{i}"));
+                assert_eq!(answer["text"], "Secret answer");
+                assert!(answer["taken_at"].is_null());
+                s.run(&format!("card --close private{i}"));
+            }
+            ack(s, &rest);
+            assert_eq!(sample(s)["collected"]["id"], rest["batch"]);
+            assert!(poll(s)["batch"].is_null());
+            assert!(s.run("monitor status").contains("Untaken card replies: 0"));
+        }
+    });
+}
+
 fn collect_offer(s: &Scene) -> Value {
     let before = sample(s);
     assert_eq!(before["wake"], "unverified");

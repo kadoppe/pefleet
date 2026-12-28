@@ -106,6 +106,7 @@ impl Held {
 
 /// The last answer that this view has taken, for taking it back from anywhere in the list
 pub struct Last {
+    pub handoff: Option<String>,
     key: String,
     name: String,
     /// As it is in the entry once that is looked at again
@@ -268,6 +269,19 @@ impl Reader {
         self.sent.retain(|(sent, at)| {
             at.elapsed() < ON_ITS_WAY && all.each().any(|entry| is_as_before(entry, sent))
         });
+        // The first redraw can still show the card from before the save.
+        if let Some(last) = &mut self.last
+            && last.handoff.is_some()
+            && !self.sent.iter().any(|(sent, _)| sent.key == last.key)
+            && !all.each().any(|entry| {
+                entry.key == last.key
+                    && entry.value["monitored"] == true
+                    && entry.value["answered"]["state"] == "waiting"
+                    && entry.value["answered"]["given"] == last.given
+            })
+        {
+            last.handoff = None;
+        }
         // What is there at the start is not new.
         let at_start = || {
             entries
@@ -423,6 +437,9 @@ impl Reader {
         }
         if matches!(self.mode, Mode::Look) {
             self.note = None;
+            if let Some(last) = &mut self.last {
+                last.handoff = None;
+            }
             return self.look(key, entries);
         }
         // The terminal has become too small to show anything. Leaving still works, and sending does not.
@@ -804,7 +821,7 @@ impl Reader {
             }
             // pefleet has taken it already, which happens only for a parked goal. So nothing waits and nothing can be taken
             // back. What went to its card goes on below.
-            Ok(given) if given["said"].is_string() => {
+            Ok((given, _)) if given["said"].is_string() => {
                 let said = text_of(&given, "said").lines().next().unwrap_or_default();
                 let text = match text_of(&given, "answer") {
                     _ if !said.is_empty() => said.to_string(),
@@ -816,7 +833,7 @@ impl Reader {
                     self.drafts.remove(&held.draft());
                 }
             }
-            Ok(given) => {
+            Ok((given, handoff)) => {
                 let text = match &self.mode {
                     Mode::Write(held, _) if held.writes == Writes::Ask => {
                         "Its worker gets this as soon as it can. Until the next round, u takes it back."
@@ -838,7 +855,7 @@ impl Reader {
                     self.drafts.remove(&held.draft());
                 }
                 if let Mode::Ask(held, _) | Mode::Write(held, _) = mode {
-                    self.answered(held, &given, all);
+                    self.answered(held, &given, all, handoff);
                 }
                 self.given.push(given);
             }
@@ -847,8 +864,9 @@ impl Reader {
 
     /// Remember this answer, and go on to what waits next. After a question for the worker, the person still has to decide
     /// about the same goal.
-    fn answered(&mut self, held: Held, given: &Value, all: &Entries) {
+    fn answered(&mut self, held: Held, given: &Value, all: &Entries, handoff: Option<String>) {
         self.last = Some(Last {
+            handoff,
             key: held.key.clone(),
             name: held.name.clone(),
             given: given.clone(),

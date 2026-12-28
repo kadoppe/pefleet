@@ -30,7 +30,7 @@ use crate::reviews::{self, How, Review};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::verdicts::{self, Back, Reviewed, Seen};
-use crate::{daemon, facts, stop};
+use crate::{daemon, facts, monitor, stop};
 
 /// How long the view stands still for somebody else who changes the cards
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -85,13 +85,19 @@ pub fn preview_land(places: &Places, entry: &Value) -> Result<(), String> {
 
 /// Answer this entry, as it was on the screen. Returns the answer as the view has it, or why nothing has changed, for the
 /// person.
-pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
+pub fn give(
+    places: &Places,
+    entry: &Value,
+    say: Say,
+    via: &str,
+) -> Result<(Value, Option<String>), String> {
+    let direct = |value| (value, None);
     if let Say::Action(action) = say {
         let settings = action_settings(places, entry)?;
-        return crate::actions::record(settings, &places.cards, entry, action);
+        return crate::actions::record(settings, &places.cards, entry, action).map(direct);
     }
     let reply = |say| {
-        let (answer, fallback) = into_card(&places.cards, entry, say, via, |card| {
+        let (answer, fallback, saved) = into_card(&places.cards, entry, say, via, |card| {
             needs_fallback(places, card)
         })?;
         // Only the view that saved the reply gets here. The cards lock
@@ -99,31 +105,78 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         if fallback {
             notify_without_daemon(&places.inbox);
         }
-        Ok(answer)
+        Ok((answer, saved.and_then(|card| handoff(places, &card))))
     };
     if !entry["verdict"].is_object() {
         return reply(say);
     }
     let gate = || AtGate::of(places, entry);
     if entry["no_pr"].is_object() {
-        return gate()?.no_pr(say);
+        return gate()?.no_pr(say).map(direct);
     }
     if entry["verdict"]["parked"] == true {
         return match say {
-            Say::Yes => gate()?.accept(),
-            Say::Reject(feedback) => gate()?.send_back(feedback),
+            Say::Yes => gate()?.accept().map(direct),
+            Say::Reject(feedback) => gate()?.send_back(feedback).map(direct),
             // The rest is for its card, as before the review.
             say => reply(say),
         };
     }
     match say {
-        Say::Yes => gate()?.approve(),
-        Say::Reject(feedback) => gate()?.reject(feedback),
-        Say::Ask(question) => gate()?.ask(question),
+        Say::Yes => gate()?.approve().map(direct),
+        Say::Reject(feedback) => gate()?.reject(feedback).map(direct),
+        Say::Ask(question) => gate()?.ask(question).map(direct),
         // It stands above what an agent has still to read.
-        Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
+        Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back().map(direct),
         say => reply(say),
     }
+}
+
+/// Snapshot for the sender only. Neither a listener nor a cursor position proves
+/// that the operator will read this card. Never fail an already completed write.
+fn handoff(places: &Places, saved: &Card) -> Option<String> {
+    if saved.to.is_some() {
+        return None;
+    }
+    let index = places
+        .queues
+        .iter()
+        .position(|(home, _)| saved.home.as_ref() == Some(home))?;
+    let settings = &places.queues[index].1;
+    settings.check_home().ok()?;
+    let home = &settings.home;
+    if monitor::read(home).ok()? == pefleet_kernel::monitor::State::Off {
+        return None;
+    }
+    let key = crate::cards::answer_key(saved, saved.waiting_answer()?);
+    let position = monitor::delivery::load(home)
+        .ok()
+        .map(|cursor| monitor::answer_position(&cursor, &key));
+    let reason = match position {
+        Some(monitor::AnswerPosition::Offered) => "Batch pending",
+        Some(monitor::AnswerPosition::Committed) => "Check reply",
+        Some(monitor::AnswerPosition::Neither)
+            if monitor::listener_kind(home).as_deref() == Ok("absent") =>
+        {
+            "No listener"
+        }
+        _ => "Wake unverified",
+    };
+    let queue = settings.store().read().ok()?;
+    queue.check_usable().ok()?;
+    let card = places.cards.same(saved)?;
+    if id(&card) != id(saved)
+        || card.answers != saved.answers
+        || !crate::cards::unresolved(&card, Some(&queue))
+    {
+        return None;
+    }
+    settings.check_home().ok()?;
+    Some(if places.queues.len() > 1 {
+        format!("Queue #{} · {reason}", index + 1)
+    } else {
+        reason.into()
+    })
 }
 
 /// A daemon can exit at a gate. Its gap warning cannot run then, even
@@ -678,7 +731,7 @@ fn into_card(
     say: Say,
     via: &str,
     needs_fallback: impl FnOnce(&Card) -> bool,
-) -> Result<(Value, bool), String> {
+) -> Result<(Value, bool, Option<Card>), String> {
     let shown: Card = serde_json::from_value(entry["card"].clone())
         .map_err(|_| "There is no card that can be answered.".to_string())?;
     // What was answered since then is not in the `id`.
@@ -703,7 +756,7 @@ fn into_card(
         }
         card.answers.pop();
         locked.write(&card)?;
-        return Ok((Value::Null, false));
+        return Ok((Value::Null, false, None));
     }
     let mut answer = make_answer(&card, say, via)?;
     // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
@@ -722,7 +775,7 @@ fn into_card(
     let given = given(&answer);
     card.answers.push(answer);
     locked.write(&card)?;
-    Ok((given, fallback))
+    Ok((given, fallback, Some(card)))
 }
 
 fn make_answer(card: &Card, say: Say, via: &str) -> Result<Answer, String> {

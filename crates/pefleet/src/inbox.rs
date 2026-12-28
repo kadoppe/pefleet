@@ -162,16 +162,16 @@ pub struct Watcher {
 }
 
 /// What this queue can verify without hearing from the operator.
-fn recovery(settings: &Settings, queue: &Queue, own: &[Card]) -> Option<&'static str> {
+fn recovery(
+    settings: &Settings,
+    queue: &Queue,
+    own: &[Card],
+    state: pefleet_kernel::monitor::State,
+) -> Option<&'static str> {
     use monitor::AnswerPosition;
     use pefleet_kernel::monitor::{GRACE, State};
 
     let home = &settings.home;
-    let state = match monitor::read(home) {
-        Ok(State::Off) => return None,
-        Err(_) => return Some("state"),
-        Ok(state) => state,
-    };
     let Ok(cursor) = monitor::delivery::load(home) else {
         return Some("cursor");
     };
@@ -253,6 +253,7 @@ impl Watcher {
         let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
         let read = self.queue.read();
         let mut warning = None;
+        let mut monitored = false;
         let (problem, is_open, follower, mut entries) = match read {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
@@ -307,7 +308,14 @@ impl Watcher {
                 let follower = why_doubtful(settings, queue, &entries, now);
                 let problem = queue.check_usable().err();
                 if problem.is_none() {
-                    warning = recovery(settings, queue, &own);
+                    warning = match monitor::read(&settings.home) {
+                        Ok(pefleet_kernel::monitor::State::Off) => None,
+                        Err(_) => Some("state"),
+                        Ok(state) => {
+                            monitored = true;
+                            recovery(settings, queue, &own, state)
+                        }
+                    };
                 }
                 (problem, is_open, follower, entries)
             }
@@ -332,6 +340,9 @@ impl Watcher {
             Some(entry)
         }));
         for entry in &mut entries {
+            if monitored && entry["operator_reply"] == true {
+                entry["monitored"] = true.into();
+            }
             if let Some(card) = own.iter().find(|c| {
                 c.until().is_some()
                     && entry["name"] == c.name

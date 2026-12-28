@@ -68,13 +68,13 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
-For continuous monitoring, follow [events.md](events.md) on return, after a wait and before yielding. Reconcile batches and cards even after daemon exit. Codex CLI hints need separate consent for one attempt or a bounded run. Never infer wake from a hint. Otherwise use ordinary waits below.
+For continuous monitoring follow [events.md](events.md) at setup, on return, after waits and before yielding. Reconcile even after daemon exit. Without proven wake explain gaps and offer eligible Codex CLI hints once. One attempt and a bounded run need separate consent. Hints prove no wake.
 
 Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 
 - If listed in help, use `pefleet monitor on` only by request and `pefleet monitor off` when asked to stop. Check `pefleet monitor status` before takeover. For continuous monitoring or pending delivery read [events.md](events.md) first. Never compete with a listener or confirm unseen work.
 - Read command output and errors. Older versions may repeat them in `wait`.
-- **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume the chosen listener unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
+- **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Check ownership and consent before restoring any missing listener. Never renew hints automatically.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
 - On `wait_changed` or `planned_follow_up`, recheck [cards.md](cards.md).

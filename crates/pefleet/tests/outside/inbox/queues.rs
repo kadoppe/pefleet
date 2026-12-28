@@ -363,6 +363,7 @@ fn inbox_home_changes_during_refresh() {
 #[test]
 fn an_inbox_reply_uses_the_inbox_notifier_even_for_another_queue() {
     play_on_one_terminal(|s| {
+        s.run("run");
         let other = peer(s);
         s.set("PEFLEET_HOME", other.to_str().unwrap());
         s.run("run");
@@ -384,6 +385,8 @@ fn an_inbox_reply_uses_the_inbox_notifier_even_for_another_queue() {
         let (mut view, _inbox) = s.view("inbox");
         view.wait_until_it_shows("Other question");
         say_yes(&mut view, "Answer yes to");
+        view.wait_until_it_shows("Return to the original chat");
+        view.wait_until_it_shows("Queue #");
         view.wait_until_it_shows("Not read yet.");
         assert!(!marker.exists());
         assert_eq!(s.notices_about("unread inbox reply"), 1);
