@@ -402,11 +402,19 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         let settings = Arc::new(settings);
         queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
-        let mut watcher = inbox::Watcher::new(settings, home.clone(), cards()?);
+        let mut watcher = inbox::Watcher::new(settings.clone(), home.clone(), cards()?);
         eyes.push(inbox_view::Eye {
             name,
             home,
-            look: Box::new(move || visible_entries(watcher.look())),
+            look: Box::new(move || {
+                let mut view = watcher.look();
+                if view["queue"]["problem"].is_null()
+                    && let Some(summary) = planned::sync::inbox(&settings)
+                {
+                    view["inspections"] = summary;
+                }
+                visible_entries(view)
+            }),
         });
     }
     // The extra watcher includes every card outside the known homes.

@@ -185,6 +185,18 @@ To authorize **one** ready issue on github.com, use a single trusted queue with 
 
 ### Why a landed change still says Building
 
+With the mirror enabled, `pefleet inbox --here` shows the number of linked, idle Building entries from the last complete Project scan, even outside Planned. It gives the age of the observation. This line needs no reply and creates no gate. Check again with `pefleet issues --project-sync` before acting. A stopped daemon can leave an old report. A disabled mirror, a failed scan or an older report can leave no hint. A staged, disabled mirror still allows preview.
+
+In the preview, look for the owner’s next check. In JSON lines and the daemon's private `project-sync-report.json`, an entry's `inspection.parts` lists each goal ID with its current status or saved outcome. Read `inspection.next` alongside `inspection.kind`.
+
+| Kind | What the owner should check |
+|---|---|
+| `missing` | Recover missing history or inspect unfinished removals. Keep evidence from the other parts. |
+| `plan` | Only plans are recorded. Look for actual implementation before requesting any work. |
+| `unconfirmed` | Check each requirement against delivered work. A finished goal or an older whole review may cover only part of the current scope. |
+
+The saved `inspections` map and preview summary list observed Building items by stable ID and URL. A proposed move can show the same advice before it counts. Historical Building entries are for inspection only. Resolve identity problems separately and respect manual moves. Repeated scans create no questions. Look for an existing child or open change covering a gap before considering a new task. Use Planned follow-up only for current members of that selection.
+
 Suppose the data source landed and its goal was cleaned up. The dashboard might still need a view. Run `pefleet issues --project-sync` and find the issue by item and URL. Read the queue reason even on an `equal` row. In `--json`, `work.active` includes waiting work. When it is false and the target is Building, the queue has no active goal for this item and lacks confirmation of the entire scope. The final `complete` flag describes the scan.
 
 For a cleaned goal, compare `work.evidence.removed` with `taken[ITEM].progress.removed` in the queue. An `unconfirmed` result alone proves neither a merge nor a gap. Check the issue against the landed commits, tests, later changes and any open work. Look in `pefleet inbox --here` for an existing decision. Cleanup creates no review. For an issue in the Planned selection, use the [read-only comparison](#continue-one-planned-issue) and check any existing inspection question.

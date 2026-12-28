@@ -315,6 +315,33 @@ pub fn queue_names(objects: &[&Value]) -> Vec<String> {
     whole_names(&queues)
 }
 
+pub fn inspections(objects: &[&Value], now: i64) -> Vec<String> {
+    objects.iter().enumerate().filter_map(|(index,object)| {
+        let summary=&object["inspections"];
+        let count=number(summary,"count")?;
+        let age=ago(now.saturating_sub(number(summary,"at")?));
+        let label=queue_label(objects,index);
+        Some(format!("{count} idle Building in {label} at last scan ({age} ago) · pefleet issues --project-sync"))
+    }).collect()
+}
+
+fn queue_label(objects: &[&Value], index: usize) -> String {
+    let queue = &objects[index]["queue"];
+    let home = text_of(queue, "home");
+    let name = text_of(queue, "name");
+    let number = index + 1;
+    if name.trim().is_empty() || name.contains(['/', '\\']) || name.chars().any(char::is_control) {
+        format!("Queue #{number}")
+    } else if objects.iter().any(|other| {
+        let q = &other["queue"];
+        text_of(q, "name") == name && text_of(q, "home") != home
+    }) {
+        format!("{name} #{number}")
+    } else {
+        name.to_string()
+    }
+}
+
 pub struct Recovery {
     pub summary: String,
     pub compact: &'static str,
@@ -343,21 +370,7 @@ pub fn recoveries(objects: &[&Value]) -> Vec<Recovery> {
         if home.is_empty() || !seen.insert(home) {
             continue;
         }
-        let name = text_of(queue, "name");
-        let number = index + 1;
-        let label = if name.trim().is_empty()
-            || name.contains(['/', '\\'])
-            || name.contains(char::is_control)
-        {
-            format!("Queue #{number}")
-        } else if objects.iter().any(|other| {
-            let q = &other["queue"];
-            text_of(q, "name") == name && text_of(q, "home") != home
-        }) {
-            format!("{name} #{number}")
-        } else {
-            name.to_string()
-        };
+        let label = queue_label(objects, index);
         let compact = match text_of(object, "recovery") {
             "overdue" => "Overdue",
             "pending" => "Pending",
@@ -551,6 +564,17 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     }
     let more = words(card, "more");
     pages.part("NEXT MOVE", &next_move(value, now, &more), INK);
+    if !has_changed && let Some(command) = value["issue_scope"]["command"].as_str() {
+        let url = text_of(&value["issue_scope"], "url");
+        let ordinary = if value["keys"]["land"] == true {
+            "y or local landing (L)"
+        } else {
+            "y"
+        };
+        pages.part("ISSUE SCOPE", &format!(
+            "{ordinary} approves this goal only. The mirror target stays Building after completion.\nCheck {url} for remaining work, including earlier slices and children. If evidence is missing, keep approval to this slice.\nOnly if you verified the entire issue, use this command instead for Done after normal completion. Neither choice closes the issue.\n{command}"
+        ), INK);
+    }
     if card.is_object() {
         pages.rows.push(Vec::new());
         pages.field("WHY NOW / EVIDENCE", text_of(card, "about"));
@@ -581,12 +605,6 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             pages.rows.push(Vec::new());
             pages.put(0, LOCKED, INK);
         }
-    }
-    if !has_changed && let Some(command) = value["issue_scope"]["command"].as_str() {
-        let url = text_of(&value["issue_scope"], "url");
-        pages.part("ISSUE SCOPE", &format!(
-            "An inbox yes approves this goal only. The mirror target after completion stays Building.\nIf you verified all of {url}, including earlier work, use this command instead. The target becomes Done when the goal finishes.\n{command}"
-        ), INK);
     }
     put_talk(&mut pages, value, now);
     let waiting = words(value, "holds_up").into_iter();

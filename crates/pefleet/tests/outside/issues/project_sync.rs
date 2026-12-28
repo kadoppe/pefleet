@@ -1,7 +1,7 @@
 use super::*;
 use crate::common::script;
 use crate::scene::play_with_fake_clock;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 fn setup(s: &mut Scene, intake: bool, enabled: bool) {
     s.repository();
@@ -33,6 +33,49 @@ fn wait(s: &Scene, expected: &str) {
     s.wait_until(expected, || moves(s) == expected);
 }
 
+fn entry(s: &Scene) -> Value {
+    s.run("issues --project-sync --json")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|row| row["item"] == "github:i")
+        .unwrap()
+}
+
+#[test]
+fn project_sync_distinguishes_plans_removal_and_missing_history() {
+    play_on_one_terminal(|s| {
+        setup(s, false, false);
+        s.steps(&json!([{"name":"design","prompt":"x"},{"name":"look","type":"gate"}]));
+        add(s, "design", "--steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        s.run("approve design");
+        says(s, "option", "b");
+        assert_eq!(entry(s)["inspection"]["kind"], "plan");
+        s.run("clean design");
+        s.run("tick");
+        assert_eq!(entry(s)["inspection"]["parts"], json!({"design":"plan"}));
+        add(s, "next", "--again --after-plan");
+        assert!(entry(s)["inspection"].is_null());
+        s.run("rm next");
+        let row = entry(s);
+        assert_eq!(row["inspection"]["kind"], "missing");
+        assert_eq!(
+            row["inspection"]["parts"],
+            json!({"design":"plan","next":"removed"})
+        );
+        let mut old = queue(s);
+        old["taken"]["github:i"]
+            .as_object_mut()
+            .unwrap()
+            .remove("progress");
+        says(s, "queue.json", &old.to_string());
+        assert_eq!(entry(s)["inspection"]["parts"]["next"], "unknown");
+        says(s, "mode", "duplicate");
+        assert!(entry(s)["inspection"].is_null());
+    });
+}
+
 #[test]
 fn project_sync_explains_a_cleaned_slice_without_requesting_more_work() {
     play_on_one_terminal(|s| {
@@ -42,6 +85,7 @@ fn project_sync_explains_a_cleaned_slice_without_requesting_more_work() {
         s.behave("slice", "commit:data");
         s.run("tick");
         let active = s.run("issues --project-sync");
+        assert!(entry(s)["inspection"].is_null());
         assert!(
             active.contains("work in progress") && !active.contains("no active goal"),
             "{active}"
@@ -68,7 +112,73 @@ fn project_sync_explains_a_cleaned_slice_without_requesting_more_work() {
             "{preview}"
         );
         assert!(!s.run("inbox --here").contains("slice"));
+        let row = entry(s);
+        assert_eq!(row["inspection"]["kind"], "unconfirmed");
+        assert!(
+            row["inspection"]["next"]
+                .as_str()
+                .unwrap()
+                .contains("child")
+        );
+        let report = s.home().join("project-sync-report.json");
+        for _ in 0..2 {
+            let previous = fs::File::open(&report).ok();
+            let inode = previous.as_ref().map(|file| file.metadata().unwrap().ino());
+            let _daemon = s.daemon();
+            s.wait_until("fresh idle Building report", || {
+                fs::metadata(&report).is_ok_and(|m| Some(m.ino()) != inode)
+                    && read(&report).contains("unconfirmed")
+            });
+            let saved: Value = serde_json::from_str(&read(&report)).unwrap();
+            assert_eq!(saved["inspections"]["github:i"], row["url"]);
+            let inbox = s.run("inbox --here");
+            assert!(
+                inbox.contains("1 idle Building") && inbox.contains("issues --project-sync"),
+                "{inbox}"
+            );
+            assert!(!inbox.contains("Check project-sync"));
+            let (mut view, _inbox) = s.view("inbox --here");
+            view.wait_until_it_shows("1 idle Building");
+        }
+        says(s, "option", "d");
+        assert!(entry(s)["inspection"].is_null());
+        {
+            let _daemon = s.daemon();
+            s.wait_until("manual move", || read(&report).contains("manual move"));
+            assert!(!s.run("inbox --here").contains("idle Building"));
+        }
         assert_eq!(moves(s), "vb");
+        says(s, "option", "b");
+        add(s, "slice", "--again --steps-file steps.json");
+        let again = entry(s);
+        assert_eq!(again["work"]["generation"], 2);
+        assert!(again["inspection"].is_null());
+        assert!(again["work"]["evidence"]["removed"]["slice"].is_null());
+    });
+}
+
+#[test]
+fn project_sync_worker_explains_scope_on_first_and_replacement_cards() {
+    play_on_one_terminal(|s| {
+        setup(s, false, false);
+        s.steps(&json!([{"name":"work","prompt":"x"},{"name":"look","type":"gate"}]));
+        add(s, "fix", "--steps-file steps.json");
+        s.behave("fix", "commit:fix");
+        s.run("tick");
+        let first = s.last_request("fix");
+        assert!(
+            first.contains("unverified requirements") && first.contains("--whole-issue"),
+            "{first}"
+        );
+        s.run("tick");
+        s.run("card --ask fix");
+        s.run("tick");
+        let replacement = s.last_request("fix");
+        assert!(
+            replacement.contains("This is an errand")
+                && replacement.contains("unverified requirements"),
+            "{replacement}"
+        );
     });
 }
 
@@ -80,6 +190,7 @@ fn project_sync_offers_whole_issue_review_only_at_an_eligible_gate() {
         add(s, "fix", "--steps-file steps.json");
         s.behave("fix", "commit:fix");
         s.run("tick");
+        assert!(!s.last_request("fix").contains("unverified requirements"));
         s.run("tick");
         assert!(!s.run("inbox --here").contains("--whole-issue"));
         s.run("approve fix");
@@ -94,6 +205,10 @@ fn project_sync_offers_whole_issue_review_only_at_an_eligible_gate() {
             tip.trim()
         ));
         let inbox = s.run("inbox --here");
+        assert!(
+            inbox.contains("remaining") && inbox.find("ISSUE SCOPE") < inbox.find("WHY NOW"),
+            "{inbox}"
+        );
         assert!(
             inbox.contains("approve fix --whole-issue")
                 && inbox.contains("https://github.com/ada/tools/issues/1")
@@ -177,7 +292,9 @@ fn project_sync_review_rejection_approval_and_cleanup() {
         s.run("tick");
         assert!(s.has_left("a"));
         assert!(s.run("issues --project-sync").contains("equal"));
+        assert!(entry(s)["inspection"].is_null());
         add(s, "b", "--again");
+        assert!(entry(s)["inspection"].is_null());
         assert!(
             s.run("issues --project-sync")
                 .contains("Done (d) -> Building (b)")
@@ -403,6 +520,10 @@ fn project_sync_partial_parent_and_independent_child() {
         drop(daemon);
         assert_eq!(read(&s.home().join("option")), "b");
         assert_eq!(read(&s.home().join("child-option")), "d");
+        assert_eq!(
+            entry(s)["inspection"]["parts"],
+            json!({"slice":"unconfirmed"})
+        );
         s.git("merge -q pefleet/child");
         // A separately authorized final integration on the parent.
         add(s, "integration", "--again --steps-file steps.json");
