@@ -157,6 +157,14 @@ fn proposal_rejection_needs_local_feedback() {
         let mut daemon = waiting_daemon(s);
         fs::create_dir_all(s.stage.dir.join("state/cards")).unwrap();
         super::answers::stop_between_card_writes(s, &mut daemon);
+        // The queue changes before the daemon moves the verdict into its archive.
+        let archived = |place: &str| {
+            fs::read_dir(s.home().join("verdicts").join(place))
+                .ok()?
+                .flatten()
+                .map(|entry| entry.path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        };
         {
             let (mut view, _child) = s.view(VIEW);
             view.wait_until_it_shows("Proposal: reject");
@@ -168,7 +176,7 @@ fn proposal_rejection_needs_local_feedback() {
             write(&file, "other");
             daemon.signal(libc::SIGCONT);
             s.wait_until("stale rejection ignored", || {
-                s.home().join("verdicts/ignored").exists()
+                archived("ignored").is_some()
             });
             assert_eq!(s.step("search"), "2/3 look");
         }
@@ -181,12 +189,8 @@ fn proposal_rejection_needs_local_feedback() {
         send_later(&mut view, "Local correction");
         send_later(&mut view, "\r");
         s.wait_until("sent back", || s.step("search").starts_with("1/3"));
-        let saved = fs::read_dir(s.home().join("verdicts/applied"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
+        s.wait_until("rejection archived", || archived("applied").is_some());
+        let saved = archived("applied").unwrap();
         let verdict: Value = serde_json::from_str(&read(&saved)).unwrap();
         assert_eq!(verdict["feedback"], "Local correction");
         assert_eq!(verdict["verdict"], "proposal-reject");
