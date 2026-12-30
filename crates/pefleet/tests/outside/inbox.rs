@@ -1480,6 +1480,56 @@ fn card_context_keeps_both_old_forms_and_their_choices() {
 }
 
 #[test]
+fn card_openings_locate_the_action_before_the_evidence() {
+    let docs = read(&root().join("docs/OPERATING.md"));
+    let (_, examples) = docs
+        .split_once("**Three fictional card openings.**")
+        .unwrap();
+    let (examples, _) = examples
+        .split_once("**Hypothetical Japanese edit.**")
+        .unwrap();
+    let mut blocks = examples.split("\n```text\n").skip(1);
+    for facts in [
+        [
+            "suggest a reply on your phone",
+            "you must confirm it",
+            "on your computer before it takes effect",
+        ],
+        [
+            "When you select Publish",
+            "Larkspur asks the review agent",
+            "check the draft for missing links",
+        ],
+        [
+            "when a draft fails its check",
+            "Editors see the warning only in Drafts and Preview",
+            "never on the editor canvas",
+        ],
+    ] {
+        let (pair, _) = blocks.next().unwrap().split_once("\n```").unwrap();
+        let (title, about) = pair.split_once('\n').unwrap();
+        play_on_one_terminal(|s| {
+            let card = json!({
+                "title": title, "about": format!("{about} Evidence follows."),
+                "decide": "Make this change?", "recommend": "Yes.", "unsure": "Timing unknown."
+            });
+            write(&s.dir().join("card.json"), &card.to_string());
+            s.run("card sample card.json");
+            let text = inbox(s).split_whitespace().collect::<Vec<_>>().join(" ");
+            let (top, rest) = text.split_once("WHY NOW / EVIDENCE").unwrap();
+            assert!(top.contains(title), "{text}");
+            let (evidence, _) = rest.split_once("CHOICES").unwrap();
+            let (first, later) = evidence.split_once(". ").unwrap();
+            assert!(later.contains("Evidence follows."), "{text}");
+            let opening = format!("{title} {first}");
+            for fact in facts {
+                assert!(opening.contains(fact), "missing {fact} in {opening}");
+            }
+        });
+    }
+}
+
+#[test]
 fn a_decision_before_the_first_goal_is_stored_even_with_no_inbox_open() {
     let rules = read(&root().join("claude-plugin/skills/operate/cards.md"));
     play_on_one_terminal(|s| {

@@ -96,6 +96,33 @@ fn git(s: &Scene, words: &[&str]) {
     run_git(&s.worktree("a"), words);
 }
 
+#[test]
+fn size_keeps_the_takeover_limit_after_merging_the_target() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        run_git(&s.dir(), &["checkout", "-b", "existing"]);
+        commit_text(&s.dir(), "old", &"old\n".repeat(600));
+        let start = s.tip("existing");
+        run_git(&s.dir(), &["checkout", "main"]);
+        s.git("remote add origin .");
+        s.git("update-ref refs/remotes/origin/existing existing");
+        s.git("branch -u origin/existing existing");
+        s.run("add a A --branch existing --base main --pr https://github.invalid/pull/12");
+        s.behave("a", "working");
+        s.run("tick");
+        assert_eq!(s.goal("a")["base_commit"], start.trim());
+        assert_eq!(s.goal("a")["target"], "main");
+        s.set("PEFLEET_PR_LINES", "1");
+        work(s, "new", "one\n");
+        s.answers("split/size", 0, "");
+        commit_text(&s.dir(), "incoming", &"incoming\n".repeat(600));
+        git(s, &["merge", "--no-edit", "main"]);
+        s.answers("split/size", 0, "");
+        work(s, "more", "two\n");
+        s.answers("split/size", 10, "existing: 2 added, 0 deleted");
+    });
+}
+
 /// Undo all that the worker has committed.
 #[track_caller]
 fn anew(s: &Scene) {

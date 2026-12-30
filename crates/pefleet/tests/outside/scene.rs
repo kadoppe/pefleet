@@ -806,7 +806,7 @@ exec git \"$@\"",
     }
 
     /// Where the transcript of the worker of a goal is
-    fn transcript_file(&self, id: &str) -> PathBuf {
+    pub fn transcript_file(&self, id: &str) -> PathBuf {
         let dir = self.goal(id)["workdir"].as_str().unwrap().to_string();
         let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let projects = self.stage.dir.join("projects");

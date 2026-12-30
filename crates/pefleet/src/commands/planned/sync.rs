@@ -242,7 +242,7 @@ fn work(e: &Engine, preview: bool) -> ResultOf<Work> {
         e.look()
     };
     q.ok_or("check queue")?
-        .issue_work(&e.settings.kernel, now())
+        .issue_work(&e.settings.kernel, crate::asleep::moment(now()))
         .map_err(|_| "check queue and taken history")
 }
 

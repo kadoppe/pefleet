@@ -423,9 +423,10 @@ impl Engine {
             kinds.map(move |(order, reading)| (order, reading, goal))
         });
         let mut wanted: Vec<(u8, Reading, &Goal)> = wanted.collect();
+        let moment = crate::asleep::moment(now());
         wanted.sort_by_key(|(order, _, goal)| {
             let holds_up = !waits.holds_up(goal.id()).is_empty();
-            let elsewhere = match goal.waits_elsewhere(&self.settings.kernel, now()) {
+            let elsewhere = match goal.waits_elsewhere(&self.settings.kernel, moment) {
                 None => 0,
                 Some(Turn::Worker) => 2,
                 Some(_) => 1,

@@ -97,7 +97,7 @@ This is what keeps it free of input and output:
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
-| `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
+| `asleep.rs` | Whether the machine has been asleep. Only the daemon records sleep through the engine. Readers also sample both clocks to check the age of follower answers |
 | `scratch.rs` | A directory for short-lived files outside of the state. Ask it for the directory for temporary files, because that is another one in a sandbox |
 
 Six things hold for all of them:

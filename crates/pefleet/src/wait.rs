@@ -467,6 +467,7 @@ impl Position {
     fn conditions(&mut self, engine: &Engine, queue: &Queue, events: &mut Vec<Event>, first: bool) {
         use pefleet_kernel::cards::until::Move;
         let at = now();
+        let moment = crate::asleep::moment(at);
         let before = std::mem::take(&mut self.conditions);
         for (card, view) in crate::facts::waits(&engine.settings, queue, at) {
             let key = cards::key(&card);
@@ -516,7 +517,9 @@ impl Position {
         let config = &engine.settings.kernel;
         for goal in queue.followed() {
             let key = format!("gate:{}:{}", goal.id(), goal.get("gate_since"));
-            let deferred = goal.waits_elsewhere(config, at).is_some();
+            use pefleet_kernel::follow::Gate;
+            let gate = goal.gate_wait(config, moment);
+            let deferred = matches!(gate, Gate::Deferred(_));
             self.conditions.insert(key.clone(), deferred.to_string());
             let same = |e: &Event| {
                 e.goal.as_deref() == Some(goal.id()) && matches!(e.event, "gate" | "next")
@@ -532,7 +535,12 @@ impl Position {
                     "wait_changed",
                     Some(goal.id()),
                     at,
-                    "check the gate again",
+                    match gate {
+                        Gate::Expired => "The last follower answer expired. Check pefleet list and whether the daemon is running.",
+                        Gate::Failed { retried: true } => "The follower could not determine the next move after retrying. Check the gate with pefleet list.",
+                        Gate::Failed { retried: false } => "The follower could not determine the next move. Check the gate with pefleet list.",
+                        _ => "check the gate again",
+                    },
                 ));
             }
         }
@@ -1006,12 +1014,13 @@ fn left_elsewhere(engine: &Engine, elsewhere: &[Elsewhere]) {
 /// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first. Gates where
 /// somebody else has the next move come apart.
 fn waiting(queue: &Queue, config: &Config, now: Time) -> (Vec<Event>, Vec<Elsewhere>) {
+    let moment = crate::asleep::moment(now);
     let mut elsewhere = Vec::new();
     let mut event = |goal: &Goal| {
         let needs = goal.for_person()?;
         let since = needs.since.filter(|at| *at > 0).unwrap_or(now);
         if needs.why == ForWhat::Gate
-            && let Some(turn) = goal.waits_elsewhere(config, now)
+            && let Some(turn) = goal.waits_elsewhere(config, moment)
         {
             // Since when the follower has said so, and not since when the goal is at the gate
             let said = goal.next_move(config).map(|known| known.since);

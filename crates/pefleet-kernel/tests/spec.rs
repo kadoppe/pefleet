@@ -339,7 +339,13 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("turn of {id}"), expected.clone(), answer));
     }
     for (id, expected) in &case.waits_elsewhere {
-        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
+        let answer = json!(goal(id).waits_elsewhere(
+            &case.config,
+            pefleet_kernel::follow::Moment {
+                wall: case.now,
+                sample: None
+            }
+        ));
         answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
@@ -730,7 +736,10 @@ fn recap_data() {
             &queue,
             &Config::default(),
             period,
-            test.as_of,
+            pefleet_kernel::follow::Moment {
+                wall: test.as_of,
+                sample: None,
+            },
             &test.answered.iter().map(String::as_str).collect(),
         );
         let rows: Vec<_> = found

@@ -24,6 +24,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         }
     }
     let now = now();
+    let moment = crate::asleep::moment(now);
     let Some(period) = since
         .and_then(|s| insights::period(s, until, now))
         .filter(|p| p.from < p.to)
@@ -50,7 +51,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
             facts::is_at(goal, at).then_some(goal.id())
         })
         .collect();
-    let report = recap::find(&past, &queue, &settings.kernel, period, now, &answered);
+    let report = recap::find(&past, &queue, &settings.kernel, period, moment, &answered);
     say(&format!("Now at {}", local_time(now)));
     if !report.rows.iter().any(|r| r.group == Group::Decision) {
         say("No decisions needed now")

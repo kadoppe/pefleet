@@ -14,6 +14,23 @@ const CLOCKS: [libc::clockid_t; 2] = [libc::CLOCK_UPTIME_RAW, libc::CLOCK_MONOTO
 #[cfg(not(target_vendor = "apple"))]
 const CLOCKS: [libc::clockid_t; 2] = [libc::CLOCK_MONOTONIC, libc::CLOCK_BOOTTIME];
 
+/// Readers can see a wake before the daemon writes it down.
+pub fn moment(wall: i64) -> pefleet_kernel::follow::Moment {
+    pefleet_kernel::follow::Moment {
+        wall,
+        sample: sample(),
+    }
+}
+
+pub fn sample() -> Option<pefleet_kernel::follow::Sample> {
+    let [awake, all] = CLOCKS.map(read);
+    let total = all?;
+    Some(pefleet_kernel::follow::Sample {
+        total: total.as_millis().try_into().ok()?,
+        sleep: total.saturating_sub(awake?).as_millis().try_into().ok()?,
+    })
+}
+
 /// Since the machine was started. Zero if the system does not say.
 fn in_total() -> Duration {
     let [awake, all] = CLOCKS.map(read);
