@@ -767,8 +767,19 @@ pub trait Harness: Send + Sync {
     /// What the agent has recorded since `since`, in seconds since 1970 of the system's clock, in a session that was
     /// started in `dir` and not by another agent: a message of the person with `mark` in it, or any one if there is no
     /// mark. `None` if this kind of agent keeps no such record that pefleet reads, or if its records must not be read.
-    /// Then only the terminal can tell whether a text has arrived.
     fn arrival(&self, _dir: &Path, _mark: Option<&str>, _since: i64) -> Option<Arrival> {
+        None
+    }
+
+    /// Take a snapshot before sending. A new receipt can supplement the terminal's
+    /// answer even when an absent record says nothing about delivery.
+    fn confirmation<'a>(
+        &'a self,
+        _dir: &Path,
+        _session: Option<&Path>,
+        _mark: Option<&str>,
+        _text: &'a str,
+    ) -> Option<Box<dyn FnMut() -> bool + 'a>> {
         None
     }
 

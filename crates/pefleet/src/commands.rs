@@ -2,6 +2,7 @@
 
 mod add;
 mod planned;
+mod proposal;
 mod stream;
 
 use std::fs::{self, OpenOptions};
@@ -343,9 +344,28 @@ fn missing_inbox_queue(settings: &Settings) -> String {
 
 /// Everything that needs the person, from all queues or just this one. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
+    let mut request = None;
+    let mut offer = None;
     let here = match rest {
         [] => false,
         ["--here"] => true,
+        ["--here", "--proposal-target", goal] => {
+            need_queue(&engine)?;
+            let Some(seen) = proposal::current(&engine.settings, goal) else {
+                return told(crate::verdicts::proposal::STALE);
+            };
+            for action in ["approve", "reject"] {
+                say(&format!("pefleet propose {} {action}", seen.target));
+            }
+            return Ok(());
+        }
+        ["--here", "--proposal", goal, link, "--by", author] => {
+            if !screen::has_terminal() || engine.is_of_agent() {
+                return told("Review a proposal in a personal terminal.");
+            }
+            request = Some((*goal, *link, *author));
+            true
+        }
         _ => return told("usage: inbox [--here]"),
     };
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
@@ -402,13 +422,22 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         let settings = Arc::new(settings);
         queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
+        if let Some((goal, link, author)) = request {
+            let Some(found) = proposal::Offer::open(&settings, goal, link, author) else {
+                return told(crate::verdicts::proposal::STALE);
+            };
+            offer = Some(Arc::new(found));
+        }
+        let shown = offer.clone();
         let mut watcher = inbox::Watcher::new(settings.clone(), home.clone(), cards()?);
         eyes.push(inbox_view::Eye {
             name,
             home,
             look: Box::new(move || {
                 let mut view = watcher.look();
-                if view["queue"]["problem"].is_null()
+                if let Some(offer) = &shown {
+                    offer.show(&settings, &mut view);
+                } else if view["queue"]["problem"].is_null()
                     && let Some(summary) = planned::sync::inbox(&settings)
                 {
                     view["inspections"] = summary;
@@ -469,6 +498,9 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 Say::Ask(text) => answer::Say::Ask(text),
                 Say::Back => answer::Say::Back,
             };
+            if let Some(offer) = &offer {
+                offer.confirm(&places.queues[0].1, entry, &say)?;
+            }
             answer::give(&places, entry, say, &via)
         };
         let edit = |entry: &Value, text: &str| {
@@ -477,8 +509,14 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             let editor = set("VISUAL").or_else(|| set("EDITOR"));
             answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
         };
+        let ordinary = || -> Result<(), String> {
+            if offer.is_some() {
+                return Err("Use ordinary inbox for other actions.".into());
+            }
+            check()
+        };
         let open = |entry: &Value, order: &inbox_view::Order, on_terminal: bool| {
-            check()?;
+            ordinary()?;
             if let Some(seen) = &order.compare {
                 return match review::compare(&places, entry, seen) {
                     Ok(Some(preview)) => Ok(inbox_view::Opened::Comparison(preview)),
@@ -502,19 +540,20 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             })
         };
         let pause = |entry: &Value, on: bool| {
-            check()?;
+            ordinary()?;
             answer::pause(&places, entry, on)
         };
         let choices = |entry: &Value| {
-            check()?;
+            ordinary()?;
             answer::selection::list(&places, entry)
         };
         let submit = |shown: &Value| {
-            check()?;
+            ordinary()?;
             answer::selection::submit(&places, shown, &via)
         };
         let preview_land = |entry: &Value| {
             check_entry(entry)?;
+            ordinary()?;
             answer::preview_land(&places, entry)
         };
         let answering = (!is_of_agent).then_some(inbox_view::Answering {

@@ -204,9 +204,14 @@ pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
 /// message with the token of the goal if the text has it, or else any message. `None` if its kind of agent cannot tell.
 pub fn arrival(harness: &dyn Harness, goal: &Goal, text: &str, since: i64) -> Option<Arrival> {
     let dir = alt(goal.get("workdir"), goal.get("cwd")).as_str()?;
-    let mark = goal.text("token").map(|token| format!("`{token}`"));
-    let mark = mark.filter(|mark| text.contains(mark.as_str()));
+    let mark = request_mark(goal, text);
     harness.arrival(Path::new(dir), mark.as_deref(), since)
+}
+
+pub fn request_mark(goal: &Goal, text: &str) -> Option<String> {
+    goal.text("token")
+        .map(|token| format!("`{token}`"))
+        .filter(|mark| text.contains(mark.as_str()))
 }
 
 /// For how long the worker has been silent, in seconds. `None` if nobody knows.
@@ -679,7 +684,7 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String
 }
 
 /// A file that is longer counts by its size and its time. Nobody reads it before they decide.
-const LONGEST: u64 = 4 << 20;
+pub(crate) const LONGEST: u64 = 4 << 20;
 
 /// The files that the last work step of a goal had to write: how the step names each, and where it is. They need not exist.
 pub fn artifact_files(settings: &Settings, goal: &Goal) -> Vec<(String, PathBuf)> {

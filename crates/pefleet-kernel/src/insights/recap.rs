@@ -85,11 +85,13 @@ pub fn find<'a>(
     queue: &'a Queue,
     config: &Config,
     period: Period,
-    now: Time,
+    now: crate::follow::Moment,
     answered: &BTreeSet<&str>,
 ) -> Recap<'a> {
     let mut rows = BTreeMap::new();
-    let mut gap = !places(past, queue, config, period, now).holes.is_empty();
+    let mut gap = !places(past, queue, config, period, now.wall)
+        .holes
+        .is_empty();
     let within = |at| (period.from..=period.to).contains(&at);
     let mut latest = BTreeMap::new();
     for line in &past.moves {

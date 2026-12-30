@@ -77,7 +77,7 @@ This is what keeps it free of input and output:
 | `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. Also what `rm` ends for a goal that a person has taken out of the queue. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `actions.rs` | Explicit inbox actions. Matches the stop, card, review and executable evidence again, hands local approval to the kernel and reserves a diagnostic test before running it. The inbox reads its receipts |
-| `verdicts.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox` |
+| `verdicts.rs`, `verdicts/proposal.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox`. The proposal module binds a decision to local evidence. `commands/proposal.rs` asks the tracker twice and supplies the view. Kernel `issues.rs` checks the comment against the operator’s choice |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
 | `policy.rs` | The policy for new goals in `policy.md`, and the file in which the reasons why goals fit it are kept. Whether a goal needs a reason is up to the commands, in `options.rs`, because nothing in the queue depends on it |
 | `issue_check.rs` | Asking the program that says what an issue lacks, and what its exit code means. Which headings count is in the program. What `add` makes of the answer is in the command `issues.rs`, because nothing in the queue depends on it |
@@ -97,7 +97,7 @@ This is what keeps it free of input and output:
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
-| `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
+| `asleep.rs` | Whether the machine has been asleep. Only the daemon records sleep through the engine. Readers also sample both clocks to check the age of follower answers |
 | `scratch.rs` | A directory for short-lived files outside of the state. Ask it for the directory for temporary files, because that is another one in a sandbox |
 
 Six things hold for all of them:
@@ -169,7 +169,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `github/release_receipt.rs` | A person previews and approves a public release comment on an issue. `git.rs` checks the landing and `state.rs` keeps the private receipt across invocations | All above but `main` |
 | `github/proposal.rs`, `github/answers.rs`, `github/comments.rs` | Comments on pull requests: the errands that propose and carry out, the cards, and the replies on GitHub. Only `proposal.rs` posts. The keys of errands and the files for the worker are made of the bytes that jq made them of, and the files in `proposals/` are read and changed as jq did, so that old and new can take turns | All above but `main` |
 | `linear.rs` | Read-only Linear selection and issue identities for preview. Never supplies issue text for admission | `answer`, `json`, `run`, `world` |
-| `tracker.rs`, `tracker/planned.rs` | Project selection and current membership, and what GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
+| `tracker.rs`, `tracker/planned.rs`, `tracker/comment.rs` | Project selection and current membership, and what GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
 one in a test also runs the example, and wants the same answer. So if one of these gets another rule, its example does too.

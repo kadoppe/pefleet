@@ -339,7 +339,13 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("turn of {id}"), expected.clone(), answer));
     }
     for (id, expected) in &case.waits_elsewhere {
-        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
+        let answer = json!(goal(id).waits_elsewhere(
+            &case.config,
+            pefleet_kernel::follow::Moment {
+                wall: case.now,
+                sample: None
+            }
+        ));
         answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
@@ -413,6 +419,7 @@ enum Admitted {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Admissions {
+    proposals: Vec<(Map<String, Value>, Option<String>)>,
     issue: Map<String, Value>,
     cases: Vec<Admission>,
 }
@@ -729,7 +736,10 @@ fn recap_data() {
             &queue,
             &Config::default(),
             period,
-            test.as_of,
+            pefleet_kernel::follow::Moment {
+                wall: test.as_of,
+                sample: None,
+            },
             &test.answered.iter().map(String::as_str).collect(),
         );
         let rows: Vec<_> = found
@@ -1481,6 +1491,21 @@ fn monitor_data() {
             (sample.after, sample.notice),
             "{}",
             sample.name
+        );
+    }
+}
+
+#[test]
+fn issue_proposals() {
+    let text = std::fs::read_to_string(format!("{SPEC}/issues.json")).unwrap();
+    let file: Admissions = serde_json::from_str(&text).unwrap();
+    for (patch, expected) in file.proposals {
+        let mut facts = serde_json::json!({"item":"issue","url":"address","comment_url":"link","id":"comment","author":{"name":"ada","id":"1"},"edited":false,"human":true,"created_at":1,"body":"pefleet propose target approve"});
+        facts.as_object_mut().unwrap().extend(patch);
+        let comment: issues::Comment = serde_json::from_value(facts).unwrap();
+        assert_eq!(
+            comment.proposal("issue", "address", "link", "1", "target"),
+            expected.as_deref()
         );
     }
 }

@@ -597,6 +597,12 @@ For [automatic intake](#start-implementation-from-planned) only, `planned` recei
 
 For `issues --planned --url URL`, `find` receives `url` and the selection as `preview`. Only `item` and `url` are used. The ordinary issue answer works too. A tracker unable to establish full history can return a single complete `planned` answer with `preview_only: true`, `next: null` and only `unverified` rows. It must refuse admission requests. The preview matches identities without requiring trusted people or approving a pipeline. The daemon and continuations reject this answer.
 
+## One issue comment
+
+For [a proposed gate decision](GATES.md#suggest-a-decision-on-an-issue), `tracker/github` reads a permalink on the configured issue repository. Use the permanent user ID such as `github:123` from a trusted source. Names and labels do not count. This checks an account, which can also be used by an agent. The expected ID applies to one invocation only. Linear preview does not implement this lookup.
+
+The optional tracker question `comment` takes a JSON object with `item` and `url` from the goal and `comment_url` from the person. Verify the actual issue, host, repository, type and permalink. Return one JSON object with those three strings, permanent comment `id`, `author` with permanent `id` and display `name`, booleans `human` and `edited`, integer `created_at` in Unix seconds and the original `body`. Report edits even when undone. Fail when facts are missing or ambiguous. The request is limited to 8 KiB and the response to 16 KiB. The tracker reports facts only and never receives a verdict.
+
 ## Tell an issue what shipped
 
 The tracker still only reads. A separate tool, `extensions/github/release-receipt`, lets you preview a comment on one public github.com issue after a stable release. Only the person who runs it can ask it to post or close. No goal, pipeline or release runs it. It works after the goal has left the queue. Anyone can read the comment. It mentions nobody and cannot tell who got a notification.

@@ -717,7 +717,15 @@ changes with every status report. After sending, it waits a limited time for the
 between two checks, so that "working" is never seen. A status of "blocked" after sending also shows
 that something happened. The next round deals with it.
 
-If no change is seen, the prompt is sent again once. The orchestrator cannot tell "it did not
+In Herdr and Rex, Claude Code can also confirm the prompt with a new user message or a queued
+command in its transcript. Before sending, pefleet notes where the session files end. It looks
+for the whole request after that point, including the mark of a `tell`. Two nudges can have
+identical text, even in the same second. An earlier copy or an echo in tool output proves nothing.
+Without a known session, only a marked request can identify the worker. A missing or late record
+does not override status or call for a retry. A match during verification avoids the warning
+that would otherwise wake `wait`.
+
+If neither sign is seen and the terminal allows it, the prompt is sent again once. The orchestrator cannot tell "it did not
 arrive" from "it arrived, but we missed it". In the second case, sending again gives the same
 instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
 is probably not one that more attempts would solve, and the goal is parked.
@@ -738,7 +746,7 @@ between the paste and Enter would look like a change. The report also shows whet
 input line was sent along with the request. tmux cannot show that beforehand. Orca can, and then
 nothing is sent.
 
-An agent may also keep a record of the messages it gets, as Codex CLI does. As long as pefleet has
+For Codex CLI the record can decide on its own. As long as pefleet has
 not found the current request in that record, the record decides, and the status is not looked at.
 Once it is there, the agent is up, and its status counts again: an agent at work may record a nudge
 only after its command has ended. Codex reads its terminal and changes its status in Herdr before it
@@ -1692,6 +1700,8 @@ only have to hold against normal work.
 
 ### Receiving verdicts from outside
 
+An [issue comment](GATES.md#suggest-a-decision-on-an-issue) can only suggest a decision. Collecting it as a verdict would give whoever can post the power to pass a gate. Instead the person chooses a single author and permalink. The suggestion lives in the view until confirmation. The target also covers files outside git, since a design can change without a commit. A local rejection based on this suggestion is bound to that revision too. Separate internal verdict words let an older daemon refuse an answer whose checks it cannot perform.
+
 A verdict on a gate does not always come from a command. If design notes or code are reviewed in a
 review tool, the decision is made there. Typing it again as a command is wasted effort.
 
@@ -2169,6 +2179,11 @@ What the views count as the person's follows from the same answer, through one r
 asks for them, no errand has failed, nothing has to be looked at again, and the worker can still get an errand. So
 `inbox`, `list` and the first call of `wait` agree. Other programs get the same answer
 from `state` beside `needs_person`.
+
+A reader can wake before the daemon has written down a sleep. Each answer therefore keeps the two clock readings
+needed to discount sleep across processes. The poll itself stays due by wall time so that real news comes through
+on waking. If the first look misses a deferred goal, the next round asks once more about that goal. Reserving the
+retry before asking bounds the extra work even after a crash. A miss never extends the life of the old answer.
 
 An ordinary `state --all` snapshot waits for all the queues. A reader of [live state](REPORTS.md#live-state-updates)
 needs to know which queues are still answering. The initial list gives their identities before the first

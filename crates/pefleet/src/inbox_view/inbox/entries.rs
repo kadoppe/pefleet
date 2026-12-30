@@ -475,6 +475,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         }
     }
     pages.put(0, &title, Style::bold(INK));
+    if let Some(note) = value["proposal_note"].as_str() {
+        pages.warn(0, note);
+    }
     if let Some(reason) = value["condition"]["reason"].as_str() {
         pages.put(0, reason, Style::bold(INK));
     }

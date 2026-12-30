@@ -25,6 +25,8 @@
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `inbox [--here]` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. Collection warnings appear above the cards without changing their counts. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted. With `--here`, use only the queue of this directory or `PEFLEET_HOME` and skip discovery. If it is missing, see [how to open an existing queue](OPERATING.md#everything-that-needs-you-in-one-place) |
+| `inbox --here --proposal-target GOAL` | Print the two [issue comment choices](GATES.md#suggest-a-decision-on-an-issue) for this stop and revision |
+| `inbox --here --proposal GOAL COMMENT_URL --by AUTHOR_ID` | Review one suggestion by an independently selected account in a personal terminal. Confirmation checks it again |
 | `clarification --pending`, `clarification --record HANDLE LABEL...` | [Assess an explanation](OPERATING.md#learning-from-explanations) locally. No answer or approval. |
 | `card --guidance worker`, `card --guidance operator`, `card NAME [--revision REV] [--guidance-used STAMP] FILE` | Read the checks and mark those applied. The stamp also works with `card --goal`. |
 | `card --goal ID [--park TOKEN [--login-page URL]] [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker before a gate. A worker uses `--park TOKEN` for a decision before stopping or for a card requested while parked, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--login-page` checks a [local HTTP page](OPERATING.md#checking-a-local-login-page). `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
@@ -349,7 +351,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_INBOX_TEST` | empty | Absolute path of one administrator-approved diagnostic test outside the repository and worktree. [Run it once from inbox](OPERATING.md#yes-and-no-at-a-gate). Empty disables it |
 | `PEFLEET_REVIEW_TOOL` | empty | The extension in which you [review a goal](GATES.md#reviewing-in-a-tool-of-your-own) at a gate, such as `review/crit`. Empty means that `inbox` offers none. A project cannot set it |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
-| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
+| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change or a matching record after sending a prompt, or in tmux and Orca for a report of the agent |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
 | `PEFLEET_REX_READY_SECS` | `60` | Rex: seconds to wait until a started agent accepts input |
 | `PEFLEET_REX_ENTER_DELAY` | `1` | Rex: seconds between writing a prompt and pressing Enter |

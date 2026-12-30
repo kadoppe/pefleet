@@ -10,6 +10,7 @@
 //! The last line may still be written, so a malformed line cannot confirm that a reply has ended.
 
 mod activity;
+mod confirmation;
 mod conversation;
 mod login;
 mod usage;
@@ -298,6 +299,16 @@ impl Harness for ClaudeCode {
         newest.map(|(_, file)| file)
     }
 
+    fn confirmation<'a>(
+        &'a self,
+        dir: &Path,
+        session: Option<&Path>,
+        mark: Option<&str>,
+        text: &'a str,
+    ) -> Option<Box<dyn FnMut() -> bool + 'a>> {
+        confirmation::watch(self.projects.as_ref()?, dir, session, mark, text)
+    }
+
     /// Subagents write to files of their own, so those count as well.
     fn last_record(&self, session: &Path) -> Option<i64> {
         let mut lines = last_lines(session, self.tail).unwrap_or_default();
@@ -517,12 +528,18 @@ fn project_name(dir: &Path) -> String {
 /// The files of the sessions that were started in a directory. They are in one with the name of the working
 /// directory as the agent saw it, which may be the path with links resolved or the path as given.
 fn sessions_of(projects: &Path, dir: &Path) -> Vec<PathBuf> {
+    project_dirs(projects, dir)
+        .flat_map(|dir| sessions_in(&dir))
+        .collect()
+}
+
+fn project_dirs(projects: &Path, dir: &Path) -> impl Iterator<Item = PathBuf> {
     let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
     if !dirs.iter().any(|resolved| resolved == dir) {
         dirs.push(dir.into());
     }
-    let files = dirs.iter().map(|dir| projects.join(project_name(dir)));
-    files.flat_map(|dir| sessions_in(&dir)).collect()
+    dirs.into_iter()
+        .map(|dir| projects.join(project_name(&dir)))
 }
 
 fn subagents_of(session: &Path) -> Vec<PathBuf> {

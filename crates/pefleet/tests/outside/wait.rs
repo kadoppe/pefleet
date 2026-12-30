@@ -1479,3 +1479,90 @@ fn reader_rechecks_the_daemon_between_batches_of_one_watch() {
         ack(s, &gate);
     });
 }
+
+#[test]
+fn claude_history_confirms_launch_and_send_back_without_warning() {
+    for terminal in ["herdr", "rex"] {
+        crate::scene::play_only_on(terminal, |s| {
+            s.steps(&json!([{"name":"impl","prompt":"I"},{"name":"look","type":"gate"}]));
+            write(&s.dir().join("long"), &"private-fixture\n".repeat(800));
+            s.run("add a --prompt-file long --steps-file steps.json");
+            news(s);
+            s.behave("a", "history-user");
+            s.run("tick");
+            assert_eq!(s.status("a"), "running");
+            assert_eq!(s.prompts("a"), 1);
+            assert_eq!(s.goal("a")["prompt_sends"], 1);
+            assert!(!news(s).contains("warning a"));
+            s.finish("a");
+            s.run("tick");
+            s.run("reject a 'change it' --to impl");
+            s.behave("a", "history-block");
+            s.run("tick");
+            assert_eq!(s.status("a"), "running");
+            assert_eq!(s.prompts("a"), 2);
+            assert!(!news(s).contains("warning a"));
+            assert!(!s.log().contains("cannot confirm"));
+            assert!(!s.log().contains("private-fixture"));
+        });
+    }
+}
+
+#[test]
+fn claude_history_confirms_only_the_current_addition() {
+    crate::scene::play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.transcript("a");
+        news(s);
+        let tell = "tell a private-fixture";
+        s.behave("a", "history-queued");
+        s.run(tell);
+        assert!(!news(s).contains("warning a"));
+        s.behave("a", "history-echo");
+        let why = s.refused(tell);
+        assert!(why.contains("recorded in the notes"));
+        assert!(!why.contains("private-fixture"));
+        assert_eq!(s.prompts("a"), 3);
+        assert_eq!(s.status("a"), "running");
+        let batch = s.run("wait --json --timeout-min 0");
+        assert!(events(&batch).contains(&"warning a".to_string()));
+        assert!(!batch.contains("private-fixture"));
+        assert!(!s.log().contains("private-fixture"));
+
+        s.set("PEFLEET_TRANSCRIPT", "0");
+        s.behave("a", "history-user");
+        s.refused(tell);
+        assert_eq!(s.prompts("a"), 4);
+        s.behave("a", "working");
+        s.run(tell);
+        assert_eq!(s.prompts("a"), 5);
+    });
+}
+
+#[test]
+fn claude_history_needs_a_new_copy_of_the_same_nudge() {
+    for arrived in [false, true] {
+        crate::scene::play_only_on("herdr", |s| {
+            s.run("add a A");
+            s.behave("a", "silent");
+            s.run("tick");
+            s.began_long_ago("a");
+            let token = s.goal("a")["token"].clone();
+            let old = json!({"type":"user","timestamp":"2025-01-01T00:00:00Z",
+                "message":{"content":pefleet_kernel::text::STALL_IDLE}});
+            let file = s.transcript_file("a");
+            write(
+                &file,
+                &format!("{{\"request\":\"`{}`\"}}\n{old}\n", token.as_str().unwrap()),
+            );
+            news(s);
+            s.behave("a", if arrived { "history-user" } else { "nodeliver" });
+            s.run("tick");
+            assert_eq!(s.prompts("a"), if arrived { 2 } else { 3 });
+            assert_eq!(news(s).contains("warning a"), !arrived);
+            assert_eq!(s.status("a"), if arrived { "running" } else { "park" });
+        });
+    }
+}

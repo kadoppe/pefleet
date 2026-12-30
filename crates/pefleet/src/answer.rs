@@ -553,7 +553,31 @@ impl<'a> AtGate<'a> {
             return Err("An action is pending. Write a correction on the card first.".into());
         }
         let revision = self.entry["card"]["clarification_v1"]["revision"].as_str();
-        let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed, revision)?;
+        let mut proposal = None;
+        if let Some(target) = self.entry["proposal_target"].as_str() {
+            let tip = self.entry["commit"]
+                .as_str()
+                .ok_or(verdicts::proposal::STALE)?;
+            let files = self.entry["files"]
+                .as_str()
+                .ok_or(verdicts::proposal::STALE)?;
+            self.same_card(&self.goal()?, tip, files)?;
+            if verdicts::Files::of(&self.settings.verdicts)
+                .waiting(self.at)
+                .is_some()
+            {
+                return Err(verdicts::proposal::STALE.into());
+            }
+            proposal = Some((target, tip, files));
+        }
+        let own = verdicts::put(
+            &self.settings.verdicts,
+            self.at,
+            answer,
+            reviewed,
+            revision,
+            proposal,
+        )?;
         Ok(given_at_gate(&own))
     }
 

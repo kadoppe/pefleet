@@ -262,6 +262,8 @@ impl Player {
             });
         }
         Some(Event::Followed {
+            sample: None,
+            timed_out: false,
             asked,
             name: "follow/x".into(),
             goals,

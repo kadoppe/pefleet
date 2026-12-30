@@ -43,7 +43,8 @@ impl Engine {
     pub fn ask_follower(&self, queue: Queue, asked: &[Asked]) -> Chain<Queue> {
         self.need_own_home()?;
         let question = question(&self.settings, &queue, asked);
-        let (goals, broken) = match self.run_follower(&question, asked)? {
+        let mut timed_out = false;
+        let (goals, broken) = match self.run_follower(&question, asked, &mut timed_out)? {
             Some(Ok(goals)) => (goals, None),
             Some(Err(why)) => (Vec::new(), Some(why)),
             None => (Vec::new(), None),
@@ -57,6 +58,8 @@ impl Engine {
         let gone: Vec<String> = gone.map(|goal| goal.id().to_string()).collect();
         let tips = self.tips_of_merged(&queue, &goals);
         let settled = self.ask(None, &|_| Event::Followed {
+            sample: crate::asleep::sample(),
+            timed_out,
             asked: asked.to_vec(),
             name: self.settings.follow.clone(),
             goals: goals.clone(),
@@ -91,6 +94,7 @@ impl Engine {
         &self,
         question: &Value,
         asked: &[Asked],
+        timed_out: &mut bool,
     ) -> Chain<Option<Result<Vec<Move>, String>>> {
         let settings = &self.settings;
         let path = match program(settings) {
@@ -102,6 +106,7 @@ impl Engine {
             Ok(said) => said,
             Err(why) => return Ok(Some(Err(why))),
         };
+        *timed_out = matches!(said.end, End::TimedOut);
         let name = &said.name;
         Ok(Some(match said.end {
             End::Exited(0) => match moves(&said.out) {

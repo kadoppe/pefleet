@@ -198,3 +198,22 @@ pub(crate) fn preview_identity(
         _ => told("tracker did not identify the issue".into()),
     }
 }
+
+/// Never relay tracker diagnostics or comment text to the terminal.
+pub(crate) fn comment(
+    settings: &Settings,
+    item: &str,
+    url: &str,
+    link: &str,
+) -> Option<pefleet_kernel::issues::Comment> {
+    let request = json!({"item":item,"url":url,"comment_url":link}).to_string();
+    if request.len() > 8192 {
+        return None;
+    }
+    let path = program(settings).ok()?;
+    let said = extension::ask_once(settings, &path, "comment", &request, LIMIT).ok()?;
+    if !matches!(said.end, End::Exited(0)) || said.out.len() > 16384 {
+        return None;
+    }
+    serde_json::from_slice(&said.out).ok()
+}

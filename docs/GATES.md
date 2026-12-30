@@ -423,6 +423,18 @@ printf '%s\n' "$comments"
 exit 10
 ```
 
+## Suggest a decision on an issue
+
+Someone following an issue on a phone can suggest a decision. A person at the queue still has to read the work and confirm it in inbox. Use an issue goal with a branch at an ordinary gate, a running daemon and a [tracker that reads comments](ISSUES.md#one-issue-comment). Update the daemon too. An older one ignores these verdicts.
+
+1. Run `pefleet inbox --here --proposal-target GOAL` locally. Share the two alternative lines and enough context for the person to know what is being reviewed, by a channel you trust. The issue alone cannot supply the target. Keep private work off public issues.
+2. The person posts one whole line, either `pefleet propose TARGET approve` or `pefleet propose TARGET reject`, and gives you the permalink. No quotes, explanation or other text. For a correction write a fresh comment. Even an edit that restores the original text invalidates it.
+3. Get the expected account ID independently. In your terminal run `pefleet inbox --here --proposal GOAL COMMENT_URL --by AUTHOR_ID`. Check the account, gate, commit and work. Confirm an approval with `y` and Enter. For a rejection use `n`, write your own feedback and submit it with Enter. Finished local review comments still go along. Quit to leave it undecided. Use ordinary inbox for any other action.
+
+The target covers this queue, issue, goal, visit, steps, full branch tip, card and required artifacts. Other uncommitted edits are outside the review. Missing or unreadable required files and files above 4 MiB prevent confirmation. Question gates, parked goals and finishing without a PR use their usual flows.
+
+Only opening this view and submitting the decision ask for the comment. A failure, a different author, a changed comment or stale work means you must start again. The daemon processes the saved local verdict and checks the work again. It does not consult the tracker. An edit after the final lookup cannot withdraw a local decision. You can withdraw a pending answer in ordinary inbox before it is claimed. A repeated link carries no permission for another visit.
+
 ## Gate verdicts from other tools
 
 A review tool can approve or reject a gate by writing a file. This is for tools that decide by themselves, or in which other people decide. Your own `y` and `n` in [`pefleet inbox`](OPERATING.md#yes-and-no-at-a-gate) are such files too, with the source `inbox`.

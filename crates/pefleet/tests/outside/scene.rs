@@ -348,7 +348,7 @@ impl Scene {
     /// Start the view in a terminal of 150 x 44.
     #[track_caller]
     pub fn view(&self, name: &str) -> (Pty, Daemon) {
-        self.start_view(name, self.pefleet(name))
+        self.start_view(&name.replace('/', "_"), self.pefleet(name))
     }
 
     /// The same, and what the view starts finds its terminal as `/dev/tty`
@@ -806,7 +806,7 @@ exec git \"$@\"",
     }
 
     /// Where the transcript of the worker of a goal is
-    fn transcript_file(&self, id: &str) -> PathBuf {
+    pub fn transcript_file(&self, id: &str) -> PathBuf {
         let dir = self.goal(id)["workdir"].as_str().unwrap().to_string();
         let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let projects = self.stage.dir.join("projects");

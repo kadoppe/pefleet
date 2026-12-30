@@ -221,6 +221,7 @@ pub fn object(
         let pid = i32::try_from(run.pid).ok();
         run.to.is_none() && pid.is_some() && pid == daemon
     });
+    let moment = crate::asleep::moment(now);
     let mut config = settings.kernel.clone();
     if let Some(limit) = run.and_then(|run| usize::try_from(run.limit).ok()) {
         config.max_parallel = limit;
@@ -250,7 +251,7 @@ pub fn object(
         .all()
         .zip(&work)
         .map(|((goal, on), work)| {
-            let mut value = about(settings, queue, goal, work, &config, now);
+            let mut value = about(settings, queue, goal, work, &config, moment);
             if let Some((_, view)) = conditions
                 .iter()
                 .find(|(c, _)| c.goal.as_deref() == Some(goal.id()))
@@ -389,8 +390,9 @@ fn about(
     goal: &Goal,
     work: &Work,
     config: &Config,
-    now: Time,
+    moment: pefleet_kernel::follow::Moment,
 ) -> Value {
+    let now = moment.wall;
     let step = goal.cur_step();
     let steps = (0..goal.step_count()).filter_map(|i| goal.step(i));
     let steps = steps.map(|step| {
@@ -424,7 +426,7 @@ fn about(
         "next_move": next_move(goal, config),
         // Only at the gate itself: a worker at a dialog on an errand needs the person.
         "waits_elsewhere": goal.for_person().filter(|needs| needs.why == ForWhat::Gate)
-            .and(goal.waits_elsewhere(config, now)),
+            .and(goal.waits_elsewhere(config, moment)),
         "waits_for": null,
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),

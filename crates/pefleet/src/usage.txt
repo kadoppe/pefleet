@@ -113,6 +113,10 @@ Usage: pefleet <command> [arguments]
                            h shows them. r opens a gate, or the change of a parked goal, in your review tool, if
                            PEFLEET_REVIEW_TOOL names one. Without a terminal, it is printed once.
                            --here uses only the queue of this directory or PEFLEET_HOME and skips discovery
+  inbox --here --proposal-target GOAL
+                           print two alternative lines for an issue comment about this gate and revision
+  inbox --here --proposal GOAL COMMENT_URL --by AUTHOR_ID
+                           verify one proposal for local confirmation in a personal terminal
   card --planned URL FILE  record a private finding or ask about one continuation of a taken Planned issue
   card --goal ID --no-pr TOKEN --commit SHA FILE
                 Ask in inbox to finish without a PR at a step that allows it.
