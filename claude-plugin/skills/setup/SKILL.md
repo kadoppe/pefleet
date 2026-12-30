@@ -60,6 +60,8 @@ Read this and do not ask for it:
 
 Only on request and if `pefleet help` lists `add --from-card`, point the owner to [direct Slack mentions](../../../docs/ISSUES.md#direct-slack-mentions). Explain that scheduled search can miss requests and requires an existing approved Slack user integration with access beyond the selected channels. A connector login alone is insufficient. Leave local credentials, queue bindings and enabling the listener to the owner. Never ask for tokens.
 
+If their version documents “Answers from the last review” in GATES.md and they want replies in `review/crit`, show them examples/crit-answers.md. The worker saves answers and the extension posts them locally on opening the next review. Check the thread in crit before retiring custom scripts. Ask before changing queue rules.
+
 If the person wants automatic retries of unrelated CI failures and `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS` is among the settings in the documentation of their version, read “Retrying failed jobs” in EXTENSIONS.md. Ask which workflows they authorize after reviewing dependent jobs and costs. Leave it off without explicit permission.
 
 If `pefleet help` lists `--project-sync` and the owner asks for Project updates, follow “Mirror progress to a Project” in ISSUES.md. Before enabling intake check for umbrella issues and follow “Split independent outcomes before intake”. Stage the mirror disabled and show `pefleet issues --project-sync`. Only the owner enables writes. Never change account permissions or infer a grant from intake.

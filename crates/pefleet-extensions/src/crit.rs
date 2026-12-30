@@ -24,6 +24,8 @@ use crate::run;
 use crate::state;
 use crate::world::World;
 
+mod answers;
+
 const CRIT: &str = "crit";
 /// How long crit has to end after it was told to, before it is killed
 const CRIT_PATIENCE: Duration = Duration::from_millis(1500);
@@ -54,16 +56,14 @@ pub fn run(world: &World) -> Result<Answer, End> {
         let why = "Your configuration of crit has \"quiet\". pefleet needs it switched off.";
         return Err(End::Broken(why.into()));
     }
+    let mut review = answers::Review::begin(world, &config, &from, &to, &files);
+    if review.is_none() {
+        tell("Cannot keep a record of crit answers for this review.")
+    }
     let mut args: Vec<OsString> = vec!["--no-ignore".into()];
     if files.is_empty() {
-        if !stopped.load(Ordering::Relaxed)
-            && let Some(session) = state::last_review(world)
-            && let Some(count) = carry_marks(world, &config, &session, &from, &to)
-        {
-            let noun = if count == 1 { "mark" } else { "marks" };
-            tell(&format!(
-                "Carried over {count} viewed {noun} from the last review."
-            ));
+        if !stopped.load(Ordering::Relaxed) {
+            prepare_range(world, &config, &from, &to, review.as_mut());
         }
         if !stopped.load(Ordering::Relaxed) {
             give_story(world, &from, &to, stopped)?;
@@ -87,6 +87,18 @@ pub fn run(world: &World) -> Result<Answer, End> {
     loop {
         // Asked before the look, so that the last look comes after the last word of crit
         let has_ended = crit.has_ended();
+        if !has_ended
+            && !stopped.load(Ordering::Relaxed)
+            && let Some(r) = review.as_mut().filter(|r| r.wants_answers())
+        {
+            let output = String::from_utf8_lossy(crit.said());
+            if let Some((complete, _)) = output.rsplit_once('\n')
+                && let Some(session) = session_in(complete)
+                && r.send(world, session, stopped).is_none()
+            {
+                r.skip();
+            }
+        }
         if !has_address && let Some(found) = address_in(&String::from_utf8_lossy(crit.said())) {
             has_address = true;
             if let Err(error) = fs::write(&address, format!("{found}\n")) {
@@ -125,6 +137,9 @@ pub fn run(world: &World) -> Result<Answer, End> {
     };
     match &*approved(&said) {
         "true" => {
+            if let Some(r) = &review {
+                r.finish(world, session_in(&said).unwrap_or_default(), &[]);
+            }
             remember();
             return Ok(Answer::Fine);
         }
@@ -161,13 +176,22 @@ pub fn run(world: &World) -> Result<Answer, End> {
     } else {
         tell("The server of crit ran before, so it was left running.");
     }
-    let comments = for_the_worker(&comments, &to)
+    let parsed = parse_comments(&comments, &to)
         .map_err(|why| End::Broken(format!("cannot read the comments of crit: {why}")))?;
-    if comments.is_empty() {
+    if parsed.is_empty() {
         let why = "There is no open comment in crit, and no approval either.";
         return Err(End::Broken(why.into()));
     }
     remember();
+    let comments = review
+        .and_then(|r| r.finish(world, session, &parsed))
+        .unwrap_or_else(|| {
+            tell("Could not record crit answers. Forwarding all comments.");
+            formatted(&parsed, &to)
+        });
+    if comments.is_empty() {
+        return Ok(Answer::Fine);
+    }
     Ok(Answer::Fix(comments))
 }
 
@@ -262,13 +286,51 @@ fn changes(from: &str, to: &str) -> Option<Changes> {
     Some(changes)
 }
 
-/// Seed only a new range, before even the story starts crit. A missing or unreadable review costs only the marks.
+/// Only one writer can seed the folder. Combine both kinds of carry-over before starting the story.
+fn prepare_range(
+    world: &World,
+    config: &Value,
+    from: &str,
+    to: &str,
+    answers: Option<&mut answers::Review>,
+) {
+    let mut marks = json!({});
+    let count = state::last_review(world)
+        .and_then(|s| carry_marks(world, config, &s, from, to, &mut marks));
+    let Ok(cwd) = fs::canonicalize(".") else {
+        return;
+    };
+    let Some(cwd) = cwd.to_str() else { return };
+    let range = format!("range:{from}..{to}");
+    let mut review =
+        json!({"cwd":cwd,"cli_args":[range],"review_round":1,"files":{},"viewed_files":marks});
+    if let Some(r) = answers.filter(|r| r.wants_answers())
+        && r.seed(world, &mut review).is_none()
+    {
+        r.skip();
+    }
+    let Some(count) = count else { return };
+    if count > 0 && review.get("review_comments").is_none() {
+        let Some((dir, key)) = reviews(world, config).zip(range_key(cwd, &range)) else {
+            return;
+        };
+        if seed(&dir.join(key), &review).is_err() {
+            return;
+        }
+    }
+    let noun = if count == 1 { "mark" } else { "marks" };
+    tell(&format!(
+        "Carried over {count} viewed {noun} from the last review."
+    ));
+}
+
 fn carry_marks(
     world: &World,
     config: &Value,
     session: &str,
     from: &str,
     to: &str,
+    out: &mut Value,
 ) -> Option<usize> {
     if session.len() != 12 || !session.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -310,10 +372,7 @@ fn carry_marks(
     if marks.is_empty() {
         return Some(0);
     }
-    let dir = reviews.join(range_key(cwd, &range)?);
-    let review =
-        json!({"cwd":cwd, "cli_args":[range], "review_round":1, "files":{}, "viewed_files":marks});
-    seed(&dir, &review).ok()?;
+    *out = Value::Object(marks.clone());
     Some(marks.len())
 }
 
@@ -552,7 +611,19 @@ fn approved(said: &str) -> String {
 
 /// The comments that are not resolved, one in each line, as the worker should read them. One can be about a single commit
 /// that was chosen in crit. They are read as `jq` read them, and anything that does not fit is no answer.
+#[cfg(test)]
 fn for_the_worker(comments: &[u8], commit: &str) -> Result<String, String> {
+    Ok(formatted(&parse_comments(comments, commit)?, commit))
+}
+
+fn formatted(all: &[Value], commit: &str) -> String {
+    all.iter()
+        .filter_map(|c| line(c, commit))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn parse_comments(comments: &[u8], commit: &str) -> Result<Vec<Value>, String> {
     let text = String::from_utf8_lossy(comments);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let mut lines = vec![];
@@ -560,10 +631,11 @@ fn for_the_worker(comments: &[u8], commit: &str) -> Result<String, String> {
         let value = value.map_err(|error| error.to_string())?;
         let all = jq::each(&value).ok_or("they are no list")?;
         for comment in all {
-            lines.push(line(comment, commit).ok_or_else(|| format!("{comment}"))?);
+            line(comment, commit).ok_or_else(|| format!("{comment}"))?;
+            lines.push(comment.clone());
         }
     }
-    Ok(lines.join("\n"))
+    Ok(lines)
 }
 
 /// One comment, or nothing if it does not have the form of one

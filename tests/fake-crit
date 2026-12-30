@@ -11,6 +11,19 @@
 echo "$PWD: $*" >> "$STUB/crit-calls.log"
 comments="$STUB/crit-comments.json"; [ -e "$comments" ] || echo '[]' > "$comments"
 session=2a8eebe2edaa
+# Opt in to persistent sessions for round trips through the real adapter.
+if [ -f "$STUB/crit-initial" ]; then
+  range="range:$PEFLEET_SHOW_FROM..$PEFLEET_SHOW_TO"
+  if [ -n "$PEFLEET_SHOW_FROM" ]; then
+    session=$(printf '%s\0\0%s' "$(pwd -P)" "$range" | shasum -a 256 | cut -c1-12)
+  fi
+  export REVIEW="$STUB/reviews/$session/review.json"
+fi
+export_comments() {
+  jq '[.review_comments[]?, (.files | to_entries[] | .key as $p | .value.comments[]? |
+    . + {path:$p,scope:(if .start_line > 0 then "line" else "file" end)})] |
+    map(select(.resolved != true) | del(.id) | if .replies then .replies |= map({body}) else . end)' "$REVIEW" > "$comments"
+}
 server() { cat "$STUB/crit-server" 2>/dev/null; }
 runs() { kill -0 "$(server)" 2>/dev/null; }
 start() {
@@ -26,10 +39,25 @@ known() {  # known <range>: both ends are commits
 }
 
 case "$1" in
+  comment)
+    [ -f "$STUB/crit-initial" ] && runs && [ "$*" = "comment --session $session --json --author pefleet worker" ] || exit 1
+    cat > "$STUB/batch"
+    jq -e 'length > 0 and all(.[]; (.reply_to and .body and (has("resolve")|not)))' "$STUB/batch" >/dev/null || exit 1
+    [ ! -e "$STUB/refuse" ] || exit 1
+    jq --slurpfile batch "$STUB/batch" '
+      def addreply($a): if .id == $a.reply_to then
+        .replies += [{id:("rp_" + ((.replies|length)|tostring)),author:"pefleet worker",body:$a.body}]
+        else . end;
+      reduce $batch[0][] as $a (.;
+        if $a.file then .files[$a.file].comments |= map(addreply($a))
+        else .review_comments |= map(addreply($a)) end)' "$REVIEW" > "$REVIEW.tmp" || exit 1
+    mv "$REVIEW.tmp" "$REVIEW"
+    [ ! -e "$STUB/lost" ] || exit 1 ;;
   config) cat "$STUB/crit-config.json" 2>/dev/null || echo '{"host": "127.0.0.1"}' ;;
   comments)
     [ "$*" = "comments --json --session $session" ] || { echo "unknown: $*" >&2; exit 1; }
     runs || { echo "no active review session $session" >&2; exit 1; }
+    if [ -f "$STUB/crit-initial" ]; then export_comments; fi
     cat "$comments" ;;
   story)
     [ "$2 $3" = "--no-ignore --range" ] || { echo "unknown: $*" >&2; exit 1; }
@@ -60,6 +88,13 @@ case "$1" in
     else
       for file in "${@:2}"; do [ -f "$file" ] || { echo "no such file: $file" >&2; exit 1; }; done
     fi
+    if [ -f "$STUB/crit-initial" ]; then
+      mkdir -p "$(dirname "$REVIEW")"
+      if [ ! -f "$REVIEW" ]; then
+        jq --arg cwd "$(pwd -P)" --arg range "$range" '. + {cwd:$cwd,cli_args:[$range]}' "$STUB/crit-initial" > "$REVIEW"
+      fi
+      echo "$REVIEW" > "$STUB/crit-path"
+    fi
     own=""
     if runs; then echo "Connected to crit daemon at http://localhost:50195 (session $session)" >&2; else start; own=1; fi
     trap 'kill "$person" 2>/dev/null; [ -z "$own" ] || kill "$(server)"; echo "approved: false" >&2; exit 0' TERM
@@ -68,6 +103,7 @@ case "$1" in
     trap - TERM
     case "$(tail -n 1 "$STUB/crit-end")" in
       finish)
+        if [ -f "$STUB/crit-initial" ]; then export_comments; fi
         if [ "$(jq length "$comments")" = 0 ]; then
           kill "$(server)"
           echo "Review approved with no comments — no changes requested."

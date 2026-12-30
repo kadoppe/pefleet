@@ -599,3 +599,166 @@ exec \"$CRIT\" \"$@\"",
     assert!(!said.err.contains("Connected to"), "{}", said.err);
     has_ended(&goal);
 }
+
+const FINISH: &str = r#"
+for i in {1..200}; do [ -s "$PEFLEET_SHOW_ADDRESS" ] && break; sleep .02; done
+cp "$REVIEW" "$STUB/opened"
+echo finish"#;
+
+fn questions(goal: &Goal, initial: Value) -> Value {
+    fs::write(goal.stub("crit-initial"), initial.to_string()).unwrap();
+    fs::write(
+        goal.stub("crit-config.json"),
+        json!({"output":goal.stub("")}).to_string(),
+    )
+    .unwrap();
+    let first = ends(review(goal, FINISH), 10, "");
+    let round = first
+        .out
+        .lines()
+        .find_map(|l| l.strip_prefix("crit round "))
+        .expect(&first.out);
+    json!({"version":1,"round":round,"from":goal.base(),"to":goal.tip("pefleet/a"),
+        "answers":[{"key":"1","body":"Yes.\nMore here."}]})
+}
+
+fn answer(goal: &Goal, data: &Value) {
+    fs::write(goal.state("crit-answers.json"), data.to_string()).unwrap();
+}
+
+fn opened(goal: &Goal) -> Value {
+    serde_json::from_slice(&fs::read(goal.stub("opened")).unwrap()).unwrap()
+}
+
+#[test]
+fn crit_answers_only_the_selected_thread_and_keeps_later_human_replies() {
+    let goal = goal();
+    let data = questions(
+        &goal,
+        json!({"files":{
+        "a":{"comments":[{"id":"c_ab","start_line":1,"end_line":1,"body":"Why?"}]},
+        "b":{"comments":[{"id":"c_ab","start_line":0,"body":"Why?"}]}}}),
+    );
+    answer(&goal, &data);
+    let mixed = ends(review(&goal, FINISH), 10, "");
+    assert!(
+        mixed.out.contains("- b ") && !mixed.out.contains("- a:"),
+        "{}",
+        mixed.out
+    );
+    let seen = opened(&goal);
+    assert_eq!(
+        seen["files"]["a"]["comments"][0]["replies"][0]["body"],
+        "Yes.\nMore here."
+    );
+    assert!(seen["files"]["b"]["comments"][0]["replies"].is_null());
+    let later = FINISH.replace("echo finish", r#"jq '.files.a.comments[0].replies += [{id:"rp_ff",author:"pefleet worker",body:"Yes.\nMore here."}]' "$REVIEW" > "$REVIEW.tmp"
+mv "$REVIEW.tmp" "$REVIEW"
+echo finish"#);
+    let again = ends(review(&goal, &later), 10, "");
+    assert!(
+        again.out.contains("- a:1") && again.out.contains("Reply: Yes."),
+        "{}",
+        again.out
+    );
+    assert_eq!(calls(&goal).matches(": comment ").count(), 1);
+}
+
+#[test]
+fn crit_answers_survive_a_lost_response_and_a_reopened_review() {
+    let goal = goal();
+    let data = questions(
+        &goal,
+        json!({"files":{},"review_comments":[{"id":"r_ab","scope":"review","body":"Why?"}]}),
+    );
+    answer(&goal, &data);
+    fs::write(goal.stub("lost"), "").unwrap();
+    no_result(
+        review(&goal, &FINISH.replace("echo finish", "echo stop")),
+        "stopped",
+    );
+    for _ in 0..2 {
+        ends(review(&goal, FINISH), 0, "");
+        assert_eq!(
+            opened(&goal)["review_comments"][0]["replies"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    assert_eq!(calls(&goal).matches(": comment ").count(), 1);
+}
+
+#[test]
+fn crit_answers_reject_stale_duplicate_and_changed_questions() {
+    let goal = goal();
+    let mut data = questions(
+        &goal,
+        json!({"files":{},"review_comments":[{"id":"r_ab","scope":"review","body":"Why?"}]}),
+    );
+    for kind in ["wrong range", "expired", "duplicate", "unknown", "changed"] {
+        let mut wrong = data.clone();
+        match kind {
+            "wrong range" => wrong["to"] = json!(goal.base()),
+            "expired" => wrong["round"] = json!("old"),
+            "duplicate" => wrong["answers"] = json!([data["answers"][0], data["answers"][0]]),
+            "unknown" => wrong["answers"][0]["key"] = json!("5"),
+            _ => {
+                let mut edited = opened(&goal);
+                edited["review_comments"][0]["body"] = json!("Edited");
+                fs::write(
+                    fs::read_to_string(goal.stub("crit-path")).unwrap().trim(),
+                    edited.to_string(),
+                )
+                .unwrap();
+            }
+        }
+        answer(&goal, &wrong);
+        let said = ends(review(&goal, FINISH), 10, "");
+        data["round"] = json!(
+            said.out
+                .lines()
+                .find_map(|l| l.strip_prefix("crit round "))
+                .unwrap()
+        );
+        assert!(!calls(&goal).contains(": comment "), "{kind}");
+    }
+    answer(&goal, &data);
+    fs::write(goal.stub("refuse"), "").unwrap();
+    assert!(ends(review(&goal, FINISH), 10, "").out.contains("Edited"));
+    assert_eq!(calls(&goal).matches(": comment ").count(), 1);
+}
+
+#[test]
+fn crit_answers_for_files_need_the_same_contents() {
+    use sha2::{Digest, Sha256};
+    let mut goal = goal();
+    let path = goal.path("plan");
+    fs::write(&path, "one").unwrap();
+    set(&mut goal, "PEFLEET_SHOW_FILES", path.to_str().unwrap());
+    set(&mut goal, "PEFLEET_SHOW_FROM", "");
+    set(&mut goal, "PEFLEET_SHOW_TO", "");
+    let mut data = questions(
+        &goal,
+        json!({"files":{},"review_comments":[{"id":"r_ab","scope":"review","body":"Why?"}]}),
+    );
+    data.as_object_mut().unwrap().remove("from");
+    data.as_object_mut().unwrap().remove("to");
+    data["files"] = json!([format!("{:x}", Sha256::digest(b"one"))]);
+    answer(&goal, &data);
+    fs::write(&path, "two").unwrap();
+    ends(review(&goal, FINISH), 10, "");
+    assert!(!calls(&goal).contains(": comment "));
+    fs::write(&path, "one").unwrap();
+    let again = ends(review(&goal, FINISH), 10, "");
+    data["round"] = json!(
+        again
+            .out
+            .lines()
+            .find_map(|l| l.strip_prefix("crit round "))
+            .unwrap()
+    );
+    answer(&goal, &data);
+    ends(review(&goal, FINISH), 0, "");
+}

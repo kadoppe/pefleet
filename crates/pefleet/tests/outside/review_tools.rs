@@ -1657,3 +1657,73 @@ fn moved_review_cannot_supply_the_commit_missing_from_a_verdict() {
         assert_eq!(s.status("a"), "done");
     });
 }
+
+#[test]
+fn crit_answers_move_with_rework_without_approving_the_gate() {
+    play_on_one_terminal(|s| {
+        with_crit(s);
+        let stub = &s.stage.stub;
+        write(
+            &stub.join("crit-config.json"),
+            &json!({"output":stub}).to_string(),
+        );
+        write(
+            &stub.join("crit-initial"),
+            &json!({"files":{"work.txt":{"comments":[
+            {"id":"c_abc","body":"Why?","start_line":1,"end_line":1,"side":"new"}]}},
+            "viewed_files":{"work.txt":{"viewed":true}}})
+            .to_string(),
+        );
+        script(
+            &stub.join("crit-person"),
+            r#"
+for i in {1..200}; do [ -s "$PEFLEET_SHOW_ADDRESS" ] && break; sleep .02; done
+cp "$REVIEW" "$STUB/opened"
+echo finish"#,
+        );
+        s.run("review a --wait");
+        let first: Value = serde_json::from_str(&read(&stub.join("opened"))).unwrap();
+        let out = fs::read_dir(s.home().join("reviews/a"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("out");
+        let feedback = read(&out);
+        assert!(!feedback.is_empty(), "{}", read(&out.with_file_name("err")));
+        let round = feedback
+            .lines()
+            .find_map(|l| l.strip_prefix("crit round "))
+            .expect(&feedback);
+        let from = first["cli_args"][0]
+            .as_str()
+            .unwrap()
+            .strip_prefix("range:")
+            .unwrap()
+            .split_once("..")
+            .unwrap()
+            .0;
+        write(&s.worktree("a").join("work.txt"), "changed");
+        s.git("-C ../repo.worktrees/a commit -qam fix");
+        write(
+            &s.home().join("goals/a/crit-answers.json"),
+            &json!({"version":1,"round":round,"from":from,"to":tip(s),
+            "answers":[{"key":"1","body":"Because."}]})
+            .to_string(),
+        );
+        s.run("review a --wait");
+        let seen: Value = serde_json::from_str(&read(&stub.join("opened"))).unwrap();
+        let question = &seen["review_comments"][0];
+        assert!(
+            question["body"]
+                .as_str()
+                .is_some_and(|s| s.contains("work.txt")),
+            "{seen}"
+        );
+        assert_eq!(question["replies"][0]["body"], "Because.");
+        assert!(seen["viewed_files"]["work.txt"].is_null());
+        assert_eq!(records(s).last().unwrap()["ended"]["how"], "nothing");
+        assert_eq!(s.status("a"), "gate");
+    });
+}

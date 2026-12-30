@@ -95,11 +95,15 @@ impl Git {
             from,
             to,
         ];
+        self.answer_within(&args, limit)
+    }
+
+    pub fn answer_within(&self, args: &[&str], limit: std::time::Duration) -> Option<Vec<u8>> {
         let args: Vec<_> = self
             .before
             .iter()
             .cloned()
-            .chain(args.map(OsString::from))
+            .chain(args.iter().map(OsString::from))
             .collect();
         let said = run::output_within(OsStr::new("git"), &args, &self.set, limit).ok()?;
         said.succeeded().then_some(said.out)

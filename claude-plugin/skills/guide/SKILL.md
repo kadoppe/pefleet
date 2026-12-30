@@ -38,6 +38,8 @@ Choose one row. Check its command or option in installed help and read only the 
 
 Give one next step, its benefit, a real cost and an observable check. Offer detail on request. For example, “The inbox puts your reviews together. You still read each diff. Check that the waiting review appears there.” On unsolicited offers, finish urgent work first, skip features already in use and never record a profile.
 
+If answered questions keep coming back in crit, check whether their GATES.md documents “Answers from the last review”. Explain how `review/crit` shows the worker's replies and why a later reply from the person sends the thread back. Approval stays with the person.
+
 ## If they want a change
 
 1. Show the exact change, affected queue, people and future work, what stays untouched and how to undo it. Follow the shared card rules above for each decision. Include the scope and rollback on the card. Wait for explicit approval. Interest in details grants nothing.

@@ -29,6 +29,70 @@ pub fn remember_review(world: &World, session: &str) -> Result<(), End> {
     save().map_err(|_| End::Broken("cannot remember the review session".into()))
 }
 
+/// Keep separate records for different review subjects, including concurrent parts.
+pub fn review_record(world: &World, key: &str) -> Option<Receipt> {
+    let root = world.state().ok()?.canonicalize().ok()?;
+    Receipt::private_dir(&root, "crit-round").ok()?;
+    let record = Receipt::open(
+        &root.join("crit-round"),
+        world.sandbox(),
+        key,
+        libc::LOCK_EX | libc::LOCK_NB,
+    )
+    .ok()?;
+    if record
+        .path
+        .symlink_metadata()
+        .is_ok_and(|m| m.len() > 4_000_000)
+    {
+        return None;
+    }
+    Some(record)
+}
+
+pub fn review_generation() -> Option<String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    fs::File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut bytes)
+        .ok()?;
+    Some(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewAnswers {
+    pub version: u32,
+    pub round: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub files: Option<Vec<String>>,
+    pub answers: Vec<ReviewAnswer>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewAnswer {
+    pub key: String,
+    pub body: String,
+}
+
+pub fn review_answers(world: &World) -> std::io::Result<ReviewAnswers> {
+    use std::io::{ErrorKind, Read};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let root = world.state().map_err(|_| ErrorKind::NotFound)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("crit-answers.json"))?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > 100_000 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(serde_json::from_reader(file.take(100_001))?)
+}
+
 /// An entry of `prs.json`, as far as anybody here reads it: a pull request of the goal when `github/pr` has looked. They are
 /// in the order in which they are stacked, the lowest first.
 ///

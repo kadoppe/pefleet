@@ -331,6 +331,16 @@ The comparison needs a new whole review from pefleet using the default base, wit
 - crit keeps comments that you have not finished, and shows them when you open a review of the same commits again.
 - After rework, `review/crit` carries your viewed marks into a new review of the goal. It keeps a mark only if the path, contents and mode on both sides of the diff are the same. The count is in the review's `err` file under `$PEFLEET_HOME/reviews/`. If crit has removed the last review or neither `sha256sum` nor `shasum` is available, the review opens without those marks. An existing review keeps its own marks.
 
+#### Answers from the last review
+
+When you ask a question in crit, the worker gets a key beside it and a JSON example at the end of the feedback. The worker can leave answers in `crit-answers.json` in the goal directory. [The worker rule](../examples/crit-answers.md) explains the format. No extra script is needed. Use only a local review that you trust. The worker can choose which comments to answer.
+
+On opening the next review, `review/crit` replies as **pefleet worker**. It leaves the thread open. When you finish, a thread that still ends with that exact answer requires no more work. Reply again to send it back. Other open comments still count. You still approve in pefleet.
+
+- Reopen the same review to keep the original threads. For a new tip descended from the old tip with the same default base, the extension copies only the questions with answers into a fresh review. It keeps the location when both sides of the file change still match. Otherwise look for the previous location in a general comment. The copies have their own replies from then on.
+- An existing destination keeps its own comments. A different base or part gets no copies. A review of files needs the same paths, contents and session. Old answer files expire on completion even at the same commit.
+- Look in the review's `err` file if a reply is missing. A changed question, an ambiguous match or an unavailable session can prevent delivery. The extension checks what crit saved. If it cannot verify an answer, the comment can come back as feedback. Check the thread before answering again. A saved reply says nothing about whether someone read it.
+
 #### With a story
 
 crit can show the same changes as a story: in chapters by subject, with a short introduction. [examples/crit-story.md](../examples/crit-story.md) is a rule that lets the worker write one before the goal comes to the gate. Add it to the [rules](PIPELINES.md#prompt-files-and-rules) of the last work step before the gate, and to those of the gate itself, for [errands](EXTENSIONS.md#watching-goals-that-wait). For `quick-trunk` and `full-trunk`:
