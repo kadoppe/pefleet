@@ -339,7 +339,7 @@ On opening the next review, `review/crit` replies as **pefleet worker**. It leav
 
 - Reopen the same review to keep the original threads. For a new tip descended from the old tip with the same default base, the extension copies only the questions with answers into a fresh review. It keeps the location when both sides of the file change still match. Otherwise look for the previous location in a general comment. The copies have their own replies from then on.
 - An existing destination keeps its own comments. A different base or part gets no copies. A review of files needs the same paths, contents and session. Old answer files expire on completion even at the same commit.
-- Look in the review's `err` file if a reply is missing. A changed question, an ambiguous match or an unavailable session can prevent delivery. The extension checks what crit saved. If it cannot verify an answer, the comment can come back as feedback. Check the thread before answering again. A saved reply says nothing about whether someone read it.
+- Look in the review's `err` file if a reply is missing. A changed question, an ambiguous match or an unavailable session can prevent delivery. The extension checks what crit saved. If it cannot verify an answer, the comment can come back as feedback. If Git or the record of a delivery is temporarily unavailable, the review can end without a result. Reopen it when both are available. A saved reply says nothing about whether someone read it.
 
 #### With a story
 

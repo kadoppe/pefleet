@@ -26,7 +26,7 @@ impl Revision {
         if !paths.is_empty() {
             return hashes(paths).as_ref() == Some(&self.files);
         }
-        !self.default_range || default_range(world, &self.from, &self.to)
+        !self.default_range || default_range(world, &self.from, &self.to) == Some(true)
     }
     fn accepts(&self, answers: &state::ReviewAnswers) -> bool {
         if self.files.is_empty() {
@@ -41,14 +41,13 @@ impl Revision {
     }
 }
 
-fn default_range(world: &World, from: &str, to: &str) -> bool {
+fn default_range(world: &World, from: &str, to: &str) -> Option<bool> {
     let (Ok(branch), Some(target)) = (world.branch(), world.target()) else {
-        return false;
+        return Some(false);
     };
     let tip = format!("refs/heads/{branch}");
     let base = format!("refs/heads/{}", target.to_string_lossy());
-    git(&["rev-parse", "--verify", &tip]).as_deref() == Some(to)
-        && git(&["merge-base", &base, to]).as_deref() == Some(from)
+    Some(git(&["rev-parse", "--verify", &tip])? == to && git(&["merge-base", &base, to])? == from)
 }
 
 fn hashes(paths: &[PathBuf]) -> Option<Vec<String>> {
@@ -95,13 +94,15 @@ struct Delivery {
     before: Value,
     body: String,
     confirmed: Option<Value>,
+    pending: bool,
 }
 
 impl Delivery {
     fn confirm(&mut self, roots: &[Value]) {
-        if self.confirmed.is_some() {
+        if !self.pending {
             return;
         }
+        self.pending = false;
         let Some(root) = unique(roots, |r| same_id(r, &self.before)) else {
             return;
         };
@@ -247,7 +248,7 @@ impl Review {
                 (path.to_str()? == p).then_some(path)
             })
             .collect::<Option<Vec<_>>>()?;
-        let default = files.is_empty() && default_range(world, from, to);
+        let default = files.is_empty() && default_range(world, from, to)?;
         let scope = json!([
             world.goal()?.to_str()?,
             world.step().unwrap_or_default().to_str()?,
@@ -274,6 +275,20 @@ impl Review {
         };
         let lock = state::review_record(world, &review.key)?;
         let mut record = lock.read::<Record>().ok()?.unwrap_or_default();
+        // Recover only a send interrupted before readback, before this review can add replies.
+        if let Some(pending) = record
+            .deliveries
+            .iter()
+            .find(|d| d.pending && d.revision == review.revision)
+        {
+            let session = pending.session.clone();
+            let roots = review.roots(&session, &review.revision)?;
+            for d in &mut record.deliveries {
+                if d.session == session && d.revision == review.revision {
+                    d.confirm(&roots)
+                }
+            }
+        }
         record.active = review.generation.clone();
         lock.save(&record).ok()?;
         match state::review_answers(world) {
@@ -473,17 +488,17 @@ impl Review {
             return None;
         }
         let (lock, mut record) = self.locked(world)?;
-        let read = |record: &mut Record| {
-            let roots = self.roots(session, &self.revision)?;
-            for d in &mut record.deliveries {
-                if d.session == session && d.revision == self.revision {
-                    d.confirm(&roots)
-                }
-            }
-            Some(roots)
-        };
         let flat = open_comments(session)?;
-        let roots = read(&mut record)?;
+        let roots = self.roots(session, &self.revision)?;
+        let mut matched = vec![];
+        for f in &flat {
+            if stopped.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(root) = corresponding(&roots, &flat, f) {
+                matched.push(root);
+            }
+        }
         let mut batch = vec![];
         for (before, body) in replies {
             if record
@@ -493,11 +508,7 @@ impl Review {
             {
                 continue;
             }
-            if unique(&roots, |r| same_id(r, &before)) != Some(&before)
-                || !flat
-                    .iter()
-                    .any(|f| corresponding(&roots, &flat, f) == Some(&before))
-            {
+            if !matched.contains(&&before) {
                 tell("A question changed before its answer could be sent.");
                 continue;
             }
@@ -512,6 +523,7 @@ impl Review {
                 before,
                 body,
                 confirmed: None,
+                pending: true,
             });
         }
         lock.save(&record).ok()?;
@@ -538,7 +550,10 @@ impl Review {
         if !result.is_ok_and(|r| r.succeeded() && r.has_read_all) {
             tell("crit did not acknowledge the answers. Checking the actual replies.");
         }
-        read(&mut record)?;
+        let roots = self.roots(session, &self.revision)?;
+        for d in record.deliveries.iter_mut().rev().take(batch.len()) {
+            d.confirm(&roots);
+        }
         lock.save(&record).ok()?;
         record
             .deliveries
@@ -554,14 +569,16 @@ impl Review {
         let roots = self.roots(session, &self.revision);
         let usable =
             roots.is_some() && !flat.is_empty() && self.revision.current(world, &self.paths);
-        let roots = roots.unwrap_or_default();
-        if usable {
-            for d in &mut record.deliveries {
-                if d.session == session && d.revision == self.revision {
-                    d.confirm(&roots)
-                }
-            }
+        if !usable
+            && !flat.is_empty()
+            && record
+                .deliveries
+                .iter()
+                .any(|d| d.revision == self.revision)
+        {
+            return None;
         }
+        let roots = roots.unwrap_or_default();
         let mut questions = BTreeMap::new();
         let mut lines = vec![];
         let mut kept = vec![];

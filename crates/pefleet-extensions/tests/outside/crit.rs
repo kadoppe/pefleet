@@ -762,3 +762,58 @@ fn crit_answers_for_files_need_the_same_contents() {
     answer(&goal, &data);
     ends(review(&goal, FINISH), 0, "");
 }
+
+#[test]
+fn crit_answers_do_not_claim_a_persons_reply_after_a_failed_send() {
+    let goal = goal();
+    let data = questions(
+        &goal,
+        json!({"files":{},"review_comments":[{"id":"r_a","scope":"review","body":"Why?"}]}),
+    );
+    answer(&goal, &data);
+    fs::write(goal.stub("refuse"), "").unwrap();
+    let later=FINISH.replace("echo finish",r#"jq '.review_comments[0].replies = [{id:"rp_ff",author:"pefleet worker",body:"Yes.\nMore here."}]' "$REVIEW" > "$REVIEW.tmp"
+mv "$REVIEW.tmp" "$REVIEW"
+echo finish"#);
+    let said = ends(review(&goal, &later), 10, "");
+    assert!(said.out.contains("Reply: Yes."));
+}
+
+#[test]
+fn crit_answers_do_not_send_back_a_superseded_review() {
+    let goal = goal();
+    let data = questions(
+        &goal,
+        json!({"files":{},"review_comments":[{"id":"r_a","scope":"review","body":"Why?"}]}),
+    );
+    answer(&goal, &data);
+    let later = FINISH.replace(
+        "echo finish",
+        r#"for record in "$PEFLEET_GOAL_STATE"/crit-round/*.json; do
+jq '.active="another"' "$record" > "$record.tmp"
+mv "$record.tmp" "$record"
+done
+echo finish"#,
+    );
+    no_result(review(&goal, &later), "cannot verify");
+}
+
+#[test]
+fn crit_answers_preserve_receipts_when_git_stops_answering() {
+    let goal = goal();
+    let data = questions(
+        &goal,
+        json!({"files":{},"review_comments":[{"id":"r_a","scope":"review","body":"Why?"}]}),
+    );
+    answer(&goal, &data);
+    let later = FINISH.replace(
+        "echo finish",
+        r#"printf '#!/bin/bash\nexit 1\n' > "$STUB/../crit/git"
+chmod +x "$STUB/../crit/git"
+echo finish"#,
+    );
+    no_result(review(&goal, &later), "cannot verify");
+    fs::remove_file(goal.path("crit/git")).unwrap();
+    ends(review(&goal, FINISH), 0, "");
+    assert_eq!(calls(&goal).matches(": comment ").count(), 1);
+}

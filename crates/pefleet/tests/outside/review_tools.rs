@@ -1662,6 +1662,9 @@ fn moved_review_cannot_supply_the_commit_missing_from_a_verdict() {
 fn crit_answers_move_with_rework_without_approving_the_gate() {
     play_on_one_terminal(|s| {
         with_crit(s);
+        write(&s.worktree("a").join("stable"), "same");
+        s.git("-C ../repo.worktrees/a add stable");
+        s.git("-C ../repo.worktrees/a commit -qm stable");
         let stub = &s.stage.stub;
         write(
             &stub.join("crit-config.json"),
@@ -1670,8 +1673,9 @@ fn crit_answers_move_with_rework_without_approving_the_gate() {
         write(
             &stub.join("crit-initial"),
             &json!({"files":{"work.txt":{"comments":[
-            {"id":"c_abc","body":"Why?","start_line":1,"end_line":1,"side":"new"}]}},
-            "viewed_files":{"work.txt":{"viewed":true}}})
+            {"id":"c_abc","body":"Why?","start_line":1,"end_line":1,"side":"new"}]},
+            "stable":{"comments":[{"id":"c_def","body":"Why here?","start_line":1,"end_line":1}]}},
+            "viewed_files":{"work.txt":{"viewed":true},"stable":{"viewed":true}}})
             .to_string(),
         );
         script(
@@ -1683,12 +1687,12 @@ echo finish"#,
         );
         s.run("review a --wait");
         let first: Value = serde_json::from_str(&read(&stub.join("opened"))).unwrap();
+        let source = read(&stub.join("crit-path"));
         let out = fs::read_dir(s.home().join("reviews/a"))
             .unwrap()
-            .next()
+            .map(|entry| entry.unwrap().path())
+            .find(|dir| dir.is_dir())
             .unwrap()
-            .unwrap()
-            .path()
             .join("out");
         let feedback = read(&out);
         assert!(!feedback.is_empty(), "{}", read(&out.with_file_name("err")));
@@ -1709,7 +1713,7 @@ echo finish"#,
         write(
             &s.home().join("goals/a/crit-answers.json"),
             &json!({"version":1,"round":round,"from":from,"to":tip(s),
-            "answers":[{"key":"1","body":"Because."}]})
+            "answers":[{"key":"1","body":"Because."},{"key":"2","body":"Here."}]})
             .to_string(),
         );
         s.run("review a --wait");
@@ -1723,6 +1727,14 @@ echo finish"#,
         );
         assert_eq!(question["replies"][0]["body"], "Because.");
         assert!(seen["viewed_files"]["work.txt"].is_null());
+        assert_eq!(seen["viewed_files"]["stable"]["viewed"], true);
+        let unchanged = &seen["files"]["stable"]["comments"][0];
+        assert_eq!(unchanged["id"], "c_def");
+        assert_eq!(unchanged["replies"][0]["body"], "Here.");
+        assert_eq!(
+            serde_json::from_str::<Value>(&read(source.trim().as_ref())).unwrap(),
+            first
+        );
         assert_eq!(records(s).last().unwrap()["ended"]["how"], "nothing");
         assert_eq!(s.status("a"), "gate");
     });

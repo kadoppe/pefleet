@@ -30,6 +30,12 @@ pub fn remember_review(world: &World, session: &str) -> Result<(), End> {
 }
 
 /// Keep separate records for different review subjects, including concurrent parts.
+pub fn has_review_records(world: &World) -> bool {
+    world
+        .state()
+        .is_ok_and(|dir| dir.join("crit-round").exists())
+}
+
 pub fn review_record(world: &World, key: &str) -> Option<Receipt> {
     let root = world.state().ok()?.canonicalize().ok()?;
     Receipt::private_dir(&root, "crit-round").ok()?;

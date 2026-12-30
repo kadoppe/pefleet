@@ -57,6 +57,12 @@ pub fn run(world: &World) -> Result<Answer, End> {
         return Err(End::Broken(why.into()));
     }
     let mut review = answers::Review::begin(world, &config, &from, &to, &files);
+    let uncertain = || {
+        End::Broken("cannot verify the current crit review and its answers. Reopen the review when the state and Git are available.".into())
+    };
+    if review.is_none() && state::has_review_records(world) {
+        return Err(uncertain());
+    }
     if review.is_none() {
         tell("Cannot keep a record of crit answers for this review.")
     }
@@ -138,7 +144,8 @@ pub fn run(world: &World) -> Result<Answer, End> {
     match &*approved(&said) {
         "true" => {
             if let Some(r) = &review {
-                r.finish(world, session_in(&said).unwrap_or_default(), &[]);
+                r.finish(world, session_in(&said).unwrap_or_default(), &[])
+                    .ok_or_else(uncertain)?;
             }
             remember();
             return Ok(Answer::Fine);
@@ -182,13 +189,11 @@ pub fn run(world: &World) -> Result<Answer, End> {
         let why = "There is no open comment in crit, and no approval either.";
         return Err(End::Broken(why.into()));
     }
+    let comments = match review {
+        Some(r) => r.finish(world, session, &parsed).ok_or_else(uncertain)?,
+        None => formatted(&parsed, &to),
+    };
     remember();
-    let comments = review
-        .and_then(|r| r.finish(world, session, &parsed))
-        .unwrap_or_else(|| {
-            tell("Could not record crit answers. Forwarding all comments.");
-            formatted(&parsed, &to)
-        });
     if comments.is_empty() {
         return Ok(Answer::Fine);
     }
