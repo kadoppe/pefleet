@@ -136,7 +136,7 @@ check_draft() {
   draft_id=$found
 }
 check_ci() {
-  packaging/wait-for-ci.sh "$base" "${CI_RUN:?}" "${CI_ATTEMPT:?}"
+  BASE="$base" COMMIT="$commit" VERSION="$version" packaging/mac-proof.sh land "${MAC_RECEIPT:?}"
 }
 
 # What GitHub says about a step can get lost, so what counts is where main is afterwards. This also looks after a release
