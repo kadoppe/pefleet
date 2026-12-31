@@ -45,7 +45,12 @@ judge() {
     bad: [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | {id, name, conclusion, steps}]}') || return 2
   names=$(jq -r '[.bad[].name] | join("; ")' <<< "$jobs") || return 2
   if jq -e '.complete and (.skipped|not) and .total_count <= 100 and (.bad | length > 0 and
-      all(.conclusion == "failure" and (.steps|type == "array" and length > 0)))' <<< "$jobs" >/dev/null; then
+      all(.conclusion == "failure" and (.steps | type == "array" and
+        any(.conclusion == "failure") and
+        all(.[] | select(.conclusion != "success" and .conclusion != "skipped");
+          .conclusion == "failure" and (.name == "Test the workspace" or
+            .name == "Build the release executables" or .name == "Test the release build" or
+            .name == "Update from it")))))' <<< "$jobs" >/dev/null; then
     confirmed=true
     return 1
   fi

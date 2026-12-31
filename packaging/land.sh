@@ -16,8 +16,8 @@ cd "$(dirname "$0")/.."
 . packaging/github.sh
 pause="${LAND_PAUSE:-5}"
 again="Open this run and click on \"Re-run failed jobs\", and not on \"Re-run all jobs\"."
-# Once main has the version, the draft is complete, so a person can always finish it
-by_hand="If that does not help, publish the draft yourself: gh release edit $tag --draft=false --latest"
+# A maintainer must check the draft again before manually publishing it.
+by_hand="If that does not help, check CI, the target and every uploaded file first. Only then publish: gh release edit $tag --draft=false --latest"
 hint="$again"
 
 # bash forgets "set -e" in a function that is part of a condition, and in $(...). So each question to GitHub that is in
@@ -113,6 +113,32 @@ if ! has published && ! { in_main "$where" && has draft; }; then
   in_main "$where" || check_workflows
 fi
 
+# An interrupted upload, or an edit after landing, can leave a draft for
+# the right tag with the wrong assets. Never edit a release by tag alone.
+expected=$(
+  cd "$dist" || exit 1
+  shasum -a 256 ./*.tar.gz ./*.deb SHA256SUMS |
+    jq -Rn '[inputs | capture("^(?<sum>[0-9a-f]{64})  (?:[.]/)?(?<name>.+)$") |
+      {name,digest:("sha256:" + .sum)}] | sort_by(.name)'
+)
+draft_id=""
+check_draft() {
+  local found
+  found=$(ask "$repository/releases?per_page=100" |
+    jq -er --arg tag "$tag" --arg commit "$commit" --argjson expected "$expected" '
+      [.[] | select(.tag_name == $tag)] | select(length == 1) | .[0] |
+      select(.draft and .target_commitish == $commit and
+        all(.assets[]; .state == "uploaded") and
+        ([.assets[] | {name,digest}] | sort_by(.name)) == $expected) | .id') ||
+    stop "Check the target and uploaded files of the draft of $tag. It does not match the tested release."
+  [[ "$found" =~ ^[1-9][0-9]*$ ]] && [ "${draft_id:-$found}" = "$found" ] ||
+    stop "The draft of $tag has changed."
+  draft_id=$found
+}
+check_ci() {
+  packaging/wait-for-ci.sh "$base" "${CI_RUN:?}" "${CI_ATTEMPT:?}"
+}
+
 # What GitHub says about a step can get lost, so what counts is where main is afterwards. This also looks after a release
 # that a person has published before it was in main.
 try=0
@@ -121,6 +147,8 @@ while where=$(compare) || exit 1; ! in_main "$where"; do
   try=$((try + 1))
   [ "$try" -le 3 ] || stop "The release of $version could not be brought into main. $again" "$(cat "$tmp/said")"
   [ "$try" -eq 1 ] || sleep "$pause"
+  if ! has published; then check_draft; fi
+  check_ci
   authenticated push --force-with-lease="refs/heads/main:$base" "$remote" "$commit:refs/heads/main" \
     > /dev/null 2> "$tmp/said" || cat "$tmp/said" >&2
 done
@@ -130,9 +158,11 @@ hint="main has the version $version, but maybe it is not published yet. $again $
 for try in 1 2 3; do
   ! has published || break
   [ "$try" -eq 1 ] || sleep "$pause"
+  check_ci
+  check_draft
   check_tag
   [ "$(ask "$repository/commits/main" --jq .sha)" = "$commit" ] || stop "main has changed. Check the draft by hand."
-  gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest >&2 || true
+  gh api "$repository/releases/$draft_id" --method PATCH -F draft=false -f make_latest=true >/dev/null || true
 done
 has published || stop "main has the version $version, but it is not published. $again $by_hand"
 

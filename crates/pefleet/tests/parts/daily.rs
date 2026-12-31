@@ -130,14 +130,20 @@ case "$call" in
     notes=$(cat "$2"); shift 2
     ls "$@" > /dev/null
     files=$(for file in "$@"; do echo "${file##*/}"; done | jq -R . | jq -s .)
-    change --arg tag "$tag" --arg target "$target" --arg notes "$notes" --argjson files "$files" \
-      '. + [{id: (map(.id) | max + 1), tag_name: $tag, draft: true, published_at: null, target_commitish:$target, $target, $notes, $files}]' ;;
-  "release edit "*" --repo ada/tool --draft=false --latest")
-    answer=""
-    may_release "$(jq -r --arg tag "$3" '.[] | select(.tag_name == $tag) | .target' "$STUB/releases.json")"
-    change --arg tag "$3" 'map(if .tag_name == $tag then .draft = false | .published_at = (now | todate) else . end)'
-    target=$(jq -r --arg tag "$3" '.[] | select(.tag_name == $tag) | .target' "$STUB/releases.json")
-    g rev-parse -q --verify "refs/tags/$3" > /dev/null || g update-ref "refs/tags/$3" "$target" ;;
+    assets=$(for file in "$@"; do
+      sum=$(shasum -a 256 "$file")
+      jq -n --arg name "${file##*/}" --arg digest "sha256:${sum%% *}" '{$name,$digest,state:"uploaded"}'
+    done | jq -s .)
+    change --arg tag "$tag" --arg target "$target" --arg notes "$notes" --argjson files "$files" --argjson assets "$assets" \
+      '. + [{id: (map(.id) | max + 1), tag_name: $tag, draft: true, published_at: null, target_commitish:$target, $assets, $target, $notes, $files}]' ;;
+  "PATCH releases/"*" draft=false make_latest=true")
+    answer="{}"
+    id=${path#releases/}
+    tag=$(jq -r --argjson id "$id" '.[]|select(.id==$id)|.tag_name' "$STUB/releases.json")
+    target=$(jq -r --argjson id "$id" '.[]|select(.id==$id)|.target' "$STUB/releases.json")
+    may_release "$target"
+    change --argjson id "$id" 'map(if .id == $id then .draft = false | .published_at = (now | todate) else . end)'
+    g rev-parse -q --verify "refs/tags/$tag" > /dev/null || g update-ref "refs/tags/$tag" "$target" ;;
   *) echo "fake gh: $call" >&2; exit 2 ;;
 esac
 [ "$how" != lose ] || { echo "error connecting to github.invalid" >&2; exit 1; }
@@ -216,7 +222,7 @@ PATH="${PATH#*:}" exec git "$@"
         let scene = Scene { dir, base };
         scene.json("releases", json!([release(1, "v0.1.0", 72)]));
         scene.json("statuses", json!([]));
-        scene.json("runs", json!([[]]));
+        scene.json("runs", json!([[green(1)]]));
         scene.json("jobs", json!({}));
         scene.json("daily", json!([]));
         let names = [
@@ -256,6 +262,8 @@ PATH="${PATH#*:}" exec git "$@"
             .env("TMPDIR", &*self.dir)
             .env("STUB", &*self.dir)
             .env("BASE", &self.base)
+            .env("CI_RUN", "5")
+            .env("CI_ATTEMPT", "1")
             .env("GH_HOST", "github.invalid")
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GH_TOKEN", "none")
@@ -568,7 +576,7 @@ fn job(id: u32, conclusion: &str, steps: usize, says: &[(&str, &str)]) -> Value 
         .map(|(level, message)| json!({"annotation_level": level, "message": message}))
         .collect();
     json!({"id": id, "name": format!("Job {id} (macos, x)"), "conclusion": conclusion,
-        "steps": vec![json!({}); steps], "annotations": annotations})
+        "steps": vec![json!({"name":"Test the workspace","conclusion":conclusion}); steps], "annotations": annotations})
 }
 
 const BUSY: (&str, &str) = (
@@ -690,6 +698,8 @@ fn only_a_confirmed_failure_gets_a_retry_even_when_machine_retries_are_off() {
     for jobs in [
         json!([waited(1)]),
         json!([failed(1), waited(2)]),
+        json!([{"name":"checkout","conclusion":"failure","steps":[{"name":"Checkout","conclusion":"failure"}]}]),
+        json!([{"name":"unknown","conclusion":"failure","steps":[{}]}]),
         json!([]),
         json!([job(1, "cancelled", 1, &[])]),
     ] {
@@ -1103,7 +1113,7 @@ fn a_version_lands_and_is_published() {
         .iter()
         .map(|step| step.split(' ').take(2).collect::<Vec<_>>().join(" "))
         .collect();
-    assert_eq!(steps, ["release create", "LEASE main", "release edit"]);
+    assert_eq!(steps, ["release create", "LEASE main", "PATCH releases/2"]);
 
     // Once more changes nothing
     let said = here.land(&commit);
@@ -1169,7 +1179,7 @@ fn other_workflows_in_main_end_the_release_before_it_lands() {
 fn a_complete_draft_is_kept() {
     let here = Scene::new(ADDED);
     let commit = here.prepared();
-    here.trouble(&["release edit\trefuse"; 3]);
+    here.trouble(&["PATCH releases/2\trefuse"; 3]);
     here.stops(
         &here.land(&commit),
         "gh release edit v0.2.0 --draft=false --latest",
@@ -1214,7 +1224,7 @@ fn a_hold_that_was_set_during_the_build_stops_the_landing_but_not_the_publishing
         "RELEASE_HOLD is set: wait",
     );
     assert!(here.changes().is_empty());
-    here.trouble(&["release edit\trefuse"; 3]);
+    here.trouble(&["PATCH releases/2\trefuse"; 3]);
     here.stops(&here.land(&commit), "it is not published");
     assert_eq!(here.run("land.sh", &words, &hold).code, 0);
     here.is_out(&commit);
@@ -1259,18 +1269,18 @@ fn a_landing_that_was_interrupted_is_finished_by_the_next_run() {
             &["LEASE main\tlose", "GET compare\trefuse"],
             "GitHub has not answered",
         ),
-        (&["release edit\trefuse"], ""),
-        (&["release edit\tlose"], ""),
+        (&["PATCH releases/2\trefuse"], ""),
+        (&["PATCH releases/2\tlose"], ""),
         (
-            &["release edit\trefuse"; 3],
+            &["PATCH releases/2\trefuse"; 3],
             "main has the version 0.2.0, but it is not published",
         ),
         (
-            &["release edit\tlose", "GET releases\trefuse"],
+            &["PATCH releases/2\tlose", "GET releases\trefuse"],
             "maybe it is not published yet",
         ),
         (
-            &["release edit\tlose", "GET git\trefuse"],
+            &["PATCH releases/2\tlose", "GET git\trefuse"],
             "GitHub has not answered",
         ),
     ] {
@@ -1575,5 +1585,38 @@ fn rehearsal_and_publication_both_need_the_two_verifications() {
     assert_eq!(here.github(&["branch", "--list", "release/next"]), "");
     assert_eq!(here.github(&["rev-parse", "main"]), here.base);
     assert_eq!(here.releases().len(), 1);
+    assert_eq!(here.github(&["tag"]), "");
+}
+
+#[test]
+fn an_interrupted_upload_or_a_changed_draft_never_publishes() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.trouble(&["PATCH releases/2\trefuse"; 3]);
+    assert_ne!(here.land(&commit).code, 0);
+    let original = here.releases();
+    for field in ["assets", "target_commitish"] {
+        let mut releases = original.clone();
+        releases[1][field] = if field == "assets" {
+            json!([])
+        } else {
+            json!(here.base)
+        };
+        here.json("releases", json!(releases));
+        assert_ne!(here.land(&commit).code, 0, "{field}");
+        assert!(here.changes().is_empty());
+        assert_eq!(here.github(&["tag"]), "");
+    }
+}
+
+#[test]
+fn an_attempt_started_during_upload_blocks_landing() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.json("runs", json!([[green(1)]]));
+    here.json("newer", json!([[runs(2)]]));
+    here.trouble(&["release create\tcp \"$STUB/newer.json\" \"$STUB/runs.json\""]);
+    assert_ne!(here.land(&commit).code, 0);
+    assert_eq!(here.github(&["rev-parse", "main"]), here.base);
     assert_eq!(here.github(&["tag"]), "");
 }
