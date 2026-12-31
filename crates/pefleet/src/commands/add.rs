@@ -19,7 +19,7 @@ use crate::options::{
 use crate::settings::Settings;
 use crate::{files, issues, launch};
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-kind KIND] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again [--after-plan]]] [--pr URL] [--fits REASON]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-kind KIND] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--purpose TEXT] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again [--after-plan]]] [--pr URL] [--fits REASON]";
 
 /// What a person has typed behind `add`
 pub(super) struct NewGoal {
@@ -46,6 +46,7 @@ pub(super) fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, F
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
     let (mut branch, mut agent_args, mut theme) = ("", "", "");
+    let mut purpose = None;
     let mut agent_kind = None;
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
@@ -67,6 +68,12 @@ pub(super) fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, F
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
             "--review-of" => &mut review_of,
+            "--purpose" => {
+                let summary = options.value_of(option)?;
+                pefleet_kernel::cards::check_purpose(summary)?;
+                purpose = Some(summary);
+                continue;
+            }
             "--theme" => &mut theme,
             "--agent-kind" => {
                 agent_kind = Some(options.value_of(option)?);
@@ -181,6 +188,9 @@ pub(super) fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, F
             return told("--review-of needs a single HTTPS URL");
         }
         set("review_of", json!(review_of));
+    }
+    if let Some(summary) = purpose {
+        set("purpose", json!(summary));
     }
     set("prompt", json!(prompt));
     set("cwd", json!(settings.goal_dir(cwd)?.to_string_lossy()));

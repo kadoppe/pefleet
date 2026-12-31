@@ -47,8 +47,7 @@ impl Scene {
     }
 
     fn card(&self, title: &str) {
-        let card =
-            json!({"title": title, "about": "A", "decide": "D", "recommend": "R", "unsure": "U"});
+        let card = json!({"title": title, "about": "A", "decide": "D", "recommend": "R", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "U"});
         write(&self.dir("card.json"), &card.to_string());
     }
 
@@ -740,8 +739,8 @@ fn a_statement_goes_when_its_goal_has_moved_on() {
 #[test]
 fn options_are_not_for_a_gate() {
     let scene = Scene::new();
-    let card = json!({"title": "T", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
-        "options": ["Old", "New"]});
+    let card = json!({"title": "T", "about": "A", "decide": "D", "recommend": "R", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "U",
+        "pick":1,"options": ["Old", "New"]});
     write(&scene.dir("card.json"), &card.to_string());
     let refused = scene.run("web", &ABOUT_GOAL);
     assert!(refused.err.contains("leave out options"), "{}", refused.err);

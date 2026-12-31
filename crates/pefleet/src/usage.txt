@@ -17,6 +17,7 @@ Usage: pefleet <command> [arguments]
                              --review-of URL     show earlier local reviews of this pull request
                              --agent-kind KIND   the agent, such as codex. Only Herdr and Rex run another one
                              --ask-person        no gate opens without a person, whatever its conditions say
+                             --purpose TEXT      safe goal summary for inbox cards, one or two lines
                              --theme NAME        what it is about. Goals of a theme in focus go first
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                              --from URL          the goal is about this issue. Refused if the issue was taken before,
@@ -127,6 +128,8 @@ Usage: pefleet <command> [arguments]
                            "title: ...", or is - for the standard input. --commit is the one that you have read, and
                            is required if the goal has a branch. --from says where to answer. Before asking for a
                            human decision, the worker uses --park with the token of its current request
+                           New decisions require purpose (unless supplied at add), progress, obstacle, waits,
+                           reason and pick for options. Use wait_only with until for a park without a vote.
   card --until VALUE <name> | --until VALUE --goal ID
                            update the wait on an unanswered question or park card
   card --keep --goal ID --from-answer REF [--say TEXT] [--until VALUE]

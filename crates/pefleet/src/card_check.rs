@@ -40,6 +40,7 @@ fn ask(settings: &Settings, path: &Path, text: &Text) -> Result<Checked, Failure
     // Key by key, because a checker can rely on all of them, and what is no text stays out.
     let question = json!({"card": {
         "title": text.title, "about": text.about, "decide": text.decide, "recommend": text.recommend,
+        "purpose":text.purpose,"progress":text.progress,"obstacle":text.obstacle,"waits":text.waits,"reason":text.reason,
         "unsure": text.unsure, "blocks": text.blocks, "more": text.more, "options": text.options,
     }});
     let limit = settings.extension_limit;

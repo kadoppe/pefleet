@@ -804,7 +804,7 @@ fn verification_groups_manual_steps_on_one_park_card() {
             "about": "The test pages are ready.",
             "decide": format!("{first}\n{second}"),
             "recommend": "Use the two open windows.",
-            "unsure": "Search results still need checking.",
+            "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "Search results still need checking.",
         });
         write(&s.dir().join("card.json"), &card.to_string());
         s.run(&format!(

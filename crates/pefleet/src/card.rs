@@ -269,17 +269,33 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         .map(|v| v.as_str().ok_or("until must be a single line"))
         .transpose()
         .map_err(String::from)?;
-    let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
     if let Some(token) = wish.no_pr {
-        return propose_no_pr(engine, name, token, wish.commit, &text);
+        return propose_no_pr(engine, name, token, wish.commit, written);
     }
-    let about = match wish.goal {
-        Some(goal) => about_goal(engine, goal, wish.commit, wish.park)?,
-        None => About::default(),
+    // Read the safe default from the same snapshot as the stop. Diagnose missing
+    // fields before asking git for a commit or inspecting any artifacts.
+    let snapshot = wish.goal.map(|_| engine.store.read()).transpose()?;
+    let goal = snapshot.as_ref().and_then(|q| q.goal(name));
+    let text = if wish.to.is_some() {
+        Text::read(&written, false)
+    } else {
+        Text::author(
+            written,
+            wish.goal.is_some(),
+            goal.and_then(|g| g.text("purpose")),
+        )
+    }
+    .map_err(Failure::Lines)?;
+    if text.wait_only == Some(true)
+        && (goal.is_none() || until.is_none() || wish.login_page.is_some())
+    {
+        return told("wait_only needs a park with an external until condition and no login");
+    }
+    let about = match (wish.goal, goal) {
+        (Some(id), None) => return told(format!("no such goal: {id}")),
+        (_, Some(goal)) => about_goal(engine, goal, wish.commit, wish.park, &text)?,
+        _ => About::default(),
     };
-    if let Some(stop) = &about.stop {
-        text.may_stand_at(stop)?;
-    }
     if let Some(goal) = wish.with {
         need_open_goal(engine, goal)?;
     }
@@ -352,6 +368,18 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     };
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
+    if let Some(id) = wish.goal {
+        let current = queue
+            .as_ref()
+            .and_then(|q| q.goal(id))
+            .ok_or_else(|| format!("{id} is no longer available"))?;
+        if goal.is_none_or(|before| {
+            current.get("purpose") != before.get("purpose")
+                || current.get("wait_id") != before.get("wait_id")
+        }) {
+            return told("The goal changed while writing its card. Check its purpose again.");
+        }
+    }
     if let Some(token) = wish.park {
         let current = queue.as_ref().and_then(|q| q.goal(name));
         if current.and_then(|goal| Stop::for_park(goal, token)) != card.stop {
@@ -719,7 +747,13 @@ fn asked_goal<'a>(queue: &'a Queue, id: &str) -> Result<&'a Goal, Failure> {
 }
 
 /// Stage a proposal in the queue so a later edit of a card cannot change it.
-fn propose_no_pr(engine: &Engine, id: &str, token: &str, read: Option<&str>, text: &Text) -> Done {
+fn propose_no_pr(
+    engine: &Engine,
+    id: &str,
+    token: &str,
+    read: Option<&str>,
+    written: Value,
+) -> Done {
     let queue = engine.store.read()?;
     let goal = queue.goal(id).ok_or("No such goal".to_string())?;
     if !matches!(goal.status(), Status::Running { .. })
@@ -731,11 +765,12 @@ fn propose_no_pr(engine: &Engine, id: &str, token: &str, read: Option<&str>, tex
     let plan = goal
         .no_pr_plan(&engine.settings.kernel)
         .ok_or("This step cannot finish without a PR.".to_string())?;
+    let text = Text::author(written, true, goal.text("purpose")).map_err(Failure::Lines)?;
     if !text.valid_for_no_pr() {
         return told("Use a yes or no card with one HTTPS result link per line in more.");
     }
     if !engine.settings.card_check().is_empty()
-        && let Some(why) = unchecked(engine, text)?
+        && let Some(why) = unchecked(engine, &text)?
     {
         return told(why);
     }
@@ -1103,6 +1138,26 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         "card": {"title": text.title, "about": text.about, "decide": text.decide,
             "recommend": text.recommend, "unsure": text.unsure, "options": text.options, "yes": text.yes},
     });
+    if text.purpose.is_some() {
+        let fields = json!(text);
+        for key in [
+            "purpose",
+            "progress",
+            "obstacle",
+            "waits",
+            "reason",
+            "pick",
+            "wait_only",
+            "more",
+        ] {
+            if let Some(value) = fields.get(key) {
+                shown["card"][key] = value.clone();
+            }
+        }
+        if let Some(condition) = card.until() {
+            shown["card"]["until"] = condition.into();
+        }
+    }
     if fit == Some(Fit::Now)
         && let Some(reference) = crate::cards::answer_ref(&card, &engine.settings)
     {
@@ -1379,14 +1434,12 @@ struct About {
 
 fn about_goal(
     engine: &Engine,
-    id: &str,
+    goal: &Goal,
     read: Option<&str>,
     park: Option<&str>,
+    message: &Text,
 ) -> Result<About, Failure> {
-    let queue = engine.store.read()?;
-    let Some(goal) = queue.goal(id) else {
-        return told(format!("no such goal: {id}"));
-    };
+    let id = goal.id();
     let stop = match park {
         Some(token) => Stop::for_park(goal, token)
             .ok_or_else(|| format!("{id} is no longer running this request"))?,
@@ -1400,6 +1453,7 @@ fn about_goal(
             stop
         }
     };
+    message.may_stand_at(&stop)?;
     let some = |text: String| Some(text).filter(|text| !text.is_empty());
     Ok(About {
         park_identity: (stop.why == "park" && stop.request.is_none()).then(|| goal.park_identity()),

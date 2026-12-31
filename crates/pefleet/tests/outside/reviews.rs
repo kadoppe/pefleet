@@ -552,7 +552,7 @@ fn recheck_merged_card_only_proposes_closure() {
         s.set("PEFLEET_WATCH_SECS", "0");
         newest(s, &"c".repeat(40));
         let path = s.dir().join("card.json");
-        write(&path,&json!({"title":"Merge?","about":"PR","decide":"Merge?","recommend":"Yes","unsure":"CI","until":format!("obsolete-if pr {URL} merged")}).to_string());
+        write(&path,&json!({"title":"Merge?","about":"PR","decide":"Merge?","recommend":"Yes","purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure":"CI","until":format!("obsolete-if pr {URL} merged")}).to_string());
         s.run("card release card.json");
         s.run("tick");
         assert!(s.run("inbox").contains("Merge?"));

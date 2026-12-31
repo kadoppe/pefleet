@@ -38,7 +38,7 @@ fn inbox_evidence_stays_with_the_question_through_both_verdicts() {
                 "more": [source],
                 "decide": "Yes waits for approval at land. No returns to impl with feedback. Waiting blocks progress at look.",
                 "recommend": "Approve. Both views put the source beside the finding.",
-                "unsure": "CI has not been checked."
+                "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "CI has not been checked."
             });
             write(&s.dir().join("layout.json"), &card.to_string());
             s.run(&format!(
@@ -430,7 +430,7 @@ fn at_a_gate_for_questions_the_worker_gets_the_answer_with_what_it_has_asked() {
         s.run("tick");
         let ask = |s: &Scene, decide: &str| {
             let card = json!({"title": "Which format?", "about": "A", "decide": decide, "recommend": "1: the new\n2: no",
-                "unsure": "U"});
+                "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "U"});
             write(&s.dir().join("card.json"), &card.to_string());
             let tip = s.tip("pefleet/search");
             s.run(&format!(

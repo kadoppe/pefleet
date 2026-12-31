@@ -2652,6 +2652,10 @@ gates. It does not do the following.
 
 A failed page needs a person's attention, so it cannot defer the park. A worker opts in with one safe page. A view keeps the observation separate from the question. The person can request another preparation for the exact card and park. This uses ordinary continuation, including delivery to a replacement worker. Only the worker knows how to restore this project. No script is taken from a card. A fresh park carries the news, leaving `ready` for completion of the work.
 
+### Why a card keeps its own purpose
+
+A prompt can contain private instructions even on its first line. A display summary comes from the person adding the goal or, if absent, from the card writer. Store it with the proposal so that a reader can still decide away from the queue. Check the fields at submission and let older cards keep their identity. Derive replies from the same live keys as the view because a review or a later answer can change them.
+
 ### Why a wait cannot answer a question
 
 A person can decide to wait before there is a goal to wait for. Closing the card then leaves the same park with no explanation. Keep the report on the exact taken reply and bind its condition in place. This leaves one open file through a failed update. An explicit record distinguishes that operator task from a read, a correction and a missing question. The target can change who needs to look. It cannot act on the reply.
