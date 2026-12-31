@@ -40,7 +40,7 @@ fn at_gate(s: &mut Scene, gate: &Value) {
     s.behave("a", if asks { "working" } else { "commit:work.txt" });
     s.run("tick");
     if asks {
-        let card = json!({"title": "Which?", "about": "A", "decide": "1. Old or new?", "recommend": "1: new", "unsure": "U"});
+        let card = json!({"title": "Which?", "about": "A", "decide": "1. Old or new?", "recommend": "1: new", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "U"});
         write(&s.dir().join("card.json"), &card.to_string());
         s.run(&format!("card --goal a --commit {} card.json", tip(s)));
         s.finish("a");
@@ -1072,6 +1072,43 @@ fn a_parked_goal_without_commits_of_its_own_offers_no_review() {
         let screen = view.wait_until_it_shows("please choose an approach");
         assert!(!screen.contains("r review"), "{screen}");
         assert!(shown(s).is_empty());
+    });
+}
+
+#[test]
+fn reviewed_park_does_not_offer_a_vote_on_a_condition_or_two_meanings_for_yes() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let path = s.dir().join("question");
+        let common = "purpose: Publish the change\nprogress: Code ready\nabout: No PR yet\nobstacle: Missing PR\nwaits: Verification needs a PR\nunsure: CI";
+        let command = format!("card --goal a --commit {} question", tip(s));
+        write(
+            &path,
+            &format!("title: Waiting for PR\n{common}\nwait_only: true\nuntil: at 2020-01-01"),
+        );
+        s.run(&command);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("free text")
+                && !shown.contains("yes accepts")
+                && !shown.contains("no returns"),
+            "{shown}"
+        );
+        write(
+            &path,
+            &format!(
+                "title: Which PR?\n{common}\noptions: Old\nNew\nyes: 2\npick: 2\ndecide: Reuse or open\nrecommend: New\nreason: Old branch deleted"
+            ),
+        );
+        s.run(&command);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("option 1") && !shown.contains("yes selects"),
+            "{shown}"
+        );
     });
 }
 

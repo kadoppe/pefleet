@@ -89,6 +89,8 @@
     { "name": "that goal has left the queue", "card": { "goal": null, "stop": null, "with": "a" }, "goal": null, "fit": "over" }
   ],
   "answers": [
+    { "name": "a condition alone asks for no vote", "card": { "stop": {"why":"park"}, "wait_only": true }, "answer": { "answer": "yes" }, "refuse": "No decision" },
+    { "name": "a condition can receive a note", "card": { "stop": {"why":"park"}, "wait_only": true }, "answer": { "answer": "text", "text":"Still waiting" } },
     { "name": "yes to a question", "card": { "goal": null, "stop": null }, "answer": { "answer": "yes" } },
     { "name": "no to a parked goal", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "answer": { "answer": "no" } },
     { "name": "yes at a gate is a verdict", "answer": { "answer": "yes" }, "refuse": "A yes or no at a gate" },

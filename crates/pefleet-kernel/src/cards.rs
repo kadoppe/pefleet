@@ -49,6 +49,31 @@ const REQUIRED: [(&str, &str); 5] = [
     ),
 ];
 
+const CONTEXT: [(&str, &str); 5] = [
+    (
+        "purpose",
+        "the intended result, safe to display without the prompt",
+    ),
+    ("progress", "what is done and what remains"),
+    ("obstacle", "what you tried and what you ran into"),
+    ("waits", "what is blocked and what would unblock it"),
+    ("reason", "the fact supporting the recommendation"),
+];
+
+pub fn check_purpose(value: &str) -> Result<(), String> {
+    if value.chars().count() > 200
+        || value.split('\n').count() > 2
+        || value
+            .split('\n')
+            .any(|line| line.trim().is_empty() || line.contains(char::is_control))
+    {
+        return Err(
+            "purpose needs one or two nonempty lines of at most 200 characters in total".into(),
+        );
+    }
+    Ok(())
+}
+
 /// What the author of a card has written
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Text {
@@ -69,6 +94,21 @@ pub struct Text {
     /// The number of the option that a yes stands for, from 1 on. The answer that is kept is that option.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yes: Option<usize>,
+    // Older cards must round-trip without extra keys, including in the card identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obstacle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_only: Option<bool>,
 }
 
 /// The other form of what an author writes: each text begins on a line of its own with its key and a colon, and goes on
@@ -78,9 +118,15 @@ pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
     let keys = REQUIRED.map(|(key, _)| key);
     let key_of = |line: &str| {
         let (key, rest) = line.split_once(':')?;
-        let mut known = keys
-            .into_iter()
-            .chain(["blocks", "more", "options", "yes", "until"]);
+        let mut known = keys.into_iter().chain(CONTEXT.map(|(key, _)| key)).chain([
+            "blocks",
+            "more",
+            "options",
+            "yes",
+            "until",
+            "pick",
+            "wait_only",
+        ]);
         Some((known.find(|known| *known == key)?, rest.trim().to_string()))
     };
     let mut texts: Vec<(&str, String)> = Vec::new();
@@ -105,7 +151,8 @@ pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
                 lines.filter(|line| !line.is_empty()).collect()
             }
             // A number. What is none is refused where the keys are checked.
-            "yes" => text
+            "wait_only" if text.trim() == "true" => Value::Bool(true),
+            "yes" | "pick" => text
                 .trim()
                 .parse()
                 .map_or_else(|_| text.trim().into(), |yes: u64| yes.into()),
@@ -119,6 +166,30 @@ pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
 impl Text {
     /// Read what an author has written. If something is missing, this says what belongs there, with a line for each.
     pub fn read(written: &Value, about_goal: bool) -> Result<Text, String> {
+        let extended =
+            CONTEXT.iter().any(|(k, _)| written.get(k).is_some()) || written.get("pick").is_some();
+        Self::parse(written, about_goal, extended)
+    }
+
+    /// Strictly check new operator and worker submissions. Programs and old requests
+    /// keep their own contract. A goal's explicit summary is authoritative.
+    pub fn author(
+        mut written: Value,
+        about_goal: bool,
+        purpose: Option<&str>,
+    ) -> Result<Text, String> {
+        if let (Some(goal), Some(map)) = (purpose, written.as_object_mut()) {
+            if map.get("purpose").is_some_and(|v| v != goal) {
+                return Err(
+                    "purpose differs from the goal. Omit purpose to use the goal summary".into(),
+                );
+            }
+            map.insert("purpose".into(), goal.into());
+        }
+        Self::parse(&written, about_goal, true)
+    }
+
+    fn parse(written: &Value, about_goal: bool, author: bool) -> Result<Text, String> {
         let Some(written) = written.as_object() else {
             return Err(format!(
                 "a card is one JSON object with the keys {}",
@@ -126,13 +197,77 @@ impl Text {
             ));
         };
         let mut wrong = Vec::new();
-        for (key, says) in REQUIRED {
+        let waiting = author && written.get("wait_only") == Some(&Value::Bool(true));
+        if author && written.contains_key("wait_only") && !waiting {
+            wrong.push("wait_only must be true or omitted".into());
+        }
+        if waiting {
+            for key in [
+                "decide",
+                "recommend",
+                "reason",
+                "options",
+                "yes",
+                "pick",
+                "blocks",
+            ] {
+                if written.contains_key(key) {
+                    wrong.push(format!("leave out {key} for wait_only"));
+                }
+            }
+        } else if author {
+            if let Some(options) = written.get("options").and_then(Value::as_array) {
+                let pick = written.get("pick").and_then(Value::as_u64);
+                if !pick.is_some_and(|i| (1..=options.len() as u64).contains(&i)) {
+                    wrong.push("pick is missing or invalid: name the recommended option by number, starting at 1".into());
+                }
+            } else if written.contains_key("pick") {
+                wrong.push("leave out pick without options".into());
+            }
+        }
+        for (key, says) in REQUIRED
+            .into_iter()
+            .chain(CONTEXT.into_iter().filter(|_| author))
+        {
+            if waiting && matches!(key, "decide" | "recommend" | "reason") {
+                continue;
+            }
             match written.get(key) {
-                Some(Value::String(text)) if !text.trim().is_empty() => {}
+                Some(Value::String(text)) if !text.trim().is_empty() => {
+                    if author && text.chars().any(|c| c.is_control() && c != '\n') {
+                        wrong.push(format!("{key} contains a control character"));
+                    }
+                    if key == "purpose"
+                        && let Err(why) = check_purpose(text)
+                    {
+                        wrong.push(why);
+                    }
+                }
                 None | Some(Value::Null | Value::String(_)) => {
                     wrong.push(format!("{key} is missing: {says}"));
                 }
                 Some(_) => wrong.push(format!("{key} has to be a text: {says}")),
+            }
+        }
+        if author {
+            if written
+                .get("more")
+                .and_then(Value::as_array)
+                .is_some_and(|links| {
+                    links
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|line| line.trim().is_empty() || line.contains(char::is_control))
+                })
+            {
+                wrong.push("more needs one nonempty target per line".into());
+            }
+            if written
+                .get("title")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains('\n'))
+            {
+                wrong.push("title needs a single line".into());
             }
         }
         wrong.extend(optional(written, about_goal));
@@ -140,13 +275,22 @@ impl Text {
             let mut required = REQUIRED.iter();
             required.any(|(name, _)| name == key)
                 || ["blocks", "more", "options", "yes"].contains(&key.as_str())
+                || author
+                    && (CONTEXT.iter().any(|(name, _)| name == key)
+                        || matches!(key.as_str(), "pick" | "wait_only"))
         };
         let unknown = written.keys().filter(|key| !known(key));
         wrong.extend(unknown.map(|key| format!("a card has no key {}", visible(key))));
         if !wrong.is_empty() {
             return Err(wrong.join("\n"));
         }
-        let text = serde_json::from_value(Value::Object(written.clone()));
+        let mut fields = written.clone();
+        if waiting {
+            for key in ["decide", "recommend"] {
+                fields.insert(key.into(), "".into());
+            }
+        }
+        let text = serde_json::from_value(Value::Object(fields));
         let text: Text = text.map_err(|error| error.to_string())?;
         text.fits()?;
         Ok(text)
@@ -161,7 +305,16 @@ impl Text {
             ));
         }
         let texts = [&self.about, &self.decide, &self.recommend, &self.unsure];
-        let more = self.blocks.iter().chain(&self.more).chain(&self.options);
+        let more = self
+            .blocks
+            .iter()
+            .chain(&self.more)
+            .chain(&self.options)
+            .chain(&self.purpose)
+            .chain(&self.progress)
+            .chain(&self.obstacle)
+            .chain(&self.reason)
+            .chain(&self.waits);
         let all: usize = texts.into_iter().chain(more).map(|text| length(text)).sum();
         if title + all > ALL {
             return Err(format!(
@@ -174,6 +327,9 @@ impl Text {
 
     /// May a card with this text be about a goal at this stop? At a gate, the answer is yes or no.
     pub fn may_stand_at(&self, stop: &Stop) -> Result<(), String> {
+        if self.wait_only == Some(true) && stop.why != "park" {
+            return Err("wait_only requires a park".into());
+        }
         if stop.is_gate() && !self.options.is_empty() {
             return Err(
                 "leave out options: at a gate, the answer is yes or no. For another question, write a card of its own"
@@ -605,6 +761,9 @@ impl Card {
     pub fn may_answer(&self, answer: &Answer) -> Result<(), String> {
         if self.waiting_answer().is_some() {
             return Err("It has an answer already.".into());
+        }
+        if self.text.wait_only == Some(true) && answer.answer != Kind::Text {
+            return Err("No decision requested while waiting for a condition.".into());
         }
         let options = &self.text.options;
         match answer.answer {

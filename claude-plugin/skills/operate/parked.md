@@ -1,5 +1,7 @@
 # A parked goal
 
+If help lists `--purpose`, a park marked `wait_only` needs no vote. Check the named condition before acting. A note leaves the goal parked. Keep a taken answer and report on the same card with `--keep` when the person has decided to wait.
+
 Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`. When acting on a taken reply, follow the [answer reference rule](cards.md#writing-a-card) if `pefleet help` lists `--from-answer`.
 
 For a local login, check the current inbox before relaying the request. If the page failed or could not be checked, hold the checklist. If `pefleet help` lists it, use `pefleet continue --prepare-login REF ID` from the current inbox only on the person's explicit request to prepare it again. Never treat a reply or a park as permission by itself. Wait for the next park, check inbox again and report the result. Never sign in.

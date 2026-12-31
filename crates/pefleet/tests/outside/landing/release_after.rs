@@ -120,7 +120,7 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         write(&notes, &report);
         let card = json!({"title":"Keep this proposal?", "about": report,
             "decide":"Acknowledge only.", "recommend":"Review the unrelated commit.",
-            "unsure":"Publication requires separate approval."});
+            "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure":"Publication requires separate approval."});
         write(&s.dir().join("card.json"), &card.to_string());
         s.run(&format!("card --goal proposal --commit {b} card.json"));
         s.finish("proposal");

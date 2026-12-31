@@ -430,6 +430,12 @@ impl Pages {
         }
     }
 
+    fn slot(&mut self, label: &str, value: &str) {
+        if !value.trim().is_empty() {
+            self.put(0, &format!("{label} · {value}"), INK);
+        }
+    }
+
     fn heading(&mut self, title: &str) {
         self.rows.push(Vec::new());
         self.put(0, title, Style::bold(GREEN));
@@ -474,7 +480,31 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             pages.put(0, status, INK);
         }
     }
-    pages.put(0, &title, Style::bold(INK));
+    let kept = value["park_follow_up"] == true;
+    let condition_only = card["wait_only"] == true;
+    if kept {
+        pages.put(0, "Park follow-up · No new decision", Style::bold(INK));
+    } else if condition_only {
+        pages.put(
+            0,
+            "No decision requested · Check the condition before acting",
+            Style::bold(INK),
+        );
+    } else if value["condition"]["disposition"] == "deferred" {
+        pages.put(
+            0,
+            "Pending decision · No reply needed now",
+            Style::bold(INK),
+        );
+    }
+    if kept {
+        pages.slot("EARLIER QUESTION", &title);
+    } else {
+        pages.put(0, &title, Style::bold(INK));
+    }
+    if condition_only || kept {
+        pages.slot("WAITING FOR", text_of(card, "until"));
+    }
     if let Some(note) = value["proposal_note"].as_str() {
         pages.warn(0, note);
     }
@@ -482,6 +512,11 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         pages.put(0, reason, Style::bold(INK));
     }
     pages.put(0, &where_it_is(entry, now), MID);
+    // Show the context before a long review. Keep the review warnings above
+    // the author's evidence, with the numbered sources beside their findings.
+    pages.slot("PURPOSE", text_of(card, "purpose"));
+    pages.slot("PROGRESS", text_of(card, "progress"));
+    pages.slot("OBSTACLE", text_of(card, "obstacle"));
     if let Some(note) = value["action_note"].as_str() {
         pages.warn(0, note);
     }
@@ -619,11 +654,48 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
                 pages.put(2, &format!("[{number}] {target}"), MID);
             }
         }
-        pages.field("CHOICES", text_of(card, "decide"));
-        let options = words(card, "options").into_iter().zip(1..);
-        let options: Vec<String> = options.map(|(text, n)| format!("{n}  {text}")).collect();
-        pages.field("CHOOSE", &options.join("\n"));
-        pages.field("RECOMMENDED", text_of(card, "recommend"));
+        if condition_only {
+            pages.slot(
+                "DECISION",
+                "None. The operator checks the outcome. The park remains.",
+            );
+        } else {
+            pages.field(
+                if kept { "EARLIER CHOICES" } else { "CHOICES" },
+                text_of(card, "decide"),
+            );
+            let options = words(card, "options").into_iter().zip(1..);
+            let options: Vec<String> = options.map(|(text, n)| format!("{n}  {text}")).collect();
+            pages.field(
+                if kept { "EARLIER OPTIONS" } else { "CHOOSE" },
+                &options.join("\n"),
+            );
+            let recommendation = if let Some(n) =
+                number(card, "pick").and_then(|n| usize::try_from(n).ok())
+                && let Some(label) = n.checked_sub(1).and_then(|i| card["options"][i].as_str())
+            {
+                format!("{n}  {label} · {}", text_of(card, "recommend"))
+            } else {
+                text_of(card, "recommend").to_owned()
+            };
+            pages.field(
+                if kept {
+                    "EARLIER RECOMMENDATION"
+                } else {
+                    "RECOMMENDED"
+                },
+                &recommendation,
+            );
+            pages.slot("REASON", text_of(card, "reason"));
+        }
+        pages.slot(
+            if kept {
+                "PREVIOUSLY BLOCKED"
+            } else {
+                "WHAT WAITS"
+            },
+            text_of(card, "waits"),
+        );
         pages.field("NOT SURE", text_of(card, "unsure"));
     } else if !entry.waits_elsewhere() {
         pages.part("DECIDE", what_to_do(entry), INK);
@@ -648,7 +720,13 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
     pages.part("WAITING FOR THIS", text_of(card, "blocks"), INK);
     if card.is_object() {
-        put_where(&mut pages, entry, reading);
+        if card["purpose"].is_null() && entry.program().is_none() {
+            pages.put(0, "Earlier card · Some context may be missing.", MID);
+        }
+        pages.slot("REPLIES", &reply_forms(entry, reading));
+        if !condition_only && !kept {
+            put_where(&mut pages, entry, reading);
+        }
     } else {
         let mut how = words(value, "commands").join("\n");
         let look = text_of(value, "look");
@@ -762,6 +840,9 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                         true => "They are not in your answer. u takes that back.".into(),
                         false => "They are not in your answer.".into(),
                     },
+                    _ if entry.value["card"]["wait_only"] == true => {
+                        "No verdict requested while waiting.".into()
+                    }
                     Reading::Open(..) => format!("{key} sends them to the worker."),
                     _ => "They go to the worker with a no in pefleet inbox.".into(),
                 };
@@ -1022,6 +1103,74 @@ fn waits_for_program(entry: &Entry, waits: i64, can_take_back: bool) -> (String,
 }
 
 /// The last lines about a card: where the person can answer it
+/// Describe the same live actions as the keys, including replies that are not verdicts.
+fn reply_forms(entry: &Entry, reading: Reading) -> String {
+    if matches!(reading, Reading::Locked) {
+        return "Read only".into();
+    }
+    let v = entry.value;
+    let verdict = &v["verdict"];
+    let mut forms = Vec::new();
+    if !entry.options().is_empty() {
+        forms.push(format!("option 1–{}", entry.options().len()));
+        if let Some(n) = entry.yes_is() {
+            forms.push(format!("yes selects {n}"));
+        }
+    }
+    if entry.opens_review_first() && !entry.offers("back") {
+        forms.push("y opens review first".into());
+    }
+    if entry.is_for_pefleet() {
+        if verdict["can_receive"] == false {
+            forms.push("gate verdict unavailable now".into());
+        } else {
+            if entry.offers("yes") && !matches!(reading, Reading::Open(_, true)) {
+                forms.push(
+                    if entry.is_parked() {
+                        "yes accepts reviewed work"
+                    } else {
+                        "yes (pefleet verdict)"
+                    }
+                    .into(),
+                );
+            }
+            if entry.offers("no") {
+                forms.push(format!("no returns to {}", text_of(verdict, "back_to")));
+            }
+        }
+    } else {
+        for key in ["yes", "no"] {
+            if entry.offers(key) {
+                forms.push(key.into());
+            }
+        }
+    }
+    if entry.offers("text") && !(verdict["asks"] == true && verdict["can_receive"] == false) {
+        forms.push(
+            if verdict["asks"] == true {
+                "free text sends answers back to the worker"
+            } else if entry.program().is_some() {
+                "free text to program"
+            } else if v["park_follow_up"] == true {
+                "free text to correct the reply"
+            } else {
+                "free text to operator"
+            }
+            .into(),
+        );
+    }
+    if entry.offers("back") {
+        forms.push("take back".into());
+    }
+    if forms.is_empty() {
+        return "None available now".into();
+    }
+    if entry.why() == "park" && !entry.is_parked() {
+        forms.push("operator reads replies, park stays in place".into());
+    }
+    forms.join(" · ")
+}
+
 fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     if entry.value["closed_at"].is_i64() {
         return;

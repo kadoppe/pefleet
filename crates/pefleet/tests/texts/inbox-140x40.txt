@@ -24,13 +24,13 @@
                                              │
                                              │ WAITING FOR THIS
                                              │   web/filter, web/suggest, web/docs
+                                             │ Earlier card · Some context may be missing.
+                                             │ REPLIES · yes (pefleet verdict) · no returns to impl · free text to operator
                                              │
                                              │ HOW
                                              │   pefleet approve search
                                              │
                                              │ Answer here, or in the chat of "web": search
-                                             │
-                                             │
                                              │
                                              │
                                              │

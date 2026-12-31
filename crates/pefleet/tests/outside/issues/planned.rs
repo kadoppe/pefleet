@@ -746,6 +746,11 @@ jq '.text="changed"' find > newer && mv newer find"#,
             use crate::inbox::{send, send_later};
             let card = json!({
                 "title":"Add the browser view?",
+                "purpose":"Show the dashboard in a browser.",
+                "progress":"The terminal view works. The browser view is pending.",
+                "obstacle":"The original goal has left the queue.",
+                "waits":"Starting the browser view needs approval.",
+                "reason":"Read-only rows let us check the layout without changing data.",
                 "blocks":"The requested decision",
                 "about":"The terminal dashboard is present.",
                 "decide":"Start one browser view for the dashboard, retaining the terminal.",

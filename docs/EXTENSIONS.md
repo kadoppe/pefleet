@@ -448,7 +448,7 @@ case $PEFLEET_GOAL_STATUS/$state in
 esac
 ```
 
-- **`card NAME --to PROGRAM FILE`** asks. The [texts](OPERATING.md#writing-a-card) are those of every card. `PROGRAM` is the name of the extension. `pefleet wait` says nothing about the answer, and no agent gets it by accident. This is no protection: every program of your user can pass the same name.
+- **`card NAME --to PROGRAM FILE`** asks. Programs can keep their existing action fields (`title`, `about`, `decide`, `recommend`, `unsure`) or supply the complete [decision fields](OPERATING.md#writing-a-card). A lifetime binding with `--with` supplies no purpose. `PROGRAM` is the name of the extension. `pefleet wait` says nothing about the answer, and no agent gets it by accident. This is no protection: every program of your user can pass the same name.
 - **`--with ID`** lets the question end with a goal: when the goal is done or no longer in the queue, nobody is asked any more. An answer that nobody has read stays. Only the ID counts, so a later goal with the same ID is the same one here.
 - **`NAME` belongs to the whole queue,** so a watcher needs another one for each goal, as above. Otherwise it reads the answer about another goal. While a question is open, the same name with another program or goal is refused.
 - **`card --state NAME`** prints `state`, `with`, `asked_at`, `answered_at` and `taken_at` as JSON, and never what the answer says. It changes nothing.

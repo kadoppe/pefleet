@@ -271,9 +271,8 @@ fn each_view_words_the_answer_of_the_kernel() {
             .find(|line| line.starts_with(&begins))
             .unwrap();
         assert!(line.contains(row.note), "{id}: {line}");
-        let shown = inbox
-            .lines()
-            .any(|line| line.starts_with(&format!("{id}: ")));
+        // Without a purpose the heading is just the ID. Never show the prompt.
+        let shown = inbox.lines().any(|line| line == id);
         assert_eq!(shown, row.inbox, "{id} in\n{inbox}");
     }
     let quick = rows.iter().filter(|row| row.quick).map(|row| row.id);

@@ -353,6 +353,11 @@ fn in_words(objects: &[&Value], now: i64) -> String {
     }
     for entry in &entries.hidden {
         let mut line = entry.name.clone();
+        if entry.value["park_follow_up"] == true {
+            line.push_str(" · Park follow-up, no new decision");
+        } else if entry.value["card"]["wait_only"] == true {
+            line.push_str(" · No decision requested");
+        }
         if !entry.title().is_empty() {
             line += &format!(" \"{}\"", entry.title());
         }
