@@ -280,7 +280,12 @@ pub fn report(record: &Record, period: Period, now: i64, history_ok: bool) -> Va
         let status=if !p.last_base.is_some_and(|last|last<at){"no ordered baseline"}
             else if language==0 || !history_ok||!retained||unknown+mixed+a.unknown+b.unknown>0{"incomplete coverage"}
             else if a.assessed.min(b.assessed)<10{"small sample"}else{"observed"};
-        let delta=(status=="observed").then(||100.*(b.same_reason as f64/b.assessed as f64-a.same_reason as f64/a.assessed as f64));
+        let delta = if status == "observed" {
+            Some(100. * (b.same_reason as f64 / b.assessed as f64
+                - a.same_reason as f64 / a.assessed as f64))
+        } else {
+            None
+        };
         Some(json!({"writer":role,"kind":kind,"language":language,"reason":reason,"other_checks":other,
             "first_used":at,"before":a,"after":b,"status":status,"percentage_points":delta}))
     }).collect();
