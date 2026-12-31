@@ -99,12 +99,24 @@ pub fn parse(s: &str) -> Option<Until<'_>> {
     }
 }
 
+impl super::Answer {
+    pub const FOLLOW_UP: &'static str = "park_follow_up_v1";
+
+    pub fn follow_up(&self) -> Option<&Value> {
+        self.rest.get(Self::FOLLOW_UP)
+    }
+}
+
 impl Card {
+    pub fn has_park_report(&self) -> bool {
+        self.answers.iter().any(|a| a.follow_up().is_some())
+    }
+
     /// Only the most recent reply can change who should look at this park.
     pub fn park_report(&self) -> Option<&str> {
         let answer = self.answers.last()?;
         answer.taken_at?;
-        let kept = answer.rest.get("park_follow_up_v1")?;
+        let kept = answer.follow_up()?;
         let evidence = crate::card_times::clarification::Evidence::read(self)?;
         if kept["answer_ref"] != evidence.answer(self, self.answers.len() - 1)
             || self.goal.is_none()
@@ -125,7 +137,13 @@ impl Card {
         stop.why == "park"
             && stop.since.is_some()
             && self.fit(Some(goal), None, None) == Fit::Now
-            && self.answers.last().and_then(|a| a.rest.get("taken_stop")) == Some(&json!(stop))
+            && self.answers.last().is_some_and(|answer| {
+                answer.taken_at.is_some()
+                    && answer.rest.get("taken_stop") == Some(&json!(stop))
+                    && answer
+                        .follow_up()
+                        .is_none_or(|kept| kept["park"] == goal.park_identity())
+            })
     }
 
     pub fn until(&self) -> Option<&str> {

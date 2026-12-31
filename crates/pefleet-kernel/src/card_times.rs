@@ -433,15 +433,25 @@ pub(super) fn park_turns(record: &Record, stay: &mut Stay, end: Time, past: &Pas
         {
             continue;
         }
-        let until = card
-            .answers
-            .first()
-            .map(|a| a.at)
-            .or(kept.closed_at)
-            .unwrap_or(stop)
-            .min(stop);
+        // An answer ends the previous wait. Only an explicit follow-up
+        // starts another one, up to the next reply or closure.
+        let until = kept.closed_at.unwrap_or(stop).min(stop);
         let begin = stay.from.max(card.asked_at);
-        for (from, to, mode) in intervals(card, begin, until) {
+        let mut spans = intervals(
+            card,
+            begin,
+            card.answers.first().map_or(until, |a| a.at.min(until)),
+        );
+        for (i, answer) in card.answers.iter().enumerate() {
+            if let Some(at) = answer.follow_up().and_then(|v| v["at"].as_i64()) {
+                let end = card
+                    .answers
+                    .get(i + 1)
+                    .map_or(until, |next| next.at.min(until));
+                spans.extend(intervals(card, begin.max(at).max(answer.at), end));
+            }
+        }
+        for (from, to, mode) in spans {
             if mode == Move::Deferred {
                 if stay.turns.is_empty() {
                     stay.turns.push((stay.from, None))

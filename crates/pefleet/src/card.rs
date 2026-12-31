@@ -319,6 +319,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         ..place.card(name, wish.goal.is_some(), now())
     };
 
+    if let Some(id) = about.park_identity {
+        card.rest.insert("park_identity".into(), id);
+    }
     if let Some(url) = wish.login_page {
         if about.is_asked
             || card.worker != card.goal
@@ -342,7 +345,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         && (wish.reference.is_some() || seen.as_ref().is_some_and(park_answer)))
     .then(|| engine.lock())
     .transpose()?;
-    let locked = lock(engine, &cards)?;
+    let locked = if queue_guard.is_some() {
+        cards.lock(|| true)?
+    } else {
+        lock(engine, &cards)?
+    };
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
     if let Some(token) = wish.park {
@@ -381,10 +388,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         let q = queue.as_ref().ok_or_else(|| STALE.to_string())?;
         q.check_usable()?;
         if is_at_stop_of(old, Some(q))
-            && old
-                .answers
-                .iter()
-                .any(|a| a.rest.contains_key("park_follow_up_v1"))
+            && old.has_park_report()
             && q.goal(name)
                 .is_some_and(|g| old.taken_here(g) || old.waiting_answer().is_some())
         {
@@ -592,7 +596,7 @@ fn nothing_open(engine: &mut Engine, cards: &Cards, id: &str) -> Done {
     let place = Place::of(&engine.settings)?;
     let me = engine.asker();
     let _queue_lock = engine.lock()?;
-    let locked = lock(engine, cards)?;
+    let locked = cards.lock(|| true)?;
     let queue = engine.store.read()?;
     let Some(goal) = queue.goal(id) else {
         return told(format!("no such goal: {id}"));
@@ -633,6 +637,11 @@ fn nothing_open(engine: &mut Engine, cards: &Cards, id: &str) -> Done {
             ));
         }
         if park_answer(&before) {
+            if before.fit(Some(goal), None, None) == Fit::Now && before.has_park_report() {
+                return told(
+                    "a decision is recorded for this park. Check inbox before leaving this stop",
+                );
+            }
             locked.replace_park(&before, serde_json::to_string_pretty(&said), now())?;
         } else {
             locked.close(&before, None, now())?;
@@ -842,8 +851,12 @@ fn language(wanted: &str) -> String {
 
 fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) -> Done {
     let report = check_report(wish)?;
-    let _queue_lock = wish.goal.map(|_| engine.lock()).transpose()?;
-    let locked = lock(engine, cards)?;
+    let queue_guard = wish.goal.map(|_| engine.lock()).transpose()?;
+    let locked = if queue_guard.is_some() {
+        cards.lock(|| true)?
+    } else {
+        lock(engine, cards)?
+    };
     let queue = queue(engine);
     let card = place.find(cards, name, wish.goal.is_some())?;
     need_no_answer(engine, &card)?;
@@ -950,12 +963,12 @@ fn keep(engine: &Engine, name: &str, reference: &str, wish: &Wish) -> Done {
             return told("record what was decided with --say TEXT first");
         };
         let last = card.answers.last_mut().expect("checked taken answer");
-        if last.rest.contains_key("park_follow_up_v1") {
+        if last.follow_up().is_some() {
             return told(STALE);
         }
         last.rest.insert(
-            "park_follow_up_v1".into(),
-            json!({"answer_ref":reference,"report":report}),
+            pefleet_kernel::cards::Answer::FOLLOW_UP.into(),
+            json!({"answer_ref":reference,"report":report,"at":now(),"park":goal.park_identity()}),
         );
         for key in ["until", "wait_target", "observation", "wait_scan"] {
             card.rest.shift_remove(key);
@@ -1357,6 +1370,7 @@ pub fn out_of_reach(engine: &Engine, goal: &Goal, what: &str) -> Option<String> 
 #[derive(Default)]
 struct About {
     stop: Option<Stop>,
+    park_identity: Option<Value>,
     commit: Option<String>,
     files: Option<String>,
     /// Is its worker on the errand to write it?
@@ -1388,6 +1402,7 @@ fn about_goal(
     };
     let some = |text: String| Some(text).filter(|text| !text.is_empty());
     Ok(About {
+        park_identity: (stop.why == "park" && stop.request.is_none()).then(|| goal.park_identity()),
         stop: Some(stop),
         commit: commit(engine, goal, read)?,
         files: some(facts::artifacts(&engine.settings, goal)),

@@ -1134,11 +1134,7 @@ pub fn given(answer: &Answer) -> Value {
 fn reports(card: &Card) -> Value {
     let mut reports = Vec::new();
     for (i, answer) in card.answers.iter().enumerate() {
-        if let Some(text) = answer
-            .rest
-            .get("park_follow_up_v1")
-            .and_then(|r| r["report"].as_str())
-        {
+        if let Some(text) = answer.follow_up().and_then(|r| r["report"].as_str()) {
             if i + 1 < card.answers.len() {
                 reports.push(format!("Earlier reply: {text}"))
             } else {

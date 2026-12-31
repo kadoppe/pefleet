@@ -212,7 +212,7 @@ impl Engine {
             return;
         };
         let all = cards.all();
-        let pending: Vec<_> = all
+        let mut pending: Vec<_> = all
             .iter()
             .filter(|c| {
                 place.has(c)
@@ -225,6 +225,15 @@ impl Engine {
         }
         let at = now();
         let interval = settings.kernel.watch_secs;
+        if pending.iter().any(|c| !c.answers.is_empty()) {
+            let Ok(queue) = self.read() else { return };
+            pending.retain(|c| {
+                c.answers.is_empty()
+                    || (crate::cards::answer_ref(c, settings).is_some()
+                        && c.view(Some(&queue), &all, at, &settings.follow, interval)
+                            .is_some())
+            });
+        }
         let due = |card: &pefleet_kernel::cards::Card| {
             card.rest.get("observation").is_none_or(|o| {
                 o["source"] != settings.follow

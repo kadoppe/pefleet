@@ -386,6 +386,7 @@ pub fn wait_for_cards(
     let mut last = std::collections::BTreeMap::new();
     loop {
         let mut events = Vec::new();
+        let mut recorded = Vec::new();
         for card in &open {
             match cards.look(card)? {
                 Some(card) if card.waiting_answer().is_some() => {
@@ -393,12 +394,19 @@ pub fn wait_for_cards(
                 }
                 Some(c) => {
                     let queue = engine.store.read().ok();
+                    let kept = c.park_report().is_some();
+                    if kept {
+                        recorded.push(c.name.clone());
+                    }
                     let fits = c.goal.as_deref().is_none_or(|id| {
                         queue.as_ref().and_then(|q| q.goal(id)).is_some_and(|g| {
-                            matches!(
-                                crate::facts::fit_of(&engine.settings, g, Some(c.clone())),
-                                Ok(crate::facts::FoundCard::Fits)
-                            )
+                            (!kept
+                                || (cards::answer_ref(&c, &engine.settings).is_some()
+                                    && !crate::reviews::park_review(&engine.settings, g)))
+                                && matches!(
+                                    crate::facts::fit_of(&engine.settings, g, Some(c.clone())),
+                                    Ok(crate::facts::FoundCard::Fits)
+                                )
                         })
                     });
                     if fits
@@ -413,7 +421,7 @@ pub fn wait_for_cards(
                         let revision = (cards::id(&c), view.disposition);
                         if last
                             .insert(cards::key(&c), revision.clone())
-                            .is_some_and(|old| old != revision)
+                            .map_or(kept, |old| old != revision)
                             && view.disposition != pefleet_kernel::cards::until::Move::Deferred
                         {
                             events.push(Event::new(
@@ -442,7 +450,14 @@ pub fn wait_for_cards(
             }
         }
         if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
-            let text = format!("nobody has answered {} yet", names.join(", "));
+            let text = if recorded.is_empty() {
+                format!("nobody has answered {} yet", names.join(", "))
+            } else {
+                format!(
+                    "no new replies. Check the recorded park replies in inbox: {}",
+                    recorded.join(", ")
+                )
+            };
             events.push(Event::new("timeout", None, now(), text));
         }
         if !events.is_empty() {

@@ -244,6 +244,16 @@ pub fn is_program(name: &str) -> bool {
 }
 
 impl Goal {
+    /// A continuation can fail and park again within the same second.
+    /// A reading errand borrows the token of the stopped step.
+    pub fn park_identity(&self) -> Value {
+        let token = self
+            .get("errand")
+            .get("step_token")
+            .unwrap_or_else(|| self.get("token"));
+        serde_json::json!([self.get("wait_id"), token])
+    }
+
     /// Without a repository or worktree, a branch name is only a plan for later.
     pub fn card_branch(&self) -> Option<&str> {
         self.text("repo").or_else(|| self.text("worktree"))?;
@@ -558,7 +568,12 @@ impl Card {
             };
         }
         let stop = self.stop.as_ref();
-        if !stop.is_some_and(|stop| goal.is_some_and(|goal| stop.holds_for(goal))) {
+        if !stop.is_some_and(|stop| goal.is_some_and(|goal| stop.holds_for(goal)))
+            || self
+                .rest
+                .get("park_identity")
+                .is_some_and(|id| goal.is_none_or(|g| *id != g.park_identity()))
+        {
             return Fit::Over;
         }
         let differs = |then: &Option<String>, now: Option<&str>| {

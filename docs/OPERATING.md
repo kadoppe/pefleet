@@ -623,7 +623,7 @@ If the page fails, copy `pefleet continue --prepare-login REF ID` from inbox for
 
 #### Writing a card
 
-**When the person has decided to wait and the goal stays parked**, leave the card open. After a successful `pefleet card --take --goal ID`, check the work, stop and latest reply. Use its `answer_ref` as REF. Taking the answer alone records no decision. Closing a taken card at its current park is refused.
+**When the person has decided to wait and the goal stays parked**, leave the card open. After a successful `pefleet card --take --goal ID`, check the work, stop and latest reply. Use its `answer_ref` as REF. Taking the answer alone records no decision. Closing a taken card at its current park is refused. A statement for the next gate with `--nothing-open` cannot replace a recorded decision at that park.
 
 1. Record what you did with `pefleet card --keep --goal ID --from-answer REF --say TEXT`. Include `--until 'goal OTHER done'` in the same command if the other goal already exists. Otherwise the reply and report stay under YOU HAVE ANSWERED with an operator task to identify the dependency.
 2. When you know the target, add `pefleet card --keep --goal ID --from-answer REF --until 'goal OTHER done'`. The wait forms below apply except for the person-only marker and obsolescence. Login and blocking requests cannot be deferred. A verified wait moves to WAIT FOR OTHERS. If the target needs attention, finishes or cannot be checked, the operator checks the outcome again. A new reply supersedes the wait. The goal remains parked until a separate authorized action.

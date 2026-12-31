@@ -53,6 +53,7 @@
     { "name": "yes between two options", "text": { "options": ["Old", "New"], "yes": 1.5 }, "refuse": ["yes has to be the number of one of the options"] }
   ],
   "fits": [
+    { "name": "a new continuation parked in the same second", "card": { "stop": { "why": "park", "since": 800 }, "park_identity": ["original", "old"] }, "goal": { "id": "a", "status": "park", "parked_at": 800, "wait_id": "original", "token": "new" }, "fit": "over" },
     {"name":"reply taken at park 800 and request still current at 800","card":{"stop":{"why":"park","request":"step"},"answers":[{"answer":"text","text":"Wait","at":801,"taken_at":802,"via":"inbox","taken_stop":{"why":"park","gate":null,"since":800}}]},"goal":{"id":"a","status":"park","parked_at":800,"token":"step"},"fit":"now","taken_here":true},
     {"name":"reply taken at park 800 and request still current at 900","card":{"stop":{"why":"park","request":"step"},"answers":[{"answer":"text","text":"Wait","at":801,"taken_at":802,"via":"inbox","taken_stop":{"why":"park","gate":null,"since":800}}]},"goal":{"id":"a","status":"park","parked_at":900,"token":"step"},"fit":"now","taken_here":false},
     { "name": "the same gate, commit and files", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "f1", "fit": "now" },

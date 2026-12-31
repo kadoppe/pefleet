@@ -294,12 +294,7 @@ impl Cards {
             if self.still_open(&file.path(), &key(&card)) {
                 return None;
             }
-            (card.report.is_some()
-                || card
-                    .answers
-                    .iter()
-                    .any(|a| a.rest.contains_key("park_follow_up_v1")))
-            .then_some((at, card))
+            (card.report.is_some() || card.has_park_report()).then_some((at, card))
         });
         cards.collect()
     }

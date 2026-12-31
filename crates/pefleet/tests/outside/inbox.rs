@@ -1791,18 +1791,54 @@ fn taken_park(s: &mut Scene) -> String {
 #[test]
 fn kept_park_declines_close_and_waits_for_a_later_target() {
     crate::scene::play_with_fake_clock(|s| {
-        let reference = taken_park(s);
+        s.steps(&json!([{"name":"work","prompt":"I"},{"name":"look","type":"gate","only_if_asked":true}]));
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "working");
+        s.run("tick");
+        let token = s.goal("a")["token"].as_str().unwrap().to_owned();
+        write_card(s, "Format?");
+        s.run(&format!("card --goal a --park {token} card.json"));
+        s.replies(
+            "a",
+            &format!("PEFLEET_NEED_HUMAN: {token} waiting for format"),
+            "idle 99",
+        );
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        s.set("CODEX_THREAD_ID", "operator");
+        answer_in_the_file(s);
+        let taken: Value = serde_json::from_str(&s.run("card --take --goal a")).unwrap();
+        let reference = taken["answer_ref"].as_str().unwrap();
         let keep = format!("card --keep --goal a --from-answer {reference}");
         let report = "--say 'Recorded the choice'";
         s.refused(&format!("card --close --goal a {report}"));
         s.run(&format!("{keep} {report}"));
-        s.ahead(86400);
+        s.refused("card --goal a --nothing-open");
+        s.ahead(86401);
+        let aged = inbox(s);
+        assert!(
+            aged.contains("nothing needs you")
+                && aged.contains("Recorded the choice")
+                && !aged.contains("nobody has said"),
+            "{aged}"
+        );
+        s.set("CODEX_THREAD_ID", "successor");
+        s.refused(&format!("{keep} {report}"));
+        let recovered: Value =
+            serde_json::from_str(&s.run("card --take --goal a --again")).unwrap();
+        assert_eq!(recovered["answer_ref"], reference);
+        assert_eq!(recovered["park_follow_up"]["report"], "Recorded the choice");
         let shown = inbox(s);
         assert!(
             shown.contains("Recorded the choice") && !shown.contains("No card"),
             "{shown}"
         );
+        assert!(
+            shown.contains("operator to identify") && !shown.contains("nobody has said"),
+            "{shown}"
+        );
         assert!(s.run("list").contains("operator"));
+        assert!(s.run("wait --card a --timeout-min 0").contains("operator"));
         assert!(s.run("wait --json --timeout-min 0").contains("operator"));
         let before = the_card(s).1;
         let bind = format!("{keep} --until 'goal fix done'");
@@ -1820,6 +1856,15 @@ fn kept_park_declines_close_and_waits_for_a_later_target() {
         assert!(
             !s.run("wait --json --timeout-min 0")
                 .contains("waiting for format")
+        );
+        s.ahead(86411);
+        let report: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+        assert!(
+            report["person"]["parked_condition_secs"]
+                .as_i64()
+                .unwrap_or_default()
+                >= 9,
+            "{report}"
         );
         s.edit("fix", "status", json!("park"));
         s.edit("fix", "parked_at", json!(6));
@@ -1911,6 +1956,11 @@ fn kept_park_checks_the_latest_reply_and_stop_and_preserves_reports() {
         s.refused(&keep);
         s.refused("card --goal a card.json");
         s.run(&format!("card --keep --goal a --from-answer {next} --say 'Second report' --until 'goal fix done'"));
+        s.edit("a", "token", json!("another"));
+        s.refused(&format!(
+            "card --keep --goal a --from-answer {next} --say 'Second report'"
+        ));
+        assert!(!s.run("list").contains("waiting for goal fix done"));
         s.edit("a", "parked_at", json!(7));
         s.refused(&format!(
             "card --keep --goal a --from-answer {next} --say 'Second report'"
