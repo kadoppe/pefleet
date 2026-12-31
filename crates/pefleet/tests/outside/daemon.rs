@@ -662,7 +662,7 @@ fn hooks_have_told(s: &Scene, id: &str) -> bool {
 fn run_stays_for_a_watched_done_goal_while_its_worker_lives() {
     play(|s| {
         s.set("PEFLEET_WATCH_SECS", "0");
-        s.extension("ci", "exit 0\n");
+        s.extension("ci", "echo live >> \"$STUB/watches\"");
         s.steps(&json!([
             {"name": "impl", "prompt": "IMPL"},
             {"name": "review", "type": "gate", "watch": ["ci"]},
@@ -673,20 +673,47 @@ fn run_stays_for_a_watched_done_goal_while_its_worker_lives() {
         assert_eq!(s.status("a"), "gate", "{}", s.log());
         s.run("approve a");
         s.set("PEFLEET_WAIT_HUMAN", "1");
+        // Only the daemon runs through this wrapper. Count calls that began
+        // after disconnect and have already returned, including Orca status
+        // which reports the outage with a successful exit.
+        let wrapper = s.stage.dir.join("probe");
+        script(
+            &wrapper,
+            r#"#!/bin/bash
+if [ ! -f "$STUB/unreachable" ]; then exec "$FAKE_TERMINAL" "$@"; fi
+"$FAKE_TERMINAL" "$@"
+code=$?
+echo "$1" >> "$STUB/disconnected"
+exit "$code"
+"#,
+        );
+        let key = format!("PEFLEET_{}", s.terminal.to_uppercase());
+        let fake = root().join(format!("tests/fake-{}", s.terminal));
+        s.set("FAKE_TERMINAL", fake.to_str().unwrap());
+        s.set(&key, wrapper.to_str().unwrap());
         let mut daemon = s.daemon();
+        s.forget(&key);
+        s.forget("FAKE_TERMINAL");
         s.wait_until("run waits", || s.log().contains("RUN waiting"));
-        // Nothing tells that it will not end, so give it some rounds.
-        sleep(Duration::from_secs(1));
+        let watches = || s.stage.calls("watches").len();
+        let before = watches();
+        s.wait_until("another live round", || watches() > before);
         assert!(daemon.is_running());
 
         s.terminal_answers(false);
+        // A probe past the stand-in's availability check can still see
+        // the agent disappear. Let it finish while the agent is present.
+        let probes = || s.stage.calls("disconnected").len();
+        s.wait_until("daemon saw disconnect", || probes() > 0);
         s.worker_exits("a");
         let list = s.run("list");
         assert!(
             list.contains("not watched, because its terminal does not answer"),
             "{list}"
         );
-        sleep(Duration::from_secs(1));
+        // Each round probes for the watcher and again to decide whether to stay.
+        let before = probes();
+        s.wait_until("another disconnected round", || probes() >= before + 3);
         assert!(daemon.is_running());
 
         s.terminal_answers(true);

@@ -707,7 +707,9 @@ extensions/slack/mentions run
 
 `enable` checks your identity, permissions and channels. Only `run` polls. Keep it in the foreground
 or supervise that command with your user service manager. In another terminal check `status`
-again for each channel’s last completed scan. A running process alone proves no coverage. Use `pefleet inbox`
+again for each channel’s last completed scan. Both `status` and `drafts` read a snapshot. If the listener
+replaces the state during the file check, they open and check it once more. A second replacement
+can still give `local file changed`. A running process alone proves no coverage. Use `pefleet inbox`
 on a personal terminal. The printed view and agent sessions omit these private questions.
 An older reader can still display them. Update all readers before enabling intake.
 

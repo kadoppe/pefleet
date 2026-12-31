@@ -282,7 +282,7 @@ impl Engine {
         }
     }
 
-    fn write_sleep_in(&self, lock: &Locked) -> Result<(), Refused> {
+    pub(crate) fn write_sleep_in(&self, lock: &Locked) -> Result<(), Refused> {
         let Some(sleeper) = &self.sleeper else {
             return Ok(());
         };

@@ -1,5 +1,5 @@
 //! A bounded pass through the listener with Slack replaced by recorded API answers.
-use crate::common::{read, write};
+use crate::common::{Started, read, write};
 use crate::scene::{Scene, play_on_one_terminal, under_test};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -8,9 +8,10 @@ fn root(s: &Scene) -> PathBuf {
     s.stage.dir.join("mentions")
 }
 fn save(s: &Scene, name: &str, value: Value) {
-    let file = root(s).join(name);
+    let file = root(s).join("input.new");
     write(&file, &value.to_string());
-    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::rename(file, root(s).join(name)).unwrap();
 }
 fn call(s: &Scene, op: &str) -> String {
     let mut c = s
@@ -271,29 +272,51 @@ fn mentions_one_lost_channel_does_not_cancel_another_queues_answer() {
     });
 }
 
+fn listener(s: &Scene) -> Started {
+    write(&root(s).join("step"), "");
+    let mut command = s
+        .stage
+        .command(s.shipped().join("extensions/slack/mentions"), s.terminal);
+    command.env("PEFLEET_PROGRAM", under_test()).arg("run");
+    Started(command.spawn().unwrap())
+}
+
+fn completed(s: &Scene, listener: &mut Started, time: u64) -> String {
+    s.wait_until("listener pass", || {
+        assert!(
+            listener.try_wait().unwrap().is_none(),
+            "listener ended before {time}"
+        );
+        root(s).join("completed.json").exists()
+    });
+    assert_eq!(read(&root(s).join("completed.json")), time.to_string());
+    let status = call(s, "status");
+    assert!(status.contains(&format!("last_check={time} ")), "{status}");
+    status
+}
+
 #[test]
 fn mentions_running_listener_collects_without_a_worker() {
     play_on_one_terminal(|s| {
         setup(s);
-        let mut command = s
-            .stage
-            .command(s.shipped().join("extensions/slack/mentions"), s.terminal);
-        command.env("PEFLEET_PROGRAM", under_test()).arg("run");
-        let mut listener = command.spawn().unwrap();
-        s.wait_until("listener", || call(s, "status").contains("running=true"));
-        s.wait_until("first scheduled scan", || {
-            call(s, "status").contains("complete=1797999900")
-        });
+        let mut listener = listener(s);
+        let first = completed(s, &mut listener, 1797999900);
+        assert!(
+            first.contains("running=true") && first.contains("complete=1797999900"),
+            "{first}"
+        );
         let e = message("C1", "<@U1> fix CSV export\n- add JSON import");
         save(
             s,
             "fixture.json",
             json!({"now":1798000200,"hits":[e,e],"messages":[e]}),
         );
-        s.wait_until("two independent decisions", || open(s).len() == 2);
+        fs::remove_file(root(s).join("completed.json")).unwrap();
+        completed(s, &mut listener, 1798000200);
+        assert_eq!(open(s).len(), 2);
         assert!(!read(&s.stage.queue()).contains("CSV"));
         call(s, "disable");
-        s.wait_until("disabled", || listener.try_wait().unwrap().is_some());
+        assert!(listener.wait().unwrap().success());
         assert!(open(s).is_empty());
     });
 }
@@ -365,24 +388,21 @@ fn mentions_one_read_per_interval_allows_an_answer_and_other_channels() {
         call(s, "once");
         assert_eq!(open(s).len(), 1);
         answer(s, "yes");
-        let mut command = s
-            .stage
-            .command(s.shipped().join("extensions/slack/mentions"), s.terminal);
-        command.env("PEFLEET_PROGRAM", under_test()).arg("run");
-        let mut listener = command.spawn().unwrap();
-        for t in [1798000200, 1798000300, 1798000400, 1798000500] {
+        tick(1798000200);
+        let mut listener = listener(s);
+        let mut before = completed(s, &mut listener, 1798000200);
+        for t in [1798000300, 1798000400, 1798000500] {
             tick(t);
-            s.wait_until("poll", || {
-                call(s, "status").contains(&format!("last_check={t}"))
-            });
+            fs::remove_file(root(s).join("completed.json")).unwrap();
+            before = completed(s, &mut listener, t);
         }
-        let before = call(s, "status");
-        let questions = open(s);
+        let questions = open(s).iter().map(|p| read(p)).collect::<Vec<_>>();
         let accepted = call(s, "drafts");
         call(s, "disable");
-        s.wait_until("stop", || listener.try_wait().unwrap().is_some());
+        assert!(listener.wait().unwrap().success());
         assert!(accepted.contains("CSV export"), "{before}");
         assert_eq!(questions.len(), 1, "{before}");
+        assert!(questions[0].contains("JSON import"), "{before}");
         assert!(
             before.contains("C2 attempt=") && !before.contains(" complete=0 "),
             "{before}"

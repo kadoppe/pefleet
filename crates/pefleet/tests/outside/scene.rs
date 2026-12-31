@@ -1309,7 +1309,46 @@ impl Drop for Scene {
 #[must_use = "it ends at once if it is not kept in a variable"]
 pub struct Daemon(Child);
 
+pub struct Paused<'a>(&'a mut Daemon);
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        // SAFETY: waitid did not reap this child. It still owns its PID.
+        unsafe { libc::kill(self.0.pid().cast_signed(), libc::SIGCONT) };
+    }
+}
+
 impl Daemon {
+    /// Stop between checkpoints. A stopped writer must not hold the
+    /// queue lock that the daemon needs to record a stalled listener.
+    pub fn pause_between_writes(&mut self, scene: &Scene) -> Paused<'_> {
+        let engine = pefleet::engine::Engine::new(scene.stage.settings(&[]));
+        let _lock = engine.lock().unwrap();
+        self.signal(libc::SIGSTOP);
+        let guard = Paused(self);
+        scene.wait_until("child stopped", || {
+            // SAFETY: zero is valid for this C structure.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // Consume this stop so the next pause cannot see it. Never reap exits.
+            let flags = libc::WSTOPPED | libc::WNOHANG;
+            // SAFETY: info is writable. Leave reaping to Child.
+            if unsafe { libc::waitid(libc::P_PID, guard.0.pid() as _, &mut info, flags) } != 0 {
+                assert_eq!(
+                    io::Error::last_os_error().kind(),
+                    io::ErrorKind::Interrupted
+                );
+                return false;
+            }
+            // SAFETY: waitid initialized the PID or left it zero.
+            if unsafe { info.si_pid() } == 0 {
+                return false;
+            }
+            assert_eq!(info.si_code, libc::CLD_STOPPED);
+            true
+        });
+        guard
+    }
+
     pub fn pid(&self) -> u32 {
         self.0.id()
     }

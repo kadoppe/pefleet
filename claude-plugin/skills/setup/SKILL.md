@@ -38,6 +38,8 @@ Run `pefleet doctor`. It changes nothing, and works without a queue. Look also f
 
 ## 2. The machine
 
+If asked for continuous monitoring, check the original conversation's access with `pefleet check`, `pefleet list` and, if help lists it, `pefleet monitor status`. Check for `monitor watch --bound STATE --if-on EPOCH --continuous` and `monitor recover` in help. Check the matching operate helper's help, local Codex CLI `codex queue --help` or Claude Code Monitor availability and a separate warning route. Send nothing. Leave activation to the original operator following operate/events.md. An ongoing watch can start paid turns indefinitely and Codex CLI cannot see drafts. Never extend a trial or install a watcher during setup.
+
 - Pass on what `doctor` says would stop a goal, with its repairs. A login and the question about trust are for the person.
 - If `doctor` says that another pefleet is in the `PATH`, tell the person. Workers reach the right one, but a command that you or the person types can reach the other, so propose to update or remove that one.
 - **The agent the person talks to.** If they want Codex CLI and `PEFLEET_ORCHESTRATE_KIND` is among the settings in the documentation of their version, propose `PEFLEET_ORCHESTRATE_KIND=codex` in `STATE/pefleet.conf`. Explain that `pefleet orchestrate` starts fresh and `pefleet orchestrate resume UUID` needs the ID of their closed thread. Point to "Skills for Codex CLI" in the documentation. Keep worker settings separate.

@@ -180,7 +180,8 @@ pub enum Phase {
 #[derive(Debug, Deserialize)]
 pub struct Wake {
     pub valid: bool,
-    pub remaining: u32,
+    /// None only for an explicitly continuous grant.
+    pub remaining: Option<u32>,
     pub phase: Phase,
     pub new_work: bool,
 }
@@ -198,16 +199,26 @@ impl Wake {
         use WakeDecision::*;
         if !self.valid
             || self.phase == Phase::Uncertain
-            || (self.remaining == 0 && self.phase == Phase::Quiet)
+            || (self.remaining == Some(0) && self.phase == Phase::Quiet)
         {
             Stop
-        } else if self.remaining > 0
+        } else if self.remaining != Some(0)
             && self.new_work
-            && matches!(self.phase, Phase::Quiet | Phase::Sent)
+            && (self.phase == Phase::Quiet || self.remaining.is_some() && self.phase == Phase::Sent)
         {
             Offer
         } else {
             Wait
         }
+    }
+}
+
+/// Backoff after a proven pre-submission loss. Only a receipt or sustained
+/// healthy scans start a fresh streak. None means suspend.
+pub fn recovery_delay(failures: u8) -> Option<i64> {
+    match failures {
+        1 => Some(5),
+        2 => Some(15),
+        _ => None,
     }
 }

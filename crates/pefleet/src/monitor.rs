@@ -182,12 +182,18 @@ fn load(home: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         result => result.map_err(|error| bad(error.to_string()))?,
     };
-    if !file
-        .metadata()
-        .map_err(|error| bad(error.to_string()))?
-        .is_file()
-    {
+    let meta = file.metadata().map_err(|error| bad(error.to_string()))?;
+    if !meta.is_file() {
         return Err(bad("expected a regular file".into()));
+    }
+    if name == wake::FILE {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions.
+        // A simultaneous atomic replacement can unlink the opened snapshot.
+        if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 || meta.nlink() > 1
+        {
+            return Err(bad("expected a private grant".into()));
+        }
     }
     let record = serde_json::from_reader(std::io::BufReader::new(file))
         .map_err(|error| bad(error.to_string()))?;
@@ -362,6 +368,9 @@ impl Monitor {
             self.interrupted();
             return Ok(Notice::None);
         }
+        if let Err(error) = wake::overdue(engine) {
+            *warning = Some(error);
+        }
         let revision = delivery::revision(home);
         let cursor = delivery::load(home);
         let evidence = |d: &delivery::Delivery| -> Result<_, String> {
@@ -418,7 +427,12 @@ impl Monitor {
         };
         self.continuous = true;
         let at = now();
-        if monitor::observe(queue, prior, seen, at, reply.is_some()).0 == before {
+        // Next is seen only once. Even if the offer looks too old to
+        // restore monitoring, check it against the latest sleep record
+        // before remembering its ID and treating it as merely pending.
+        if !matches!(seen, Listener::Next { .. })
+            && monitor::observe(queue, prior, seen, at, reply.is_some()).0 == before
+        {
             self.pending = pending;
             return Ok(Notice::None);
         }
@@ -434,6 +448,13 @@ impl Monitor {
         {
             return Ok(Notice::None);
         }
+        // The machine can sleep after the round started. As for a queue
+        // decision, sample the time first and account for sleep under the
+        // same lock before charging any of that time to the listener.
+        engine.write_sleep_in(&lock).map_err(|why| {
+            why.outage()
+                .map_or_else(|| "cannot record sleep".to_owned(), |fault| fault.why)
+        })?;
         self.pending = pending;
         let current = lock.read()?;
         current.check_usable()?;
@@ -443,6 +464,11 @@ impl Monitor {
         let (after, notice) = monitor::observe(&current, prior, seen, at, unread);
         if before != after {
             save(engine, after)?;
+        }
+        if matches!(notice, Notice::Loss | Notice::Stalled | Notice::Uncollected)
+            && wake::suspension(engine).is_some()
+        {
+            return Ok(Notice::None);
         }
         Ok(notice)
     }

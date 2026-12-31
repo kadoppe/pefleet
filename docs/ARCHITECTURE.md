@@ -60,6 +60,8 @@ This is what keeps it free of input and output:
 
 The kernel's monitor module decides whether new work can trigger another notice. The orchestrator in `monitor/wake.rs` binds grant, owner, reservation and receipt under the queue lock. The command in `wait.rs` previews later work on a copy of the cursor. Only the owning host knows whether a conversation received a tool result. The shipped operate skill and its client adapter handle that evidence.
 
+The kernel also supplies the retry schedule. `monitor/wake/continuous.rs` persists consecutive failures and claims a suspension warning before notifying outside the lock. The daemon can report overdue work but cannot start a conversation. The adapters supervise their own reader and check input ownership.
+
 ## The orchestrator
 
 | Module | Subject |

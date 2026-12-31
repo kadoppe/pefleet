@@ -68,7 +68,7 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
-For continuous monitoring follow [events.md](events.md) at setup, during work, on return, after waits and before yielding. Reconcile after daemon exit. Report gaps. Bound wake and Codex CLI hints need separate consent. Hints prove no wake.
+For continuous monitoring follow [events.md](events.md) at setup, during work, on return, after waits and before yielding. Reconcile after daemon exit. Report gaps. Paid wake needs explicit finite or ongoing consent. Never upgrade a trial. Hints prove no wake.
 
 Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 
