@@ -311,12 +311,18 @@ fn a_home_that_goes_while_the_daemon_is_busy_is_not_created_again() {
 #[test]
 fn a_daemon_does_not_wait_for_a_queue_that_went_with_the_rest_of_the_home() {
     let s = Scene::new();
-    let (home, runs) = (s.0.home(), s.0.dir.join("runs"));
+    let home = s.0.home();
+    let runs = home.join("runs");
+    let finish = s.0.dir.join("finish");
     let check = home.join("extensions/slow");
     std::fs::create_dir_all(check.parent().unwrap()).unwrap();
     script(
         &check,
-        &format!("#!/bin/bash\ntouch '{}'\nsleep 1", runs.display()),
+        &format!(
+            "#!/bin/bash\ntouch '{}'\nfor _ in {{1..600}}; do [ -e '{}' ] && exit 0; sleep 0.05; done\nexit 1",
+            runs.display(),
+            finish.display()
+        ),
     );
     let steps = s.0.dir.join("steps.json");
     write(
@@ -327,13 +333,32 @@ fn a_daemon_does_not_wait_for_a_queue_that_went_with_the_rest_of_the_home() {
     s.fine(&["start"]);
     let pid = daemon::running(&home).unwrap();
     s.wait_until("the check runs", || runs.exists());
-    for entry in fs::read_dir(&home).unwrap() {
-        let path = entry.unwrap().path();
-        match path.is_dir() {
-            true => fs::remove_dir_all(path).unwrap(),
-            false => fs::remove_file(path).unwrap(),
+    let entries: Vec<_> = fs::read_dir(&home)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    // Force the race where a file disappears between listing and removal.
+    assert!(entries.contains(&runs));
+    fs::remove_file(&runs).unwrap();
+    for path in entries {
+        let removed = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(error) = removed {
+            // A missing child of a still present directory is not enough.
+            assert!(
+                error.kind() == std::io::ErrorKind::NotFound
+                    && fs::symlink_metadata(&path)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                "removing {}: {error}",
+                path.display()
+            );
         }
     }
+    assert!(!s.0.queue().try_exists().unwrap());
+    write(&finish, "");
     s.wait_until("it ends", || !pefleet::store::is_alive(pid));
 }
 
