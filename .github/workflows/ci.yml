@@ -41,6 +41,27 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast
         env:
           FAKE_CLOCK: required
+      # Optional evidence for the first attempt on main. Only this job can
+      # produce it, after testing all the extension cases.
+      - name: Compare Mac inputs
+        id: mac
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && github.event_name != 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          if fingerprint=$(packaging/mac-inputs.sh); then
+            echo "$fingerprint" > "$RUNNER_TEMP/mac-inputs"
+            echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Record Mac inputs
+        if: steps.mac.outputs.fingerprint != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-v1-${{ github.sha }}-${{ github.run_id }}-1-${{ steps.mac.outputs.fingerprint }}
+          path: ${{ runner.temp }}/mac-inputs
+          if-no-files-found: error
       # Not a part of the tests, because it asks GitHub for the newest release
       - name: Compare what was promised with the newest release
         if: ${{ !cancelled() && runner.os == 'Linux' }}
