@@ -36,9 +36,17 @@ cannot authenticate a caller.
 
 ## What crosses the boundary
 
-The following is a draft. The baseline is pefleet at `4353e7ef` and the reviewed
-#270 changes at `27d771724868eb629a334b98a5a67b5459e73c38`. #270 owns the field
-definitions and local presentation. See its “Writing a card” in
+**Ownership.** pehq defines and versions the canonical card schema and the
+registration API for all producers. It specifies the request, required fields,
+validation, errors, idempotency and compatibility. pefleet is a client. It maps
+its own cards to that API and keeps queue state and execution authority local.
+Other producers need no pefleet goals, stops or commits. pehq has no dependency
+on pefleet.
+
+The following draft describes needs to check against pehq's contract.
+It defines no public pefleet export format. The baseline is pefleet at `4353e7ef` and the reviewed
+#270 changes at `27d771724868eb629a334b98a5a67b5459e73c38`. #270 defines
+pefleet's local fields and presentation. See its “Writing a card” in
 [Operating](docs/OPERATING.md#writing-a-card), `Text::author` and `Card::may_answer`
 in [kernel cards](crates/pefleet-kernel/src/cards.rs), and `reply_forms` in
 [inbox entries](crates/pefleet/src/inbox_view/inbox/entries.rs) at that revision.
@@ -141,8 +149,10 @@ These are source walkthroughs and proposed recovery checks.
 
 ## Remaining work
 
-Before freezing the contract, compare the actual landed #270 revision with
-the reviewed one, including its schema, docs and saved results. Recheck the
+At v0.27.0 (`0b196f28`), the kernel card definitions, card command and inbox
+entries match the reviewed #270 revision. Before implementing the mapping,
+obtain pehq's versioned registration contract and conformance fixtures.
+Use synthetic data only and treat any local stand-in as provisional. Check the
 standalone question, park and review cases in [inbox tests](crates/pefleet/tests/outside/inbox.rs),
 the reviewed park in [review tool tests](crates/pefleet/tests/outside/review_tools.rs)
 and the condition cases in [the card spec](spec/cards.json).
