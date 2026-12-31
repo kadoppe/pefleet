@@ -40,7 +40,7 @@ fn at_gate(s: &mut Scene, gate: &Value) {
     s.behave("a", if asks { "working" } else { "commit:work.txt" });
     s.run("tick");
     if asks {
-        let card = json!({"title": "Which?", "about": "A", "decide": "1. Old or new?", "recommend": "1: new", "unsure": "U"});
+        let card = json!({"title": "Which?", "about": "A", "decide": "1. Old or new?", "recommend": "1: new", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "U"});
         write(&s.dir().join("card.json"), &card.to_string());
         s.run(&format!("card --goal a --commit {} card.json", tip(s)));
         s.finish("a");

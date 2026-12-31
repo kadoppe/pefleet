@@ -170,6 +170,8 @@ If `pefleet help` lists `--no-pr`, a worker on a PR pipeline can propose finishi
 
 ## 6. Write the brief
 
+If `pefleet help` lists `--purpose`, give `pefleet add` a short, safe summary of the intended outcome with that option. Use the reader's language, one or two lines and at most 200 characters. It appears in inbox and on goal cards. Leave out private details and never paste the prompt.
+
 Leave out what would be empty.
 
 ```text

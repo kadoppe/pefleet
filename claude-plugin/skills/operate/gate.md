@@ -1,5 +1,7 @@
 # At a gate
 
+If help lists `--purpose`, read REPLIES before acting. A written note at an ordinary gate leaves it shut. A questions gate routes the written answer back to the worker. Check the review requirement and scope of yes separately.
+
 If `pefleet help` lists `--no-pr` for `pefleet card` and the gate is `finish-without-pr`, show the person the reason, result links and work they would waive, including manual verification. Leave both answers to them in `pefleet inbox`. Never substitute `approve` or `done`. See “Finishing without a pull request” in GATES.md.
 
 For a refusal or a possible withdrawal, follow [withdraw.md](withdraw.md) first. Finishing an evaluation requires consent even if its conclusion is to drop the idea.

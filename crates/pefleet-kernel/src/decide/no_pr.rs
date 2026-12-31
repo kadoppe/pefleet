@@ -21,7 +21,8 @@ impl crate::cards::Text {
                 && !url.contains(['\\', '<', '>', '"'])
         };
 
-        self.more.iter().all(link)
+        self.wait_only.is_none()
+            && self.more.iter().all(link)
             && self.options.is_empty()
             && self.yes.is_none()
             && [
@@ -89,8 +90,12 @@ impl Goal {
         self.no_pr_plan(config).as_ref() == Some(&request["plan"])
             && request["context"] == self.no_pr_context()
             && request["revision"].as_str().is_some_and(|s| !s.is_empty())
-            && crate::cards::Text::read(&request["card"], true)
-                .is_ok_and(|text| text.valid_for_no_pr())
+            && (if request["card"].get("purpose").is_some() {
+                crate::cards::Text::author(request["card"].clone(), true, self.text("purpose"))
+            } else {
+                crate::cards::Text::read(&request["card"], true)
+            })
+            .is_ok_and(|text| text.valid_for_no_pr())
             && request["evidence"]["commit"]
                 .as_str()
                 .is_some_and(|s| !s.is_empty())

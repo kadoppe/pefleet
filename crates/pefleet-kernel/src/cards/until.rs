@@ -163,6 +163,9 @@ impl Card {
         cards: &[Card],
     ) -> Result<(), String> {
         let condition=parse(value).ok_or("invalid until condition. Use at YYYY-MM-DD, goal ID done, card NAME answered, a PR condition or only the person can end this")?;
+        if self.text.wait_only == Some(true) && matches!(condition, Until::Person) {
+            return Err("wait_only needs an external until condition".into());
+        }
         if !matches!(condition, Until::Person)
             && (self.blocks()
                 || self.to.is_some()
@@ -379,10 +382,11 @@ impl Card {
         if matches!(parse(value), Some(Until::Goal(_) | Until::Question(_))) {
             expires = Some(now.saturating_add(interval.saturating_mul(2).max(30)));
         }
+        let check = kept || self.text.wait_only == Some(true);
         let reason = match disposition {
             Deferred => format!("waiting for {value}"),
-            Person if kept => format!("operator to check the outcome ({value})"),
-            Unknown if kept => format!("operator to check the wait ({value})"),
+            Person if check => format!("operator to check the outcome ({value})"),
+            Unknown if check => format!("operator to check the wait ({value})"),
             Person => format!("your decision ({value})"),
             ProposeClose => format!(
                 "propose closing {}: {}",

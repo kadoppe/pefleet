@@ -738,6 +738,7 @@ fn asked_in(card: &Value) -> String {
     for (title, key) in [
         ("This is what was asked", "decide"),
         ("This was recommended", "recommend"),
+        ("Reason", "reason"),
     ] {
         let text = card[key].as_str().unwrap_or_default().trim();
         if !text.is_empty() {
@@ -839,10 +840,27 @@ pub fn edit(editor: &str, entry: &Value, text: &str) -> Result<String, String> {
     let file = scratch.path().join("answer.md");
     let card = &entry["card"];
     let part = |key: &str| card[key].as_str().unwrap_or_default().trim();
-    let below = ["title", "about", "decide", "recommend", "unsure"].map(part);
+    let below = [
+        "title",
+        "about",
+        "purpose",
+        "progress",
+        "obstacle",
+        "decide",
+        "recommend",
+        "reason",
+        "waits",
+        "until",
+        "unsure",
+    ]
+    .map(part);
     // A goal at a gate can have no card.
     let below = match card.is_object() {
-        true => below.join("\n\n"),
+        true => below
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
         false => entry["first_line"].as_str().unwrap_or_default().into(),
     };
     let whole = format!(

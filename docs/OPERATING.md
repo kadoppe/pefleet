@@ -502,7 +502,7 @@ Use `pefleet init` only if you want a new queue.
 
 If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
 
-The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate or when it needs a human decision, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
+The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate or when it needs a human decision, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see its explicit purpose or its ID, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 With a [follower](#who-has-the-next-move), a gate is in the list only if the next move is yours. One that waits for others, for CI or for its worker is hidden, with or without a card, and the first line counts it: `4 need you · hidden: 25 wait for others, 3 for workers`. `h` shows what is hidden, and hides it again. Without a follower, nobody can say whose move it is, so every gate is listed.
 
@@ -623,6 +623,14 @@ If the page fails, copy `pefleet continue --prepare-login REF ID` from inbox for
 
 #### Writing a card
 
+Ask for one concrete action with its parameters or offer alternatives. If you cannot say which you recommend and why, investigate first. The fields below apply to new and replacement cards in JSON and line form. Blank fields are refused by name, even with `--as-is`. Old cards remain readable. Update the workers, operator skills and inbox readers together.
+
+Give `pefleet add` a safe summary with `--purpose TEXT` (one or two nonempty lines, 200 characters total). Each goal card gets that summary automatically. Omit the field when the goal supplies it. Otherwise write `purpose` yourself, including for a standalone question without a queue. Never copy the prompt. Cite safe goal, PR and notes references in `more` where useful.
+
+REPLIES shows the current forms. A binary proposal accepts yes or no. Alternatives accept a numbered option. Both allow free text where offered. A gate verdict goes to pefleet. Read the review and return step before answering. Written answers at a questions gate go back to the worker. Ordinary park replies go to the operator and leave the goal parked.
+
+**Waiting without a decision.** On a park with only an external dependency, use a factual title, `wait_only: true` and a specific `until` below. Give purpose, about, progress, obstacle, waits and unsure. Omit decide, recommend, reason, options, pick, yes and blocks. No login, person-only or obsolescence condition fits. You can send a note. There is no vote on the condition. When due or unknown the operator checks the outcome. A proposal with just `until` retains its decision. A wait after a reply keeps that reply as described below.
+
 **When the person has decided to wait and the goal stays parked**, leave the card open. After a successful `pefleet card --take --goal ID`, check the work, stop and latest reply. Use its `answer_ref` as REF. Taking the answer alone records no decision. Closing a taken card at its current park is refused. A statement for the next gate with `--nothing-open` cannot replace a recorded decision at that park.
 
 1. Record what you did with `pefleet card --keep --goal ID --from-answer REF --say TEXT`. Include `--until 'goal OTHER done'` in the same command if the other goal already exists. Otherwise the reply and report stay under YOU HAVE ANSWERED with an operator task to identify the dependency.
@@ -650,8 +658,13 @@ A person returning to a project should be able to decide from the card alone. Pu
 | `title` | One short question naming the work, action and scope. A yes or no should settle a binary choice |
 | `about` (WHY NOW / EVIDENCE) | Start with one short sentence on what changes, when and why it matters now. Include the limit most likely to affect the choice. Then give the strongest evidence first. Say where to look, what to verify and what you found |
 | `more` | One safe target per line or list entry in the order cited in `about`. Keep paths and URLs intact |
+| `purpose` | What result the goal or question is meant to achieve |
+| `progress` | What is done, what remains and where the decision fits |
+| `obstacle` | What the author tried and ran into |
+| `waits` | What is blocked and what will unblock it, even when no other goal waits |
+| `reason` | The fact behind each recommendation, numbered to match when needed |
 | `decide` (CHOICES) | Give the effect of each choice, what stays unchanged, what still needs approval and the cost of waiting |
-| `recommend` (RECOMMENDED) | Pick one choice and explain the deciding fact. Distinguish local tests, CI and unresolved review findings |
+| `recommend` (RECOMMENDED) | Pick one choice. Give the deciding fact in `reason`. Distinguish local tests, CI and unresolved review findings |
 | `unsure` (NOT SURE) | What remains untested or uncertain and what could go wrong |
 
 Use [1], [2] in `about` to match the numbers that `inbox` shows beside the targets. Name the section, check, diff hunk or file and symbol or lines. Keep the finding on the card so the reader can decide without opening a link. Without a target, give the observation or say which check is missing. Leave out private details. Older cards still show their references in order. The view adds no claims about them.
@@ -756,7 +769,12 @@ Here the person controls the directory restriction. If a tool also needs permiss
   "title": "Approve the inbox evidence layout for local landing?",
   "about": "Readers can check the evidence before choosing.\n[1] In pages, check that more appears above decide in both views.",
   "decide": "Yes starts local landing only. No sends the layout back for changes. Waiting keeps the old order and blocks landing.",
-  "recommend": "Yes. The two views share the same rendering path, so readers see the same order.",
+  "purpose": "Make approval evidence easy to verify.",
+  "progress": "Both views updated. Local landing remains.",
+  "obstacle": "Readers had to scroll back to match a source.",
+  "waits": "Landing awaits this review.",
+  "recommend": "Yes.",
+  "reason": "The two views share the same rendering path, so readers see the same order.",
   "unsure": "CI is unverified. Long links can still require scrolling.",
   "more": [
     "crates/pefleet/src/inbox_view/inbox/entries.rs"
@@ -779,13 +797,18 @@ title: Approve the inbox evidence layout for local landing?
 about: Readers can check the evidence before choosing.
 [1] In pages, check that more appears above decide in both views.
 decide: Yes starts local landing only. No sends the layout back for changes. Waiting keeps the old order and blocks landing.
-recommend: Yes. The two views share the same rendering path, so readers see the same order.
+purpose: Make approval evidence easy to verify.
+progress: Both views updated. Local landing remains.
+obstacle: Readers had to scroll back to match a source.
+waits: Landing awaits this review.
+recommend: Yes.
+reason: The two views share the same rendering path, so readers see the same order.
 unsure: CI is unverified. Long links can still require scrolling.
 more: crates/pefleet/src/inbox_view/inbox/entries.rs
 CARD
 ```
 
-- All of the keys are required except `more`, which has links and files, and `options`, with 2 to 6 answers to choose from. An option is one line of at most 100 characters. A card about a gate can have none.
+- For a decision, supply the fields above except an automatic purpose and optional `more`, which has links and files, and optional `options`, with 2 to 6 answers to choose from. With options, supply `pick`, the number of the recommended option starting at 1. An option is one line of at most 100 characters. A card about a gate can have none.
 - `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
@@ -873,6 +896,7 @@ It is called as `NAME check`, at the top of the main checkout, with all settings
 
 ```json
 {"card": {"title": "Let search include tags?", "about": "...", "decide": "...", "recommend": "...", "unsure": "...",
+  "purpose": "...", "progress": "...", "obstacle": "...", "waits": "...", "reason": "...",
   "blocks": null, "more": ["https://example.com/web/issues/12"], "options": []}}
 ```
 

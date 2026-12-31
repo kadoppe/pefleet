@@ -37,8 +37,6 @@ const LOOK_AGAIN: i64 = 30;
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The same for the first look, which is the only one without a terminal. It has to be over before the view gives up on it.
 const FIRST_PATIENCE: Duration = Duration::from_millis(2500);
-/// The most characters of the first line of a prompt. Some prompts are a single line.
-const FIRST_LINE: usize = 200;
 
 /// For how many seconds the person sees what came of an answer
 const DONE: i64 = 86400;
@@ -591,12 +589,8 @@ fn of_queue(
         let card = card.filter(|_| needs["why"] != "dialog");
         let work = works.known.get(id).map(|(_, work)| work);
         let holds_up = waits.holds_up(id);
-        let prompt = text(goal.get("prompt"));
-        let mut lines = prompt
-            .lines()
-            .map(|line| line.trim_start_matches('#').trim());
-        let first_line = lines.find(|line| !line.is_empty()).unwrap_or_default();
-        let first_line: String = first_line.chars().take(FIRST_LINE).collect();
+        // The prompt can contain private instructions even on the first line.
+        let first_line = goal.text("purpose").unwrap_or_default();
         let has_place = goal.text("pane").is_some() || goal.text("workspace").is_some();
         let mut entry = json!({
             "name": id,

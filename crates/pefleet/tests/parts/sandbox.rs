@@ -43,8 +43,7 @@ impl Scene {
     }
 
     fn card(&self, title: &str) {
-        let card =
-            json!({"title": title, "about": "A", "decide": "D", "recommend": "R", "unsure": "U"});
+        let card = json!({"title": title, "about": "A", "decide": "D", "recommend": "R", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "U"});
         write(&self.dir("card.json"), &card.to_string());
     }
 

@@ -37,7 +37,7 @@ fn no_pr(s: &mut Scene, pipeline: &str, step: &str) {
     let tip = s.tip("pefleet/a");
     write(
         &s.dir().join("question"),
-        "title: Finished elsewhere?\nabout: Already covered elsewhere.\ndecide: End here?\nrecommend: Yes.\nunsure: Check the result.\nmore: https://example.org/pull/7\nhttps://example.org/pull/8\n",
+        "title: Finished elsewhere?\nabout: Already covered elsewhere.\ndecide: End here?\nrecommend: Yes.\npurpose: Check the change\nprogress: Built\nobstacle: Review pending\nreason: Checks passed\nwaits: Release pending\nunsure: Check the result.\nmore: https://example.org/pull/7\nhttps://example.org/pull/8\n",
     );
     let command = format!(
         "card --goal a --no-pr {} --commit {} question",
@@ -260,7 +260,7 @@ pub fn write_card(s: &Scene, title: &str) {
         "about": "The search only looks at the text of a page.",
         "decide": "May this go onto main?",
         "recommend": "Yes.",
-        "unsure": "Nobody has tried it on a large site.",
+        "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "Nobody has tried it on a large site.",
     });
     write(&s.dir().join("card.json"), &card.to_string());
 }
@@ -297,7 +297,7 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         let shown = inbox(s);
         assert!(shown.starts_with("1 needs you\n"), "{shown}");
         for what in [
-            "search: Include tags in the search\n",
+            "search\n",
             "No card. Nobody has written what this is about",
             "pefleet approve search\n",
         ] {
@@ -809,6 +809,7 @@ fn a_choice_is_no_news_but_a_different_question_in_the_same_second_is() {
         let file = s.dir().join("card.json");
         let mut card: Value = serde_json::from_str(&read(&file)).unwrap();
         card["options"] = json!(["CSV", "JSON"]);
+        card["pick"] = json!(1);
         write(&file, &card.to_string());
         s.run("card release card.json --from notes");
         edit_card(s, "asked_at", json!(1));
@@ -1174,7 +1175,7 @@ fn a_checker_of_the_person_can_refuse_the_text_of_a_card() {
             "about": "The search only looks at the text of a page.",
             "decide": "May this go onto main?",
             "recommend": "Yes.",
-            "unsure": "Nobody has tried it on a large site.",
+            "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "Nobody has tried it on a large site.",
             "blocks": null, "more": [], "options": [],
         }});
         assert_eq!(got, wanted);
@@ -1449,11 +1450,11 @@ esac"#,
 #[test]
 fn card_context_keeps_both_old_forms_and_their_choices() {
     play_on_one_terminal(|s| {
-        let lines = "title: Keep the sample?\nabout: Demo ended. CI did not run.\ndecide: Choose its fate.\noptions: Keep it\nDelete it\nyes: 1\nrecommend: Reuse it.\nunsure: Date unknown.";
+        let lines = "title: Keep the sample?\nabout: Demo ended. CI did not run.\ndecide: Choose its fate.\noptions: Keep it\nDelete it\nyes: 1\npick: 1\nrecommend: Reuse it.\npurpose: Check the change\nprogress: Built\nobstacle: Review pending\nreason: Checks passed\nwaits: Release pending\nunsure: Date unknown.";
         let card = json!({
             "title": "Keep the sample?", "about": "Demo ended. CI did not run.", "decide": "Choose its fate.",
-            "options": ["Keep it", "Delete it"], "yes": 1,
-            "recommend": "Reuse it.", "unsure": "Date unknown."
+            "options": ["Keep it", "Delete it"], "yes": 1,"pick":1,
+            "recommend": "Reuse it.", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "Date unknown."
         });
         for input in [lines.to_string(), card.to_string()] {
             write(&s.dir().join("sample"), &input);
@@ -1511,7 +1512,7 @@ fn card_openings_locate_the_action_before_the_evidence() {
         play_on_one_terminal(|s| {
             let card = json!({
                 "title": title, "about": format!("{about} Evidence follows."),
-                "decide": "Make this change?", "recommend": "Yes.", "unsure": "Timing unknown."
+                "decide": "Make this change?", "recommend": "Yes.", "purpose":"Check the change","progress":"Built","obstacle":"Review pending","reason":"Checks passed","waits":"Release pending","unsure": "Timing unknown."
             });
             write(&s.dir().join("card.json"), &card.to_string());
             s.run("card sample card.json");
@@ -1683,7 +1684,7 @@ fn clarification_changes_the_next_card_and_counts_decisions_once() {
             write(
                 &s.dir().join("draft"),
                 &format!(
-                    "title: Cache the manual?\nabout: {about}\ndecide: Keep a local copy\nrecommend: Yes\nunsure: Disk use\n"
+                    "title: Cache the manual?\nabout: {about}\ndecide: Keep a local copy\nrecommend: Yes\npurpose: Check the change\nprogress: Built\nobstacle: Review pending\nreason: Checks passed\nwaits: Release pending\nunsure: Disk use\n"
                 ),
             );
             let issue = format!("card release draft --guidance-used {stamp}");
@@ -1980,5 +1981,138 @@ fn kept_park_checks_the_latest_reply_and_stop_and_preserves_reports() {
                 .any(|c| c.to_string().contains("First report")
                     && c.to_string().contains("Second report"))
         );
+    });
+}
+
+#[test]
+fn standalone_decision_and_legacy_question() {
+    play_on_one_terminal(|s| {
+        let path = s.dir().join("format");
+        let question = json!({"title":"Which export for orders?", "purpose":"Import orders",
+            "about":"The importer rejected JSON.", "progress":"Orders ready", "obstacle":"JSON refused",
+            "decide":"Export JSON or CSV", "options":["JSON","CSV"], "pick":2,
+            "recommend":"CSV", "reason":"Only CSV is accepted", "waits":"Import awaits export", "unsure":"Large batches"});
+        write(&path, &question.to_string());
+        s.run("card format format");
+        let shown = inbox(s);
+        for field in [
+            "Import orders",
+            "Orders ready",
+            "JSON refused",
+            "2  CSV",
+            "Only CSV is accepted",
+            "Import awaits export",
+            "option",
+            "free text",
+        ] {
+            assert!(shown.contains(field), "{shown}");
+        }
+        let (saved, mut old) = the_card(s);
+        for key in ["purpose", "progress", "obstacle", "reason", "waits", "pick"] {
+            old.as_object_mut().unwrap().remove(key);
+            for bad in [Value::Null, json!("  "), json!(false)] {
+                let mut invalid = question.clone();
+                invalid[key] = bad;
+                write(&path, &invalid.to_string());
+                assert!(s.refused("card format --as-is format").contains(key));
+            }
+        }
+        for bad in [0, 3] {
+            let mut invalid = question.clone();
+            invalid["pick"] = bad.into();
+            write(&path, &invalid.to_string());
+            assert!(s.refused("card format format").contains("pick"));
+        }
+        assert_eq!(the_card(s).1["pick"], 2);
+        write(&saved, &old.to_string());
+        let shown = inbox(s);
+        assert!(
+            shown.contains("Which export")
+                && shown.contains("free text")
+                && shown.contains("2  CSV"),
+            "{shown}"
+        );
+    });
+}
+
+#[test]
+fn standalone_park_and_condition_have_different_replies() {
+    play_on_one_terminal(|s| {
+        s.run("add a PRIVATE --purpose 'Verify import'");
+        s.edit("a", "status", json!("park"));
+        s.edit("a", "parked_at", json!(5));
+        s.edit("a", "park_reason", json!("waiting for fixture"));
+        assert!(!inbox(s).contains("PRIVATE"));
+        let file = s.dir().join("check");
+        let common = "about: The import check stopped.\nprogress: Built\nobstacle: Fixture missing\nwaits: Test awaits fixture\nunsure: CI";
+        write(
+            &file,
+            &format!(
+                "title: Provide fixture?\n{common}\ndecide: Supply or skip\nrecommend: Supply\nreason: Needed for coverage"
+            ),
+        );
+        s.run("card --goal a check");
+        let shown = inbox(s);
+        assert!(
+            shown.contains("Verify import")
+                && shown.contains("yes")
+                && shown.contains("free text")
+                && !shown.contains("PRIVATE"),
+            "{shown}"
+        );
+        let wait = format!("title: Waiting for fixture\n{common}\nwait_only: true");
+        write(&file, &wait);
+        assert!(s.refused("card --goal a check").contains("until"));
+        s.run("add fixture Generate");
+        write(&file, &format!("{wait}\nuntil: goal fixture done"));
+        s.run("card --goal a check");
+        let hidden = inbox(s);
+        assert!(
+            hidden.contains("No decision requested")
+                && hidden.contains("waiting for goal fixture done"),
+            "{hidden}"
+        );
+        write(&file, &format!("{wait}\nuntil: at 2020-01-01"));
+        s.run("card --goal a check");
+        let shown = inbox(s);
+        assert!(
+            shown.contains("No decision")
+                && shown.contains("Test awaits fixture")
+                && shown.contains("free text")
+                && !shown.contains("your decision")
+                && !shown.contains("CHOICES"),
+            "{shown}"
+        );
+        assert_eq!(the_card(s).1["purpose"], "Verify import");
+        s.refused("card --goal a --until 'only the person can end this'");
+    });
+}
+
+#[test]
+fn standalone_review_explains_the_verdict() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let file = s.dir().join("review");
+        let command = format!(
+            "card --goal search --commit {} review",
+            s.tip("pefleet/search").trim()
+        );
+        let review = "title: Approve tag search?\npurpose: Find tagged pages\nabout: Search now checks tags.\nprogress: Index built\nobstacle: Existing pages lack tags\nwaits: Deployment awaits review\ndecide: Accept index or revise\nrecommend: Accept\nunsure: Scale";
+        write(&file, review);
+        assert!(s.refused(&command).contains("reason"));
+        write(&file, &format!("{review}\nreason: Search tests passed"));
+        s.run(&command);
+        let shown = inbox(s);
+        for field in [
+            "Find tagged pages",
+            "Index built",
+            "Existing pages lack tags",
+            "Search tests passed",
+            "Deployment awaits review",
+            "verdict",
+            "free text",
+        ] {
+            assert!(shown.contains(field), "{shown}");
+        }
     });
 }
