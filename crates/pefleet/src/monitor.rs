@@ -418,7 +418,12 @@ impl Monitor {
         };
         self.continuous = true;
         let at = now();
-        if monitor::observe(queue, prior, seen, at, reply.is_some()).0 == before {
+        // Next is seen only once. Even if the offer looks too old to
+        // restore monitoring, check it against the latest sleep record
+        // before remembering its ID and treating it as merely pending.
+        if !matches!(seen, Listener::Next { .. })
+            && monitor::observe(queue, prior, seen, at, reply.is_some()).0 == before
+        {
             self.pending = pending;
             return Ok(Notice::None);
         }

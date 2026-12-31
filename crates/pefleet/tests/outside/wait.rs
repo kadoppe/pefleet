@@ -679,6 +679,8 @@ fn receipt_between_daemons_starts_a_new_grace_even_with_more_news() {
         });
         let stopped = child.pause_between_writes(s);
         let scan = delivery()["scan"].clone();
+        // From 180 to 600 is less than the 600 seconds after which
+        // the untaken answer itself would trigger a new offer.
         s.ahead(600);
         s.wait_until("stalled scan", || {
             s.notices_about("stalled queue listener") == 1
@@ -686,7 +688,18 @@ fn receipt_between_daemons_starts_a_new_grace_even_with_more_news() {
         assert_eq!(delivery()["scan"], scan);
         drop(stopped);
         s.wait_until("scan resumed", || {
-            delivery()["scan"] != scan && s.notices_about("queue wait resumed") == 3
+            let latest = delivery();
+            assert!(
+                child.is_running(),
+                "{}",
+                read(&s.stage.stub.join("between.complained"))
+            );
+            assert!(
+                latest["pending"].is_null(),
+                "unexpected offer: {}",
+                read(&path)
+            );
+            latest["scan"] != scan && s.notices_about("queue wait resumed") == 3
         });
         assert_eq!(s.notices_about("uncollected"), 2);
         assert_eq!(s.notices_about("stalled queue listener"), 1);
