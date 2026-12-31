@@ -602,7 +602,15 @@ fn receipt_between_daemons_starts_a_new_grace_even_with_more_news() {
         s.run("monitor on");
         let daemon = s.daemon();
         s.wait_until("park", || s.log().contains("RUN waiting"));
+        let monitor =
+            || serde_json::from_str::<Value>(&read(&s.home().join("monitor.json"))).unwrap();
+        let delivery = || {
+            serde_json::from_str::<Value>(&read(&s.home().join("wait.json"))).unwrap()["delivery"]
+                .clone()
+        };
         let park = poll(s);
+        assert_eq!(delivery()["pending"]["id"], park["batch"]);
+        s.wait_until("first gap", || monitor()["phase"] == "missing");
         s.sleep(300);
         s.wait_until("wake", || {
             read(&s.home().join("queue.json")).contains("slept")
@@ -610,35 +618,78 @@ fn receipt_between_daemons_starts_a_new_grace_even_with_more_news() {
         assert_eq!(s.notices_about("uncollected"), 0);
         s.ahead(180);
         s.wait_until("alert", || s.notices_about("uncollected") == 1);
+        let gap = monitor();
+        assert_eq!(gap["phase"], "alerted");
         drop(daemon);
         ack(s, &park);
+        let receipt = delivery();
+        assert!(receipt["pending"].is_null());
+        assert_eq!(receipt["collected"]["id"], park["batch"]);
+        let collected = receipt["collected"]["at"].as_i64().unwrap();
+        assert!(gap["since"].as_i64().unwrap() < collected);
         crate::inbox::write_card(s, "Release?");
         s.run("card release card.json");
         crate::inbox::answer_in_the_file(s);
         let (mut child, path) = s.in_background_to(FOLLOW, "between");
         s.wait_until("next offer", || read(&path).contains('\n'));
+        let next: Value = serde_json::from_str(&read(&path)).unwrap();
+        assert_ne!(next["batch"], park["batch"]);
+        assert!(
+            next["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event"] == "answer")
+        );
+        let offered = delivery();
+        assert_eq!(offered["pending"]["id"], next["batch"]);
+        assert_eq!(offered["collected"], receipt["collected"]);
+        let at = offered["pending"]["at"].as_i64().unwrap();
+        assert!(collected <= at);
+        let waits = s.log().matches("RUN waiting").count();
         let _daemon = s.daemon();
-        s.wait_until("daemon has sampled", || {
-            s.log().matches("RUN waiting").count() >= 2
+        s.wait_until("new grace after restart", || {
+            let state = monitor();
+            state["phase"] == "missing"
+                && state["since"] == at
+                && s.log().matches("RUN waiting").count() > waits
+                && s.notices_about("queue wait resumed") == 1
         });
-        sleep(Duration::from_secs(1));
-        assert_eq!(s.notices_about("queue wait resumed"), 1);
+        assert_eq!(s.notices_about("uncollected"), 1);
         s.ahead(400);
         s.wait_until("new alert", || s.notices_about("uncollected") == 2);
         assert!(child.is_running());
-        ack(s, &serde_json::from_str(&read(&path)).unwrap());
+        let held = child.pause_between_writes(s);
+        ack(s, &next);
+        let received = delivery();
+        assert_eq!(received["collected"]["id"], next["batch"]);
+        assert!(received["pending"].is_null());
+        let ack_at = received["collected"]["at"].as_i64().unwrap();
+        assert_eq!(
+            received["scan"], offered["scan"],
+            "ack cannot advance the scan"
+        );
+        drop(held);
         s.wait_until("scanning after receipt", || {
-            s.notices_about("queue wait resumed") == 2
+            let scan = delivery()["scan"].as_i64().unwrap();
+            scan >= ack_at
+                && scan > at
+                && monitor()["phase"] == "ready"
+                && s.notices_about("queue wait resumed") == 2
         });
-        child.signal(libc::SIGSTOP);
+        let stopped = child.pause_between_writes(s);
+        let scan = delivery()["scan"].clone();
         s.ahead(600);
         s.wait_until("stalled scan", || {
             s.notices_about("stalled queue listener") == 1
         });
-        child.signal(libc::SIGCONT);
+        assert_eq!(delivery()["scan"], scan);
+        drop(stopped);
         s.wait_until("scan resumed", || {
-            s.notices_about("queue wait resumed") == 3
+            delivery()["scan"] != scan && s.notices_about("queue wait resumed") == 3
         });
+        assert_eq!(s.notices_about("uncollected"), 2);
+        assert_eq!(s.notices_about("stalled queue listener"), 1);
         // First the offer, then its receipt covered the still untaken reply.
         assert_eq!(s.notices_about("unread inbox replies"), 0);
     });

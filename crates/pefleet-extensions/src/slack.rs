@@ -193,7 +193,7 @@ fn command(w: &World) -> ResultOf<String> {
         fs::remove_file(&enabled).map_err(|_| "cannot disable")?;
     }
     if op == "status" {
-        let state: State = local::load(&state_path)?;
+        let state = local::snapshot(&state_path)?;
         let mut status = format!(
             "enabled={} running={} pending={} open={} drafts={} last_check={} problem={} search=best-effort",
             enabled.is_file(),
@@ -230,7 +230,7 @@ fn command(w: &World) -> ResultOf<String> {
         return Ok(status);
     }
     if op == "drafts" {
-        let state: State = local::load(&state_path)?;
+        let state = local::snapshot(&state_path)?;
         return serde_json::to_string(&state.drafts).map_err(|_| "drafts");
     }
     let _running = match local::lock(&lock) {
@@ -356,6 +356,20 @@ fn command(w: &World) -> ResultOf<String> {
                 return Err(e);
             }
             break;
+        }
+        // A sandbox can advance the fixture clock one whole pass at a time.
+        // Never let a change of input split the reads of a single pass.
+        if l.fixture && l.dir.join("step").exists() {
+            let done = l.dir.join("completed.json");
+            local::save(&done, &state.last_check)?;
+            let start = std::time::Instant::now();
+            while done.exists() && enabled.exists() && !signal.load(Ordering::Relaxed) {
+                if start.elapsed() > Duration::from_secs(30) {
+                    return Err("fixture did not advance");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            continue;
         }
         let seconds = if l.fixture { 1 } else { 15 };
         for _ in 0..seconds {
