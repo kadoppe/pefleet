@@ -70,7 +70,9 @@ class Host:
                 cursor = Path(home) / "wait.json"
                 record = json.loads(cursor.read_text())
                 record["delivery"]["collected"]["id"] = "0" * 32
-                cursor.write_text(json.dumps(record))
+                replacement = cursor.with_suffix(".replacement")
+                replacement.write_text(json.dumps(record))
+                replacement.replace(cursor)
             self.reads += 1
             if self.reads > 2 and not self.ready:
                 self.busy.set()

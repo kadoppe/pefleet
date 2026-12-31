@@ -178,6 +178,7 @@ fn rule_data() {
         if [
             "views.json",
             "monitor.json",
+            "wake.json",
             "problems.json",
             "insights.json",
             "issues.json",

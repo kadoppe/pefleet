@@ -162,11 +162,17 @@ class Watch:
                 return result("off", "Monitoring is off")
             if self.epoch and sample["epoch"] != self.epoch:
                 return result("stale", "Monitoring changed")
-            if self.run:
-                await self.inspect()
+            # Losing the receipt can itself end the child. Classify the
+            # observed mismatch before asking that listener for evidence.
+            receipt = sample["collected"]
+            if proof and (not receipt or receipt["id"] != proof[1][2]):
+                return result("stale", "Receipt no longer matches")
+            if self.renewing:
+                return result("stale", "Watch renewal in progress")
             if not self.confirmed or sample["pending"] or self.phase not in ("completed", "listening"):
                 return result("unverified", "No completed delivery for the current work")
-            receipt = sample["collected"]
+            if self.run and proof:
+                await self.inspect()
             if not (proof and proof is self.proof and proof == (self.child, self.confirmed)
                     and self.epoch and self.task and not self.task.done()
                     and not self.renewing and self.child.returncode is None
