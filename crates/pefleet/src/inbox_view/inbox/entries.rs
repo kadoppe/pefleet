@@ -502,19 +502,6 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     } else {
         pages.put(0, &title, Style::bold(INK));
     }
-    // Keep the decision and its impact together, ahead of long reviews and evidence.
-    // The writer supplies the first line. Never guess sentence boundaries by language.
-    let about = text_of(card, "about");
-    let evidence = if card["purpose"].is_string() {
-        let (opening, rest) = about.split_once('\n').unwrap_or((about, ""));
-        pages.slot("PURPOSE", text_of(card, "purpose"));
-        pages.field("WHY NOW / EVIDENCE", opening);
-        pages.slot("PROGRESS", text_of(card, "progress"));
-        pages.slot("OBSTACLE", text_of(card, "obstacle"));
-        rest
-    } else {
-        about
-    };
     if condition_only || kept {
         pages.slot("WAITING FOR", text_of(card, "until"));
     }
@@ -525,6 +512,11 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         pages.put(0, reason, Style::bold(INK));
     }
     pages.put(0, &where_it_is(entry, now), MID);
+    // Show the context before a long review. Keep the review warnings above
+    // the author's evidence, with the numbered sources beside their findings.
+    pages.slot("PURPOSE", text_of(card, "purpose"));
+    pages.slot("PROGRESS", text_of(card, "progress"));
+    pages.slot("OBSTACLE", text_of(card, "obstacle"));
     if let Some(note) = value["action_note"].as_str() {
         pages.warn(0, note);
     }
@@ -656,13 +648,7 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     }
     if card.is_object() {
         pages.rows.push(Vec::new());
-        if card["purpose"].is_string() {
-            if !evidence.is_empty() {
-                pages.put(2, evidence, INK);
-            }
-        } else {
-            pages.field("WHY NOW / EVIDENCE", evidence);
-        }
+        pages.field("WHY NOW / EVIDENCE", text_of(card, "about"));
         for (number, target) in (1..).zip(more) {
             if !target.trim().is_empty() {
                 pages.put(2, &format!("[{number}] {target}"), MID);
