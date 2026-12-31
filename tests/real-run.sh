@@ -55,6 +55,9 @@ PEFLEET="${PEFLEET_UNDER_TEST:-$ROOT/target/release/pefleet}"
 case "$PEFLEET" in /*) ;; *) PEFLEET="$PWD/$PEFLEET" ;; esac
 [ -x "$PEFLEET" ] || not_ready "there is no $PEFLEET. Run: cargo build --release"
 LIMIT="${REAL_RUN_LIMIT_SECS:-300}"
+# Stand-ins answer within a tick. Keep the same deadline for a missing answer.
+tick=2 poll=1
+if [ "${REAL_RUN_FAST:-}" = 1 ]; then tick=1 poll=0.2; fi
 
 # The settings of the person are about other queues, and git may have been told about another repository
 for name in $(compgen -e); do
@@ -267,7 +270,7 @@ PEFLEET_BACKEND=$TERMINAL
 PEFLEET_AGENT_ARGS="--model haiku"
 PEFLEET_TRANSCRIPT_ROOT="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
 PEFLEET_CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
-PEFLEET_TICK_SECS=2
+PEFLEET_TICK_SECS=$tick
 PEFLEET_MIN_FREE_GB=0
 PEFLEET_DIALOG_SECS=30
 CONF
@@ -370,7 +373,7 @@ wait_for() {
       bad "$what: the daemon has ended: $(tail -n 3 "$PEFLEET_HOME/run.txt")"; finish
     fi
     if [ $((SECONDS - begin)) -ge "$LIMIT" ]; then bad "$what: not within $LIMIT s. The goal is at: $(goal status)"; finish; fi
-    sleep 1
+    sleep "$poll"
   done
   took=$((SECONDS - begin))
 }

@@ -50,7 +50,7 @@ pub fn executable() -> PathBuf {
 /// once, so that a test which has lost the setting of a stand-in cannot reach the real one. See tests/not-the-real-one.
 /// Only this file reads the `PATH` of the tests.
 pub fn path() -> OsString {
-    path_over(&std::env::var_os("PATH").unwrap_or_default())
+    path_over(fixture::path())
 }
 
 /// The same with another `PATH` behind
@@ -583,7 +583,7 @@ impl Stage {
 
     /// The `PATH` of a command on this stage
     pub fn path(&self) -> OsString {
-        self.path_over(&std::env::var_os("PATH").unwrap_or_default())
+        self.path_over(fixture::path())
     }
 
     /// The same with `inherited` behind the stand-in for Claude Code and [`path_over`]
@@ -693,7 +693,10 @@ pub fn git_env() -> Vec<(OsString, Option<OsString>)> {
 pub fn git() -> Program {
     Program {
         path: "git".into(),
-        env: git_env(),
+        env: git_env()
+            .into_iter()
+            .chain([("PATH".into(), Some(path()))])
+            .collect(),
         patience: None,
     }
 }
@@ -713,18 +716,23 @@ pub fn commit(dir: &Path, file: &str) -> String {
 }
 
 pub fn commit_text(dir: &Path, file: &str, text: &str) -> String {
-    write(&dir.join(file), text);
-    run_git(dir, &["add", file]);
-    run_git(dir, &["commit", "-q", "-m", file]);
+    make_commit(dir, file, text);
     run_git(dir, &["rev-parse", "HEAD"])
 }
 
-/// A repository with one commit on main, which has README.txt and sub/keep.txt
+fn make_commit(dir: &Path, file: &str, text: &str) {
+    write(&dir.join(file), text);
+    run_git(dir, &["add", file]);
+    run_git(dir, &["commit", "-q", "-m", file]);
+}
+
+/// A repository with two commits on main, which has README.txt and sub/keep.txt
 pub fn repository(path: &Path) {
     fs::create_dir_all(path).unwrap();
     run_git(path, &["init", "-q", "-b", "main"]);
-    commit(path, "README.txt");
-    commit(path, "sub/keep.txt");
+    for file in ["README.txt", "sub/keep.txt"] {
+        make_commit(path, file, file);
+    }
 }
 
 /// What a process is started with in a directory of its own, to load the settings without starting one

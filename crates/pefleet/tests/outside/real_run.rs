@@ -175,19 +175,14 @@ fn a_run_in_which_all_goes_well_says_yes_and_cleans_up() {
         assert!(place(s).join("repo/.git").exists());
         assert!(!place(s).join("repo/.pefleet").exists());
         assert!(!place(s).join("repo/greeting.txt").exists());
-    });
-}
 
-#[test]
-fn a_run_is_not_needed_if_a_row_has_the_same_versions() {
-    play(|s| {
-        prepared(s);
-        let row = ends(s.real_run(&[]), 0).lines().last().unwrap().to_owned();
+        // Use the row we just checked instead of running the entire trial again.
+        fs::remove_file(s.stage.stub.join("orca-list")).unwrap();
         let opened = s.opened();
-        let said = ends(s.real_run(&["--unless", &row]), 3);
+        let said = ends(s.real_run(&["--unless", row]), 3);
         assert!(said.contains("NOT NEEDED"), "{said}");
         assert_eq!(s.opened(), opened);
-        nothing_is_left(s);
+        nothing_else_is_left(s);
 
         // Claude Code has been updated.
         write(

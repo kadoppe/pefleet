@@ -23,8 +23,12 @@
 # something out leave it in a variable, because $( ) would be a process as well.
 set -u
 STUB="${STUB:?STUB is not set}"
-HERE="$(dirname "$0")"
-for dir in tmux tmux-closed typed panes agents out mode; do [ -d "$STUB/$dir" ] || mkdir -p "$STUB/$dir"; done
+HERE="${0%/*}"
+missing=()
+for dir in tmux tmux-closed typed panes agents out mode; do
+  [ -d "$STUB/$dir" ] || missing+=("$STUB/$dir")
+done
+if [ "${#missing[@]}" -gt 0 ]; then mkdir -p "${missing[@]}" || exit 1; fi
 fail() { echo "$1" >&2; exit 1; }
 [ "$*" != "-V" ] || { cat "$STUB/tmux-version" 2>/dev/null || echo "tmux 3.8a"; exit 0; }
 
