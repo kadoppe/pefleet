@@ -607,13 +607,20 @@ fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
         };
         let _daemon = crate::inbox::waiting_daemon(s);
         for cycle in 0..2 {
-            // A recent scan may belong to the previous poll. Require a new recovery.
             phase(s, cycle, &["missing", "alerted"]);
             s.set("CODEX_THREAD_ID", OWNER);
+            // The listener takes the lock before its first scan. A recent scan
+            // can still belong to the previous poll until the new checkpoint.
+            let cursor = home.join("wait.json");
+            let previous = cursor.metadata().unwrap().ino();
             let (mut wait, output) = s.in_background_to(
                 "wait --follow --json --timeout-min 5",
                 &format!("bounded{cycle}"),
             );
+            s.wait_until("bounded listener saved its scan", || {
+                check_home();
+                cursor.metadata().unwrap().ino() != previous
+            });
             phase(s, cycle, &["ready"]);
             let healthy = status(s);
             assert_eq!(healthy["monitoring"], "ready");
