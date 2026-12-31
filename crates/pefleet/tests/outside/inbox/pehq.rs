@@ -46,6 +46,10 @@ fn paper() -> Value {
 // A fixture projection, never a general filter for untrusted prose.
 fn project(saved: &Value, revision: u64) -> Option<Value> {
     if !saved["to"].is_null()
+        || !saved["with"].is_null()
+        || !saved["pick"].is_null()
+        || !saved["yes"].is_null()
+        || !saved["blocks"].is_null()
         || !saved["options"].is_null()
         || !saved["answers"].is_null()
         || !(1..=9_007_199_254_740_991).contains(&revision)
@@ -230,16 +234,28 @@ fn review_is_bound_to_the_work_and_revision() {
         let request = project(&saved, 1).unwrap();
         let f = examples();
         assert!(register(&request, Some(&f["review"])).unwrap() == f["receipt"]);
-        let event = &f["first"]["events"][0];
+        let mut client = Subscriber::studio(&f);
+        client.receive(&f["first"], true).unwrap();
+        let event = &client.pending["ink"];
         let binding = Binding {
-            revision: 1,
+            producer: request["producer"].clone(),
+            card: request["card"]["id"].clone(),
+            revision: request["card"]["revision"].as_u64().unwrap(),
+            local: pefleet::cards::id(&serde_json::from_value(saved.clone()).unwrap()),
             stop: saved["stop"].clone(),
             tip: tip.clone(),
             files: saved["files"].clone(),
             allowed: true,
         };
         assert!(binding.current(event, &binding));
+        assert!(!binding.current(&f["second"]["events"][0], &binding));
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        assert!(inbox(s).contains("The work has changed since"));
         for stale in [
+            Binding {
+                local: "replacement".into(),
+                ..binding.clone()
+            },
             Binding {
                 revision: 2,
                 ..binding.clone()
@@ -249,7 +265,7 @@ fn review_is_bound_to_the_work_and_revision() {
                 ..binding.clone()
             },
             Binding {
-                tip: "changed".into(),
+                tip: s.tip("pefleet/search").trim().into(),
                 ..binding.clone()
             },
             Binding {
@@ -270,6 +286,9 @@ fn review_is_bound_to_the_work_and_revision() {
 // Local evidence never appears in a registration or grants authority to an event.
 #[derive(Clone, PartialEq)]
 struct Binding {
+    producer: Value,
+    card: Value,
+    local: String,
     revision: u64,
     stop: Value,
     tip: String,
@@ -278,7 +297,12 @@ struct Binding {
 }
 impl Binding {
     fn current(&self, event: &Value, now: &Self) -> bool {
-        self == now && now.allowed && !now.tip.is_empty() && event["revision"] == self.revision
+        self == now
+            && now.allowed
+            && !now.tip.is_empty()
+            && event["revision"] == self.revision
+            && event["producer"] == self.producer
+            && event["cardId"] == self.card
     }
 }
 
@@ -366,13 +390,19 @@ impl Subscriber {
             return Err("version");
         }
         if batch["type"] == "error"
-            && batch["code"] == "cursor_expired"
             && batch["detail"].as_str().is_some_and(valid_text)
             && batch.as_object().unwrap().len() == 4
         {
-            self.after = Value::Null;
-            self.position = 0;
-            return Ok(());
+            return match batch["code"].as_str() {
+                Some("cursor_expired") => {
+                    self.after = Value::Null;
+                    self.position = 0;
+                    Ok(())
+                }
+                Some("history_unavailable") => Err("reconcile"),
+                Some("unavailable") => Err("retry unchanged"),
+                _ => Err("stop"),
+            };
         }
         let events = batch["events"].as_array().ok_or("batch")?;
         let next = batch["next"]
@@ -438,9 +468,28 @@ fn replay_after_disconnect_and_cursor_expiry_preserves_pending_answers() {
     let f = examples();
     let mut client = Subscriber::studio(&f);
     assert!(client.poll() == f["start"]);
-    assert!(client.poll() != f["invalid"]["badCursor"]);
+    let valid_poll = |p: &Value| {
+        p == &json!({"v":V,"type":"subscribe","producer":"studio","after":p["after"]})
+            && (p["after"].is_null() || p["after"].as_str().is_some_and(valid_id))
+    };
+    assert!(valid_poll(&client.poll()));
+    assert!(!valid_poll(&f["invalid"]["badCursor"]));
     client.receive(&f["first"], true).unwrap();
     assert!(client.poll() == f["resume"]);
+    assert!(valid_poll(&client.poll()));
+    for (code, outcome) in [
+        ("history_unavailable", "reconcile"),
+        ("unavailable", "retry unchanged"),
+        ("unsupported_version", "stop"),
+        ("forbidden", "stop"),
+        ("invalid", "stop"),
+        ("revision_conflict", "stop"),
+    ] {
+        let mut error = f["expired"].clone();
+        error["code"] = code.into();
+        assert_eq!(client.receive(&error, true), Err(outcome));
+        assert!(client.poll() == f["resume"] && client.position == 1 && client.pending.len() == 1);
+    }
     client.receive(&f["second"], false).unwrap();
     assert!(client.poll() == f["resume"]);
     assert_eq!(client.pending.len(), 2);
@@ -465,7 +514,6 @@ fn replay_after_disconnect_and_cursor_expiry_preserves_pending_answers() {
 fn bad_events_stop_without_checkpointing() {
     let f = examples();
     let mut client = Subscriber::studio(&f);
-    client.receive(&f["first"], false).unwrap();
     for bad in [&f["second"], &f["invalid"]["badAnswer"]] {
         assert!(client.receive(bad, true).is_err());
     }
@@ -473,13 +521,22 @@ fn bad_events_stop_without_checkpointing() {
         ("producer", json!("other")),
         ("cardId", json!("paper")),
         ("revision", json!(2)),
-        ("eventId", json!("other")),
+        ("eventId", json!("Invalid")),
+        ("v", json!(2)),
+        ("extra", json!(true)),
         ("answer", json!({"text":"yes"})),
     ] {
         let mut bad = f["first"].clone();
         bad["events"][0][key] = value;
         assert!(client.receive(&bad, true).is_err());
     }
+    assert!(client.pending.is_empty());
+    client.receive(&f["first"], false).unwrap();
+    let mut changed = f["first"].clone();
+    changed["events"][0]["answer"]["decision"] = "decline".into();
+    assert_eq!(client.receive(&changed, true), Err("changed"));
+    changed["events"][0]["eventId"] = "different".into();
+    assert_eq!(client.receive(&changed, true), Err("conflict"));
     assert_eq!(client.position, 0);
     assert_eq!(client.pending.len(), 1);
 }
