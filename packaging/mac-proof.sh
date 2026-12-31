@@ -11,11 +11,11 @@ mode=$1 value=$2
 [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
 case "$mode" in
   probe)
+    [ "$GITHUB_RUN_ATTEMPT" = 1 ]
     fingerprint=$value
     run=$(latest_ci "$BASE")
     ;;
   rehearse|land)
-    prefix="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$BASE:$COMMIT:$VERSION"
     # Re-running only failed jobs retains completed full tests of this commit.
     if [[ "$value" == "$GITHUB_RUN_ID:"*":$BASE:$COMMIT:$VERSION:full" ]]; then
       rest=${value#*:}
@@ -27,11 +27,25 @@ case "$mode" in
     fi
     run=$CI_RUN
     [ "$CI_ATTEMPT" = 1 ]
+    # A repeated Mac job always runs in full. If another job alone was
+    # repeated, verify GitHub retained the first attempt's successful test.
+    prefix="$GITHUB_RUN_ID:1:$BASE:$COMMIT:$VERSION"
+    if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+      gh api "$repository/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
+        jq -se --argjson run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+          length == 1 and (.[0] |
+            (.jobs|type) == "array" and .total_count == (.jobs|length) and
+            ([.jobs[] | select(.name == "Build / Test (aarch64-apple-darwin)")] |
+             length == 1 and (.[0] | .run_id == $run and .head_sha == $sha and
+               .run_attempt == 1 and .status == "completed" and .conclusion == "success" and
+               ([.steps[] | select(.name == "Check the extension version")] |
+                length == 1 and .[0].status == "completed" and .[0].conclusion == "success"))))' >/dev/null
+    fi
     fingerprint=${value##*:}
     ;;
   *) exit 2 ;;
 esac
-[[ "$GITHUB_RUN_ATTEMPT" = 1 && "$run" =~ ^[1-9][0-9]*$ ]]
+[[ "$run" =~ ^[1-9][0-9]*$ ]]
 [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ && "$fingerprint" =~ ^[0-9a-f]{64}$ ]]
 # Only the Rust job uploads this name. Do not download any bytes from CI.
 artifact=$(gh api "$repository/actions/runs/$run/artifacts?per_page=100" |

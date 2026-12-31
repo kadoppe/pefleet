@@ -180,3 +180,57 @@ exit "$FAIL""#,
     run("first", "1");
     run("matched", "1");
 }
+
+#[test]
+fn changing_what_ci_tests_invalidates_the_extension_review() {
+    use crate::common::{commit_text, git_env, repository};
+    let dir = Temp::new();
+    let repo = dir.join("audit");
+    repository(&repo);
+    commit_text(
+        &repo,
+        "Cargo.toml",
+        "[workspace.package]\nversion = \"1.0.0\"\n",
+    );
+    commit_text(
+        &repo,
+        "Cargo.lock",
+        "name = \"pefleet\"\nversion = \"1.0.0\"\n",
+    );
+    let digest = || {
+        let result = Command::new(root().join("packaging/mac-inputs.sh"))
+            .arg("audit")
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", path())
+            .envs(git_env().into_iter().filter_map(|(k, v)| Some((k, v?))))
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        result.stdout
+    };
+    let before = digest();
+    commit_text(
+        &repo,
+        "Cargo.toml",
+        "[workspace.package]\nversion = \"1.1.0\"\n",
+    );
+    commit_text(
+        &repo,
+        "Cargo.lock",
+        "name = \"pefleet\"\nversion = \"1.1.0\"\n",
+    );
+    assert_eq!(before, digest());
+    for file in [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "packaging/mac-tests.sh",
+        "crates/pefleet-extensions/src/main.rs",
+        "tests/fake-gh",
+        "Cargo.lock",
+    ] {
+        let old = digest();
+        commit_text(&repo, file, "changed");
+        assert_ne!(old, digest(), "{file}");
+    }
+}

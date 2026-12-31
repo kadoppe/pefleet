@@ -84,6 +84,8 @@ case "$call" in
   "GET actions/workflows/ci.yml/runs?head_sha="*)
     answer=$(next_runs | jq '{total_count:length,workflow_runs: .}') ;;
   "GET actions/workflows/daily.yml/runs?"*) answer=$(jq '{workflow_runs: .}' "$STUB/daily.json") ;;
+  "GET actions/runs/77/jobs?filter=latest&per_page=100")
+    answer=$(cat "$STUB/retained.json") ;;
   "GET actions/runs/"*"/jobs?filter=latest&per_page=100")
     answer=$(cat "$STUB/latest.json") ;;
   "GET actions/runs/"*"/artifacts?per_page=100")
@@ -1719,6 +1721,29 @@ fn only_current_mac_evidence_survives_the_rehearsal_and_landing_checks() {
     here.github(&["update-ref", "refs/heads/main", &commit]);
     assert_ne!(check("rehearse", &receipt).code, 0);
     assert_eq!(check("land", &receipt).code, 0);
+    // After a lost publish response, only the failed landing may be rerun.
+    let resume = || {
+        here.run(
+            "mac-proof.sh",
+            &["land", &receipt],
+            &[
+                ("GITHUB_REPOSITORY_ID", "42"),
+                ("GITHUB_RUN_ATTEMPT", "2"),
+                ("GITHUB_SHA", &here.base),
+                ("COMMIT", &commit),
+                ("VERSION", "0.2.0"),
+                ("EXPECTED_TREE", &tree),
+            ],
+        )
+    };
+    let mut retained = json!({"total_count":1,"jobs":[{"run_id":77,"run_attempt":1,
+        "name":"Build / Test (aarch64-apple-darwin)","head_sha":here.base,"status":"completed",
+        "conclusion":"success","steps":[{"name":"Check the extension version","status":"completed","conclusion":"success"}]}]});
+    here.json("retained", retained.clone());
+    assert_eq!(resume().code, 0);
+    retained["jobs"][0]["run_attempt"] = json!(2);
+    here.json("retained", retained);
+    assert_ne!(resume().code, 0);
     here.push("elsewhere", "new");
     assert_ne!(check("land", &receipt).code, 0);
 }
@@ -1732,6 +1757,20 @@ fn a_missing_proof_runs_the_rest_and_both_endings_check_the_receipt() {
     assert_eq!(daily.matches("needs.build.outputs.receipt").count(), 2);
     let release = workflow("release.yml");
     assert!(release.contains("name: Test (aarch64-apple-darwin)"));
+    assert!(
+        release
+            .contains("id: candidate\n        timeout-minutes: 2\n        continue-on-error: true")
+    );
+    let linux = release
+        .split_once("\n  test:\n")
+        .unwrap()
+        .1
+        .split_once("\n  mac:\n")
+        .unwrap()
+        .0;
+    assert!(linux.contains("os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl"));
+    assert!(linux.contains("os: ubuntu-latest, target: x86_64-unknown-linux-musl"));
+    assert!(!linux.contains("apple-darwin"));
     assert!(release.contains("packaging/mac-tests.sh remaining"));
     assert!(release.contains("packaging/mac-tests.sh matched"));
     assert!(release.contains("packaging/mac-tests.sh full"));

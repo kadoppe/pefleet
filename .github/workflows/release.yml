@@ -72,12 +72,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: &platforms
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-        exclude:
-          - platform: { target: aarch64-apple-darwin, os: macos-latest }
+        platform:
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,16 +102,21 @@ jobs:
       - uses: ./.github/actions/bash-3.2
       - run: rustup target add aarch64-apple-darwin
       - name: Check the candidate
-        id: candidate
         env:
           BASE: ${{ inputs.base }}
           COMMIT: ${{ inputs.commit }}
-          EXPECTED_TREE: ${{ inputs.tree }}
         run: |
           if [ -n "$COMMIT" ]; then
             test "$(git rev-parse HEAD)" = "$COMMIT"
             test "$(git show -s --format=%P HEAD)" = "$BASE"
           fi
+      - name: Compare Mac inputs
+        id: candidate
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          EXPECTED_TREE: ${{ inputs.tree }}
+        run: |
           if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE" ] &&
               fingerprint=$(packaging/mac-inputs.sh); then
             echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
@@ -142,7 +144,8 @@ jobs:
           fi
       - if: steps.candidate.outputs.fingerprint != '' && steps.proof.outputs.match == ''
         run: packaging/mac-tests.sh remaining
-      - if: steps.proof.outputs.match != ''
+      - name: Check the extension version
+        if: steps.proof.outputs.match != ''
         run: packaging/mac-tests.sh matched
       - id: done
         env:
@@ -162,7 +165,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: *platforms
+        platform: &platforms
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.platform.target }}

@@ -7,7 +7,8 @@ sha() { shasum -a 256 | awk '{print $1}'; }
 audit() {
   git ls-tree -z HEAD -- crates/pefleet-extensions extensions examples/extensions tests \
     .cargo rust-toolchain rust-toolchain.toml crates/pefleet/Cargo.toml crates/pefleet-kernel/Cargo.toml \
-    crates/pefleet/build.rs crates/pefleet-kernel/build.rs .github/actions/bash-3.2
+    crates/pefleet/build.rs crates/pefleet-kernel/build.rs .github/actions/bash-3.2 \
+    .github/workflows/ci.yml .github/workflows/release.yml packaging/mac-tests.sh
   git show HEAD:Cargo.toml | sed '/^\[workspace.package\]$/,/^\[/s/^version = "[0-9.]*"$/version = "local"/'
   git show HEAD:Cargo.lock | sed -E '/^name = "pefleet(-extensions|-kernel)?"$/{
     n
