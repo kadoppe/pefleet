@@ -557,22 +557,70 @@ fn sample(s: &Scene) -> Value {
 
 #[test]
 fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
+    use std::os::unix::fs::MetadataExt;
+
     crate::scene::play_with_fake_clock(|s| {
         gate(s);
+        let home = s.home().canonicalize().unwrap();
+        let original = home.metadata().unwrap();
+        let binding: Value =
+            serde_json::from_str(&s.run(&format!("monitor binding '{}'", home.display()))).unwrap();
+        let epoch = binding["epoch"].as_str().unwrap();
+        let check_home = || {
+            let current = home.metadata().unwrap();
+            assert_eq!(
+                (current.dev(), current.ino()),
+                (original.dev(), original.ino())
+            );
+            let saved: String =
+                serde_json::from_str(&read(&home.join("monitor-binding.json"))).unwrap();
+            assert_eq!(saved, epoch);
+        };
+        // The daemon can replace monitor.json between the two reads in status.
+        // Wait for its transition first. A failed status could also mean we lost the queue.
+        let phase = |s: &Scene, cycle: usize, expected: &[&str]| {
+            s.wait_until(&format!("cycle {cycle}: {expected:?}"), || {
+                check_home();
+                let record: Value =
+                    serde_json::from_str(&read(&home.join("monitor.json"))).unwrap();
+                let phase = record["phase"].as_str().unwrap();
+                assert!(matches!(phase, "ready" | "missing" | "alerted"), "{record}");
+                expected.contains(&phase)
+            });
+        };
+        let status = |s: &Scene| {
+            let result: Value = serde_json::from_str(
+                &s.run(&format!("monitor status --json '{}'", home.display())),
+            )
+            .unwrap();
+            check_home();
+            assert_eq!(result["state"], home.to_str().unwrap());
+            assert_eq!(result["epoch"], epoch);
+            result
+        };
+        let collect = |s: &Scene, batch: &Value| {
+            let id = batch["batch"].as_str().unwrap();
+            assert_eq!(
+                s.run(&format!("monitor ack {id} --if-on {epoch}")).trim(),
+                "Collected"
+            );
+        };
         let _daemon = crate::inbox::waiting_daemon(s);
         for cycle in 0..2 {
+            // A recent scan may belong to the previous poll. Require a new recovery.
+            phase(s, cycle, &["missing", "alerted"]);
             s.set("CODEX_THREAD_ID", OWNER);
             let (mut wait, output) = s.in_background_to(
                 "wait --follow --json --timeout-min 5",
                 &format!("bounded{cycle}"),
             );
-            s.wait_until("healthy bounded listener", || {
-                let status = sample(s);
-                status["listener"] == "follow"
-                    && status["scan"] == "recent"
-                    && status["pending"].is_null()
-                    && status["wake"] == "unverified"
-            });
+            phase(s, cycle, &["ready"]);
+            let healthy = status(s);
+            assert_eq!(healthy["monitoring"], "ready");
+            assert_eq!(healthy["listener"], "follow");
+            assert_eq!(healthy["scan"], "recent");
+            assert_eq!(healthy.get("pending"), Some(&Value::Null));
+            assert_eq!(healthy["wake"], "unverified");
             s.forget("CODEX_THREAD_ID");
             let (mut view, _inbox) = s.view("inbox --here");
             view.wait_until_it_shows("a write");
@@ -592,12 +640,15 @@ fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
                 s.run(&format!("card private{i} card.json"));
                 reply(s, i, now() + cycle as i64 * 180);
             }
-            s.wait_until("gap", || sample(s)["monitoring"] == "missing");
+            phase(s, cycle, &["missing"]);
+            let gap = status(s);
+            assert_eq!(gap["monitoring"], "missing");
+            assert_eq!(gap["pending"]["id"], first["batch"]);
             s.ahead((cycle as u32 + 1) * 180);
             s.wait_until("warning before recovery", || {
                 s.notices_about("unread inbox replies") == cycle + 1
             });
-            assert_eq!(sample(s)["pending"]["id"], first["batch"]);
+            assert_eq!(status(s)["pending"]["id"], first["batch"]);
             assert!(s.run("monitor status").contains("Untaken card replies: 3"));
             assert_eq!(poll(s), first);
             let take = |name: &str| -> Value {
@@ -608,7 +659,7 @@ fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
             assert!(answer["taken_at"].is_null());
             assert_eq!(poll(s), first);
             assert!(take("--goal search")["taken_at"].is_number());
-            ack(s, &first);
+            collect(s, &first);
             let rest = poll(s);
             let events = rest["events"].as_array().unwrap();
             assert_eq!(events.len(), 2);
@@ -621,8 +672,9 @@ fn bounded_handoff_needs_the_owner_after_a_healthy_scan() {
                 assert!(answer["taken_at"].is_null());
                 s.run(&format!("card --close private{i}"));
             }
-            ack(s, &rest);
-            assert_eq!(sample(s)["collected"]["id"], rest["batch"]);
+            collect(s, &rest);
+            phase(s, cycle, &["missing", "alerted"]);
+            assert_eq!(status(s)["collected"]["id"], rest["batch"]);
             assert!(poll(s)["batch"].is_null());
             assert!(s.run("monitor status").contains("Untaken card replies: 0"));
         }
