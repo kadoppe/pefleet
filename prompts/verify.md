@@ -10,4 +10,4 @@ Try out the finished work. Use a local exercise when it demonstrates the request
 4. Write into the description of each pull request what you tried and what happened, including what you could not try and why. If there are no pull requests, write it to `{{state}}/verify.md`. For visible changes share only genuine screenshots you may disclose. Say when none are available.
 5. Stop everything that you started.
 
-Match the effort of proving something to what can go wrong. One run that shows the behavior is enough. Do not repeat or measure anything that nobody will decide on.
+Match the effort of proving something to what can go wrong. For continued operation, include the next event or interval that distinguishes it from a single success. Do not repeat or measure anything that nobody will decide on.

@@ -208,7 +208,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
 - For each condition, ask **what somebody would decide differently if it were not met.** If nothing, it is no condition. Leave it out.
 - **A number comes with the difference that does not matter.** Not "the import must not get slower", but: "Time the import of the sample file once before and once after. Up to 20 % slower is fine. If it is more, say so in your notes and go on."
-- Name the way to check, and how often. Once is the rule.
+- Name the way to check, and how often. One run usually suffices. For continued service include the next event or interval needed to demonstrate it.
 - Leave out what a later step, another goal or CI checks, and say who does it.
 - Match it to the damage. A wrong label costs a minute, lost data does not.
 

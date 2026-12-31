@@ -76,7 +76,7 @@ If `pefleet help` lists `review` and `PEFLEET_REVIEW_TOOL` is set, the person op
 
 Read also how it wants to prove that it works, at a gate or while the goal goes on. Compare the effort with what a mistake would cost. Take these out before anybody does them:
 
-- measurements that are repeated, or of numbers that nobody will decide on
+- redundant measurements or numbers that nobody will decide on. Keep distinct observations needed to demonstrate continued operation
 - proving again what a test, a later step or CI covers
 
 **At a gate that comes before the implementation,** `reject` it to the step that wrote the design, and say what is enough instead. You need not ask if that is its only fault, but tell the person. If they have to decide something else in it, ask that first, so that the goal goes back only once.

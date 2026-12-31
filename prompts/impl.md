@@ -17,6 +17,6 @@ In review, challenge any claim based only on a substitute for that observation. 
 <!-- suite --> 6. Retest fixes and run every check required during implementation or before review at the time it is due. The later suite runs all required checks on the finished work. Leave that full run to it unless explicitly required here. Record what you ran and what remains in your notes.
 <!-- land --> 6. Retest fixes and run all required checks on the final commit, including builds, formatting and lint. Before each full run clear `{{state}}/tested` and capture the clean commit with `git rev-parse HEAD`. Fix failures, repeat what failed, commit and run the whole set again. Record the full commit ID, commands, results, omissions and reasons, and duration in `{{state}}/suite.md`. Only after all required checks pass on that same clean commit write its captured ID alone to `{{state}}/tested`. Ask for a human decision if blocked.
 
-Match the effort of proving something to what can go wrong. One run that shows the behavior is enough. Do not repeat or measure anything that nobody will decide on.
+Match the effort of proving something to what can go wrong. One run that shows the behavior is enough. Include every event needed to show continued operation within that run. Do not repeat or measure anything that nobody will decide on.
 
 Leave alone what the goal does not ask for. If you notice other problems, list them in `{{state}}/notes.md`.

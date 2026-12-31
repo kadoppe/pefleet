@@ -980,7 +980,11 @@ fn user_outcome_survives_handoff_and_limits_issue_review() {
         ),
         (
             "operate/gate.md",
-            ["required observation", "pending", "--whole-issue"],
+            [
+                "pending, never recommend or use `--whole-issue`",
+                "before acting on a reply",
+                "needed to demonstrate continued operation",
+            ],
         ),
     ] {
         let text = read(&skills.join(file));
