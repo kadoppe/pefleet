@@ -8,7 +8,7 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::thread;
@@ -28,7 +28,6 @@ use crate::settings::{Given, Settings};
 use pefleet_kernel::card_times::clarification::Evidence;
 
 pub(crate) fn instance(home: &Path) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
     let m = fs::metadata(home).ok()?;
     Some(fingerprint(format!("{}-{}", m.dev(), m.ino()).as_bytes()))
 }
@@ -257,9 +256,10 @@ impl Cards {
         let start = format!("{}.", key(card));
         let mut last = None;
         for file in files {
-            let name = file.map_err(failed)?.file_name();
+            let file = file.map_err(failed)?;
+            let name = file.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(&start) {
+            if name.starts_with(&start) && !self.still_open(&file.path(), &key(card)) {
                 last = last.max(closed_at(&name));
             }
         }
@@ -267,6 +267,16 @@ impl Cards {
             Some(at) => try_read(&dir.join(format!("{start}{at}.json"))),
             None => Ok(None),
         }
+    }
+
+    // A replacement interrupted after linking its predecessor has not
+    // closed it. The open path is authoritative until the rename.
+    fn still_open(&self, file: &Path, key: &str) -> bool {
+        fs::symlink_metadata(file).is_ok_and(|m| {
+            m.nlink() > 1
+                && fs::symlink_metadata(self.path(key))
+                    .is_ok_and(|open| open.dev() == m.dev() && open.ino() == m.ino())
+        })
     }
 
     fn path(&self, key: &str) -> PathBuf {
@@ -281,7 +291,15 @@ impl Cards {
             // The time is in the name, so most files are not opened.
             let at = closed_at(&file.file_name().to_string_lossy()).filter(|at| *at > since)?;
             let card = read(&file.path())?;
-            card.report.is_some().then_some((at, card))
+            if self.still_open(&file.path(), &key(&card)) {
+                return None;
+            }
+            (card.report.is_some()
+                || card
+                    .answers
+                    .iter()
+                    .any(|a| a.rest.contains_key("park_follow_up_v1")))
+            .then_some((at, card))
         });
         cards.collect()
     }
@@ -327,6 +345,9 @@ impl Cards {
         let closed = over.iter().flatten().filter_map(|file| {
             let closed_at = closed_at(&file.file_name()?.to_string_lossy())?;
             let card = checked(file)?;
+            if self.still_open(file, &key(&card)) {
+                return None;
+            }
             Some(Kept {
                 card,
                 closed_at: Some(closed_at),
@@ -479,7 +500,26 @@ impl Locked<'_> {
         self.cards.same(card)
     }
 
+    fn recover(&self, key: &str) -> Result<(), String> {
+        if fs::symlink_metadata(self.cards.path(key)).is_ok_and(|m| m.nlink() > 1) {
+            for path in files(&self.cards.dir.join("closed"))?.into_iter().flatten() {
+                if path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|name| {
+                        name.starts_with(&format!("{key}.")) && closed_at(name).is_some()
+                    })
+                    && self.cards.still_open(&path, key)
+                {
+                    fs::remove_file(path).map_err(|e| self.cards.failed(e))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn write(&self, card: &Card) -> Result<(), String> {
+        self.recover(&key(card))?;
         self.put(&key(card), serde_json::to_string_pretty(card))
     }
 
@@ -545,9 +585,35 @@ impl Locked<'_> {
         })
     }
 
+    /// Publish the successor only after the predecessor is safe. Readers can
+    /// still open the old card until put replaces it in a single rename.
+    pub fn replace_park(
+        &self,
+        old: &Card,
+        text: serde_json::Result<String>,
+        now: Time,
+    ) -> Result<(), String> {
+        let key = key(old);
+        self.recover(&key)?;
+        let path = self.cards.path(&key);
+        let closed = self.cards.dir.join("closed");
+        let mut to = closed.join(format!("{key}.{now}.json"));
+        if to.exists() {
+            let revision = Evidence::read(old)
+                .map(|e| e.revision)
+                .unwrap_or_else(|| id(old));
+            to = closed.join(format!("{key}.{revision}.{now}.json"));
+        }
+        fs::hard_link(&path, &to).map_err(|error| self.cards.failed(error))?;
+        self.put(&key, text).inspect_err(|_| {
+            let _ = fs::remove_file(&to);
+        })
+    }
+
     /// Take a card away from those that are open. The time is in its new name, so that tidying knows it. With a report, the
     /// person sees it for another while.
     pub fn close(&self, card: &Card, report: Option<&str>, now: Time) -> Result<(), String> {
+        self.recover(&key(card))?;
         if let Some(report) = report {
             self.write(&Card {
                 report: Some(report.into()),
@@ -813,6 +879,9 @@ pub fn waiting(
     all.iter()
         .filter(|c| place.has(c))
         .filter_map(|c| {
+            if c.park_report().is_some() && answer_ref(c, settings).is_none() {
+                return None;
+            }
             let view = c.view(
                 Some(queue),
                 &all,

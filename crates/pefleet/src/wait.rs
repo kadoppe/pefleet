@@ -227,12 +227,18 @@ fn scan(
         if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
             let config = &engine.settings.kernel;
             let queue = engine.store.read()?;
-            let deferred: Vec<String> = crate::facts::waits(&engine.settings, &queue, now())
-                .into_iter()
-                .filter(|(_, v)| v.disposition == pefleet_kernel::cards::until::Move::Deferred)
-                .filter_map(|(c, _)| c.goal)
-                .collect();
-            let text = nothing_new(&queue, config, daemon, now(), &deferred);
+            let mut deferred = Vec::new();
+            let mut operator = Vec::new();
+            for (card, view) in crate::reviews::waits(&engine.settings, &queue, now()) {
+                if let Some(id) = &card.goal {
+                    if view.disposition == pefleet_kernel::cards::until::Move::Deferred {
+                        deferred.push(id.clone());
+                    } else if card.park_report().is_some() {
+                        operator.push(id.clone());
+                    }
+                }
+            }
+            let text = nothing_new(&queue, config, daemon, now(), &deferred, &operator);
             let timeout = Event::new("timeout", None, now(), text);
             if follow {
                 subscription::checkpoint(engine, &position, &mut delivery)?;
@@ -469,9 +475,19 @@ impl Position {
         let at = now();
         let moment = crate::asleep::moment(at);
         let before = std::mem::take(&mut self.conditions);
-        for (card, view) in crate::facts::waits(&engine.settings, queue, at) {
+        for (card, view) in crate::reviews::waits(&engine.settings, queue, at) {
             let key = cards::key(&card);
-            let revision = format!("{}:{:?}", cards::id(&card), view.disposition);
+            let mut identity = cards::id(&card);
+            if card.park_report().is_some() {
+                identity.push_str(&cards::answer_ref(&card, &engine.settings).unwrap_or_default());
+                if let Some(event) = events
+                    .iter_mut()
+                    .find(|e| e.event == "park" && e.goal == card.goal)
+                {
+                    event.text = view.reason.clone();
+                }
+            }
+            let revision = format!("{identity}:{:?}", view.disposition);
             let changed = before.get(&key) != Some(&revision);
             self.conditions.insert(key, revision);
             let goal = card.goal.as_deref();
@@ -1113,12 +1129,19 @@ fn nothing_new(
     daemon: bool,
     now: Time,
     deferred: &[String],
+    operator: &[String],
 ) -> String {
     let daemon = if daemon { "the" } else { "no" };
     let (waiting, elsewhere) = waiting(queue, config, now);
     let waiting = waiting
         .iter()
-        .filter(|e| e.event != "park" || !e.goal.as_ref().is_some_and(|id| deferred.contains(id)))
+        .filter(|e| {
+            e.event != "park"
+                || !e
+                    .goal
+                    .as_ref()
+                    .is_some_and(|id| deferred.contains(id) || operator.contains(id))
+        })
         .map(|event| {
             let goal = event.goal.as_deref().unwrap_or_default();
             let since = fmt_secs((now - event.at).max(0));
@@ -1136,6 +1159,9 @@ fn nothing_new(
     } else {
         format!("; waiting for conditions: {}", deferred.join(", "))
     };
+    if !operator.is_empty() {
+        others += &format!("; operator to check: {}", operator.join(", "));
+    }
     for (worker, said) in [(false, "others"), (true, "their worker")] {
         let goals = elsewhere.iter().filter(|goal| goal.worker == worker);
         let goals = goals.map(|goal| {
@@ -1352,7 +1378,7 @@ DONE b
             since: 9100,
         };
         assert_eq!(elsewhere, [tags]);
-        let text = nothing_new(&at_gates(), &config, true, 10000, &[]);
+        let text = nothing_new(&at_gates(), &config, true, 10000, &[], &[]);
         assert!(
             text.ends_with(
                 "waiting for a person: yours (gate for 16m40s), noted (gate for 16m40s); waiting for others: tags (for 15m00s)"

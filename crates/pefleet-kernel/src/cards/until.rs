@@ -100,6 +100,34 @@ pub fn parse(s: &str) -> Option<Until<'_>> {
 }
 
 impl Card {
+    /// Only the most recent reply can change who should look at this park.
+    pub fn park_report(&self) -> Option<&str> {
+        let answer = self.answers.last()?;
+        answer.taken_at?;
+        let kept = answer.rest.get("park_follow_up_v1")?;
+        let evidence = crate::card_times::clarification::Evidence::read(self)?;
+        if kept["answer_ref"] != evidence.answer(self, self.answers.len() - 1)
+            || self.goal.is_none()
+            || self.to.is_some()
+            || self.blocks()
+            || self.rest.contains_key(super::login::KEY)
+            || self.stop.as_ref()?.why != "park"
+        {
+            return None;
+        }
+        kept["report"].as_str().filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn taken_here(&self, goal: &crate::Goal) -> bool {
+        let Some(stop) = super::Stop::of(goal) else {
+            return false;
+        };
+        stop.why == "park"
+            && stop.since.is_some()
+            && self.fit(Some(goal), None, None) == Fit::Now
+            && self.answers.last().and_then(|a| a.rest.get("taken_stop")) == Some(&json!(stop))
+    }
+
     pub fn until(&self) -> Option<&str> {
         self.rest.get("until")?.as_str()
     }
@@ -189,8 +217,8 @@ impl Card {
         interval: i64,
     ) -> Option<View> {
         use Move::*;
-        let raw = self.rest.get("until")?;
-        if !self.answers.is_empty() {
+        let kept = self.park_report().is_some();
+        if !self.answers.is_empty() && !kept {
             return None;
         }
         if let (Some(id), Some(queue)) = (&self.with, q)
@@ -201,7 +229,8 @@ impl Card {
         }
         if let Some(id) = &self.goal {
             let goal = q?.goal(id)?;
-            if !matches!(goal.status(), Status::Park { ready_at: None, .. })
+            if (kept && (!self.taken_here(goal) || q?.check_usable().is_err()))
+                || !matches!(goal.status(), Status::Park { ready_at: None, .. })
                 || goal.has_errand()
                 || goal.at_dialog().is_some()
                 || goal.has_stuck_check()
@@ -215,6 +244,14 @@ impl Card {
                 return None;
             }
         }
+        if kept && !self.rest.contains_key("until") {
+            return Some(View {
+                disposition: Unknown,
+                reason: "operator to identify the dependency".into(),
+                expires: None,
+            });
+        }
+        let raw = self.rest.get("until")?;
         let mut expires = None;
         let unknown = || View {
             disposition: Unknown,
@@ -326,6 +363,8 @@ impl Card {
         }
         let reason = match disposition {
             Deferred => format!("waiting for {value}"),
+            Person if kept => format!("operator to check the outcome ({value})"),
+            Unknown if kept => format!("operator to check the wait ({value})"),
             Person => format!("your decision ({value})"),
             ProposeClose => format!(
                 "propose closing {}: {}",

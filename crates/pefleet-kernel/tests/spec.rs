@@ -507,6 +507,7 @@ struct CardFit {
     tip: Option<String>,
     files: Option<String>,
     fit: cards::Fit,
+    taken_here: Option<bool>,
     /// How the goal of the card has ended, if it has
     #[serde(default)]
     end: Option<cards::End>,
@@ -595,6 +596,11 @@ fn card_data() {
         let queue = case.goal.as_ref().map(queue);
         let goal = queue.as_ref().map(|queue| &queue.goals()[0]);
         let fit = card(&case.card).fit(goal, case.tip.as_deref(), case.files.as_deref());
+        if let Some(expected) = case.taken_here
+            && goal.is_some_and(|g| card(&case.card).taken_here(g)) != expected
+        {
+            wrong.push(format!("{}: unexpected taken stop", case.name));
+        }
         if fit != case.fit {
             wrong.push(format!("{}: {fit:?}", case.name));
         }

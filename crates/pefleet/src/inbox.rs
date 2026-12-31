@@ -400,17 +400,20 @@ impl Watcher {
                 entry["monitored"] = true.into();
             }
             if let Some(card) = own.iter().find(|c| {
-                c.until().is_some()
+                (c.until().is_some() || c.park_report().is_some())
                     && entry["name"] == c.name
                     && entry["goal"] == json!(c.goal)
                     && entry["card"].is_object()
             }) && entry["fit"] != "changed"
                 && card.goal.as_deref().is_none_or(|id| {
                     read.ok().and_then(|q| q.goal(id)).is_some_and(|g| {
-                        matches!(
-                            facts::fit_of(settings, g, Some(card.clone())),
-                            Ok(facts::FoundCard::Fits)
-                        )
+                        (card.park_report().is_none()
+                            || (crate::cards::answer_ref(card, settings).is_some()
+                                && !reviews::park_review(settings, g)))
+                            && matches!(
+                                facts::fit_of(settings, g, Some(card.clone())),
+                                Ok(facts::FoundCard::Fits)
+                            )
                     })
                 })
                 && let Some(view) = card.view(
@@ -421,6 +424,12 @@ impl Watcher {
                     settings.kernel.watch_secs,
                 )
             {
+                if card.park_report().is_some() {
+                    entry["rank"] = ANSWERED.into();
+                    entry["answered"]["state"] = "taken".into();
+                    entry["keys"] = json!({"text":true});
+                    entry["park_follow_up"] = true.into();
+                }
                 show_wait(entry, view);
             }
         }
@@ -668,6 +677,10 @@ fn of_queue(
         }
         if let Some(card) = card {
             add_answer(&mut entry, card, now);
+            if card.park_report().is_some() {
+                // Only a verified follow-up may lower the original priority.
+                entry["rank"] = rank.clone();
+            }
         }
         if entry["needs_person"]["why"] == "gate" {
             entry["question"] = question(settings, goal, gates.has_daemon);
@@ -805,6 +818,7 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
         Some(_) => "taken",
     };
     entry["answered"] = json!({"state": state, "given": given(last), "taken_at": last.taken_at});
+    entry["answered"]["report"] = reports(card);
     if !is_open
         || (entry["operator_reply"] == true
             && entry["rank"]
@@ -1117,6 +1131,29 @@ pub fn given(answer: &Answer) -> Value {
     json!({"answer": answer.answer, "option": answer.option, "text": answer.text, "at": answer.at, "via": answer.via})
 }
 
+fn reports(card: &Card) -> Value {
+    let mut reports = Vec::new();
+    for (i, answer) in card.answers.iter().enumerate() {
+        if let Some(text) = answer
+            .rest
+            .get("park_follow_up_v1")
+            .and_then(|r| r["report"].as_str())
+        {
+            if i + 1 < card.answers.len() {
+                reports.push(format!("Earlier reply: {text}"))
+            } else {
+                reports.push(text.to_owned())
+            }
+        }
+    }
+    reports.extend(card.report.clone());
+    if reports.is_empty() {
+        Value::Null
+    } else {
+        reports.join("\n").into()
+    }
+}
+
 /// A card that was closed with a report
 fn over(card: &Card, at: Time) -> Value {
     let mut entry = alone(card, at);
@@ -1126,8 +1163,7 @@ fn over(card: &Card, at: Time) -> Value {
     entry["closed_at"] = at.into();
     entry["fit"] = json!(Fit::Now);
     entry["keys"] = Value::Null;
-    entry["answered"] =
-        json!({"state": "closed", "given": card.answers.last().map(given), "report": card.report});
+    entry["answered"] = json!({"state": "closed", "given": card.answers.last().map(given), "report": reports(card)});
     entry
 }
 

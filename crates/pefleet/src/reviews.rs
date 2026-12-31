@@ -545,6 +545,36 @@ pub fn of_goal(settings: &Settings, id: &str) -> Vec<Review> {
     reviews.into_iter().map(|(_, review)| review).collect()
 }
 
+/// An independent review at this park still needs attention.
+pub(crate) fn park_review(settings: &Settings, goal: &Goal) -> bool {
+    !settings.review_tool().is_empty()
+        && of_goal(settings, goal.id()).iter().any(|r| {
+            is_stopped_at(goal, r.record.at())
+                && (r.is_open || r.ended(How::Comments) || r.ended(How::Nothing))
+        })
+}
+
+/// Keep a recorded wait from hiding a separate review decision.
+pub(crate) fn waits(
+    settings: &Settings,
+    queue: &pefleet_kernel::Queue,
+    now: pefleet_kernel::Time,
+) -> Vec<(
+    pefleet_kernel::cards::Card,
+    pefleet_kernel::cards::until::View,
+)> {
+    let mut waits = crate::facts::waits(settings, queue, now);
+    waits.retain(|(card, _)| {
+        card.park_report().is_none()
+            || !card
+                .goal
+                .as_deref()
+                .and_then(|id| queue.goal(id))
+                .is_some_and(|goal| park_review(settings, goal))
+    });
+    waits
+}
+
 /// Those for this stop. Others say nothing about it.
 pub fn of_stop(settings: &Settings, at: At) -> Vec<Review> {
     let mut reviews = of_goal(settings, at.goal);

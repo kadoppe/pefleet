@@ -30,4 +30,6 @@ For `changes/private-history`, give only the redacted reason. Leave the settings
 
 "Dealing with a parked goal" in the documentation has the details.
 
-When a park has a condition, check the current disposition before asking the person. If it still waits for others, leave it parked. Read cards.md before changing a wait. A condition clearing leaves the decision with the person.
+If the person already chose to wait, follow [cards.md](cards.md) before closing anything. Keep the answer and report together even before the other goal exists. Check operator tasks under YOU HAVE ANSWERED on return. When the target needs attention or finishes, verify the outcome and any newer reply. Ask only for a genuinely new decision. Never resume from a wait alone.
+
+When a park has a condition, check the current disposition before asking the person. If it still waits for others, leave it parked. Read cards.md before changing a wait. A condition clearing on an unanswered question leaves the decision with the person.

@@ -385,6 +385,8 @@ For settings that are on or off, `1` means on and `0` means off.
 
 ### Conditions on questions and parks
 
+Use `card --keep --goal ID --from-answer REF --say TEXT [--until VALUE]` to report a decision and leave its goal parked. Use the latest successful take's `answer_ref`. Add a missing condition later with `card --keep --goal ID --from-answer REF --until VALUE`. Repeating the same report or binding is safe. A different report or target needs a fresh decision. To ask a new question at this park use `card --goal ID --from-answer REF [--commit SHA] FILE`. After the goal moves on, `card --close --goal ID --from-answer REF --say TEXT` checks the reply before closing. See [Writing a card](OPERATING.md#writing-a-card).
+
 Use `card --until VALUE NAME` or `card --until VALUE --goal ID` to update an unanswered wait. The optional card field `until` takes the same value. See [Writing a card](OPERATING.md#writing-a-card). The commands `list`, `inbox` and `wait` use local observations. Only the follower contacts the remote.
 
 Use `add ID PROMPT --review-of URL` to identify the pull request being reviewed. The goal stores `review_of`. This does not select a branch. `--pr` still needs `--branch`. Goals and cards created by the commands get an opaque `wait_id` for references. Reusing a name cannot transfer its wait.

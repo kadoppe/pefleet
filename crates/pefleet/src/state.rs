@@ -246,7 +246,7 @@ pub fn object(
     }
     let work: Vec<&Work> = all.iter().map(|goal| &sessions.0[goal.id()]).collect();
     let waits = queue.waits(&config);
-    let conditions = crate::facts::waits(settings, queue, now);
+    let conditions = crate::reviews::waits(settings, queue, now);
     let goals: Vec<Value> = waits
         .all()
         .zip(&work)

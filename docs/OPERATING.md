@@ -623,6 +623,12 @@ If the page fails, copy `pefleet continue --prepare-login REF ID` from inbox for
 
 #### Writing a card
 
+**When the person has decided to wait and the goal stays parked**, leave the card open. After a successful `pefleet card --take --goal ID`, check the work, stop and latest reply. Use its `answer_ref` as REF. Taking the answer alone records no decision. Closing a taken card at its current park is refused.
+
+1. Record what you did with `pefleet card --keep --goal ID --from-answer REF --say TEXT`. Include `--until 'goal OTHER done'` in the same command if the other goal already exists. Otherwise the reply and report stay under YOU HAVE ANSWERED with an operator task to identify the dependency.
+2. When you know the target, add `pefleet card --keep --goal ID --from-answer REF --until 'goal OTHER done'`. The wait forms below apply except for the person-only marker and obsolescence. Login and blocking requests cannot be deferred. A verified wait moves to WAIT FOR OTHERS. If the target needs attention, finishes or cannot be checked, the operator checks the outcome again. A new reply supersedes the wait. The goal remains parked until a separate authorized action.
+3. After interruption check `pefleet inbox --here` and the latest take, including `park_follow_up` if present. Repeating the same report or binding does no harm. A refusal leaves the previous card intact. Do not guess an identity or a dependency. For a genuinely new question use `pefleet card --goal ID --from-answer REF [--commit SHA] FILE`. After leaving the stop, use `--from-answer REF` on the goal close to avoid closing a newer question.
+
 A named question or a park card can include one `until` line (also a string in JSON). Omitting it warns the writer and keeps the question visible. Explicitly write `until: only the person can end this` for a decision with no outside condition. Gate cards use their gate's rules.
 
 | Example | When to ask the person |

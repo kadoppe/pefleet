@@ -49,7 +49,7 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     }
     let queue = shown;
     let waits = queue.waits(&settings.kernel);
-    let conditions = crate::facts::waits(settings, queue, now);
+    let conditions = crate::reviews::waits(settings, queue, now);
     let pages = crate::cards::Cards::of(settings.given.as_ref())
         .map(|cards| {
             facts::login::Samples::default().scan(
@@ -63,12 +63,14 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         .unwrap_or_default();
     let rows = waits.all().map(|(goal, on)| {
         let mut row = row(settings, queue, goal, on, moment);
-        if let Some((_, view)) = conditions
+        if let Some((card, view)) = conditions
             .iter()
             .find(|(c, _)| c.goal.as_deref() == Some(goal.id()))
         {
             row[4] = if view.disposition == pefleet_kernel::cards::until::Move::Deferred {
                 "others"
+            } else if card.park_report().is_some() {
+                "operator"
             } else {
                 "you"
             }

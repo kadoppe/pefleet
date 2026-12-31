@@ -129,6 +129,9 @@ Usage: pefleet <command> [arguments]
                            human decision, the worker uses --park with the token of its current request
   card --until VALUE <name> | --until VALUE --goal ID
                            update the wait on an unanswered question or park card
+  card --keep --goal ID --from-answer REF [--say TEXT] [--until VALUE]
+                           keep a taken park reply open. Give --say first and --until now or later.
+                           For a new question at the same park use card --goal ID --from-answer REF [--commit SHA] FILE
   card --goal ID --nothing-open
                            for the worker at the step before a gate with only_if_asked: no person has to decide
                            anything, so the goal goes past that gate. Without this and without a card, it is parked
@@ -141,7 +144,7 @@ Usage: pefleet <command> [arguments]
   card --take <name> [--again] | --take --goal ID [--again]
                            for the agent: print what the person has answered in `inbox`, as JSON. Once, or with --again
                            also if another session has had it
-  card --close <name> [--say TEXT] | --close --goal ID [--say TEXT]
+  card --close <name> [--say TEXT] | --close --goal ID [--from-answer REF] [--say TEXT]
                            take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
                            shows the person for a day what came of their answer
   card --ask ID | --ask --all

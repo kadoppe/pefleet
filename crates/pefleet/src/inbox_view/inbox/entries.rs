@@ -576,7 +576,13 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         ) {
             pages.part("REPLY TO THE OPERATOR", &in_short(reply), INK);
         }
-        let next = if reply["taken_at"].is_number() {
+        let next = if value["park_follow_up"] == true {
+            if entry.waits_elsewhere() {
+                "Operator: leave this parked while the condition holds."
+            } else {
+                "Operator: check the dependency before acting. The goal remains parked."
+            }
+        } else if reply["taken_at"].is_number() {
             "Operator: check what happened before acting again. The reply was read but the card is still open."
         } else {
             "Operator: read the latest reply. It has not been taken yet."

@@ -214,7 +214,11 @@ impl Engine {
         let all = cards.all();
         let pending: Vec<_> = all
             .iter()
-            .filter(|c| place.has(c) && c.until().is_some() && c.answers.is_empty())
+            .filter(|c| {
+                place.has(c)
+                    && c.until().is_some()
+                    && (c.answers.is_empty() || c.park_report().is_some())
+            })
             .collect();
         if pending.is_empty() || self.need_own_home().is_err() {
             return;
@@ -238,7 +242,7 @@ impl Engine {
             };
             for old in pending {
                 let Some(mut card) = lock.same(old).filter(|c| {
-                    crate::cards::id(c) == crate::cards::id(old) && c.answers.is_empty()
+                    crate::cards::id(c) == crate::cards::id(old) && c.answers == old.answers
                 }) else {
                     continue;
                 };

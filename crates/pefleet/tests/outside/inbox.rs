@@ -1774,3 +1774,161 @@ fn clarification_changes_the_next_card_and_counts_decisions_once() {
         );
     });
 }
+
+fn taken_park(s: &mut Scene) -> String {
+    s.set("CODEX_THREAD_ID", "operator");
+    s.run("add a A");
+    s.edit("a", "status", json!("park"));
+    s.edit("a", "parked_at", json!(5));
+    s.edit("a", "park_reason", json!("waiting for format"));
+    write_card(s, "Format?");
+    s.run("card --goal a card.json");
+    answer_in_the_file(s);
+    let taken: Value = serde_json::from_str(&s.run("card --take --goal a")).unwrap();
+    taken["answer_ref"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn kept_park_declines_close_and_waits_for_a_later_target() {
+    crate::scene::play_with_fake_clock(|s| {
+        let reference = taken_park(s);
+        let keep = format!("card --keep --goal a --from-answer {reference}");
+        let report = "--say 'Recorded the choice'";
+        s.refused(&format!("card --close --goal a {report}"));
+        s.run(&format!("{keep} {report}"));
+        s.ahead(86400);
+        let shown = inbox(s);
+        assert!(
+            shown.contains("Recorded the choice") && !shown.contains("No card"),
+            "{shown}"
+        );
+        assert!(s.run("list").contains("operator"));
+        assert!(s.run("wait --json --timeout-min 0").contains("operator"));
+        let before = the_card(s).1;
+        let bind = format!("{keep} --until 'goal fix done'");
+        s.refused(&bind);
+        s.refused("card --until 'at 2099-01-01' --goal a");
+        assert_eq!(the_card(s).1, before);
+        s.run("add fix Fix");
+        s.run(&bind);
+        let bound = the_card(s).1;
+        s.run(&bind);
+        s.run(&format!("{keep} {report}"));
+        assert_eq!(the_card(s).1, bound);
+        assert!(inbox(s).contains("1 waits for others"));
+        assert!(s.run("list").contains("waiting for goal fix done"));
+        assert!(
+            !s.run("wait --json --timeout-min 0")
+                .contains("waiting for format")
+        );
+        s.edit("fix", "status", json!("park"));
+        s.edit("fix", "parked_at", json!(6));
+        s.edit("fix", "park_reason", json!("needs a choice"));
+        let news = s.run("wait --json --timeout-min 0");
+        assert!(
+            news.contains("wait_changed") && news.contains("operator"),
+            "{news}"
+        );
+        let shown = inbox(s);
+        assert!(
+            shown.contains("Recorded the choice") && shown.contains("needs a choice"),
+            "{shown}"
+        );
+        assert!(
+            !s.run("wait --json --timeout-min 0")
+                .contains("wait_changed")
+        );
+        assert_eq!(s.status("a"), "park");
+
+        // Block the temporary file after a replacement has started reading stdin.
+        let (path, old) = the_card(s);
+        let key = path.file_stem().unwrap().to_str().unwrap();
+        let replace = format!("card --goal a --from-answer {reference} --as-is");
+        let mut child = s
+            .pefleet(&format!("{replace} -"))
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let blocked = path.with_file_name(format!(".{key}.{}", child.id()));
+        fs::create_dir(&blocked).unwrap();
+        write_card(s, "New decision?");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(read(&s.dir().join("card.json")).as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("cannot write"),
+            "{result:?}"
+        );
+        assert_eq!(the_card(s).1, old);
+        assert!(closed_cards(s).is_empty());
+
+        // A crash after linking must not create two visible reports.
+        let alias = path.with_file_name("closed").join(format!(
+            "{key}.{}.json",
+            old["asked_at"].as_i64().unwrap() + 86400
+        ));
+        fs::hard_link(&path, &alias).unwrap();
+        assert_eq!(inbox(s).matches("Recorded the choice").count(), 1);
+        s.run(&format!("{replace} card.json"));
+        s.refused(&format!("{replace} card.json"));
+        assert_eq!(closed_cards(s).len(), 1);
+        assert!(inbox(s).contains("New decision?"));
+    });
+}
+
+#[test]
+fn kept_park_checks_the_latest_reply_and_stop_and_preserves_reports() {
+    play_on_one_terminal(|s| {
+        let reference = taken_park(s);
+        s.run("add fix Fix");
+        let keep = format!(
+            "card --keep --goal a --from-answer {reference} --until 'goal fix done' --say 'First report'"
+        );
+        s.run(&keep);
+        s.run("wait --json --timeout-min 0");
+        s.edit("fix", "status", json!("done"));
+        assert!(
+            s.run("wait --json --timeout-min 0")
+                .contains("wait_changed")
+        );
+        assert!(inbox(s).contains("First report"));
+        s.edit("fix", "status", json!("pending"));
+        let mut replies = the_card(s).1["answers"].clone();
+        replies
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"answer":"text","text":"Changed","at":10,"via":"inbox"}));
+        edit_card(s, "answers", replies);
+        s.refused(&keep);
+        assert!(!s.run("list").contains("waiting for goal fix done"));
+        let taken: Value = serde_json::from_str(&s.run("card --take --goal a")).unwrap();
+        let next = taken["answer_ref"].as_str().unwrap();
+        s.refused(&keep);
+        s.refused("card --goal a card.json");
+        s.run(&format!("card --keep --goal a --from-answer {next} --say 'Second report' --until 'goal fix done'"));
+        s.edit("a", "parked_at", json!(7));
+        s.refused(&format!(
+            "card --keep --goal a --from-answer {next} --say 'Second report'"
+        ));
+        assert!(!s.run("list").contains("waiting for goal fix done"));
+        assert!(inbox(s).contains("No card"));
+        write_card(s, "Another question?");
+        s.run("card --goal a card.json");
+        assert!(inbox(s).contains("Another question?"));
+        s.refused(&format!(
+            "card --close --goal a --from-answer {next} --say 'Stale'"
+        ));
+        let archive = closed_cards(s);
+        assert!(
+            archive
+                .iter()
+                .any(|c| c.to_string().contains("First report")
+                    && c.to_string().contains("Second report"))
+        );
+    });
+}

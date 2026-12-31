@@ -25,7 +25,7 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--park TOKEN [--login-page URL]] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
+const USAGE: &str = "usage: card --goal ID [--park TOKEN [--login-page URL]] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--from-answer REF] [--say TEXT] | card --keep --goal ID --from-answer REF [--say TEXT] [--until VALUE] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -39,6 +39,8 @@ struct Wish<'a> {
     no_pr: Option<&'a str>,
     commit: Option<&'a str>,
     from: Option<&'a str>,
+    keep: bool,
+    reference: Option<&'a str>,
     close: bool,
     report: Option<&'a str>,
     take: bool,
@@ -81,6 +83,8 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--no-pr" => wish.no_pr = Some(options.value_of(word)?),
             "--commit" => wish.commit = Some(options.value_of(word)?),
             "--from" => wish.from = Some(options.value_of(word)?),
+            "--keep" => wish.keep = options.flag(word)?,
+            "--from-answer" => wish.reference = Some(options.value_of(word)?),
             "--close" => wish.close = options.flag(word)?,
             "--say" => wish.report = Some(options.value_of(word)?),
             "--take" => wish.take = options.flag(word)?,
@@ -107,6 +111,32 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return clarification::guidance(engine, role);
     }
     let wish = wish(words)?;
+    if wish.keep {
+        let (Some(name), Some(reference)) = (wish.goal, wish.reference) else {
+            return told(USAGE);
+        };
+        if !is_name(name)
+            || words.len()
+                != 5 + 2 * usize::from(wish.report.is_some())
+                    + 2 * usize::from(wish.until.is_some())
+            || (wish.report.is_none() && wish.until.is_none())
+        {
+            return told(USAGE);
+        }
+        need_queue(engine)?;
+        engine.settings.stop.get_or_insert_with(stop::listen);
+        return keep(engine, name, reference, &wish);
+    }
+    if wish.reference.is_some()
+        && (wish.goal.is_none()
+            || wish.park.is_some()
+            || wish.take
+            || wish.until.is_some()
+            || wish.no_pr.is_some()
+            || (!wish.close && wish.words.len() != 1))
+    {
+        return told(USAGE);
+    }
     if wish.login_page.is_some()
         && (wish.park.is_none() || wish.no_pr.is_some() || wish.goal.is_none())
     {
@@ -308,6 +338,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         card.rest.insert(KEY.into(), url.into());
     }
     let exposure = clarification::exposure(&cards, &card, &wish);
+    let queue_guard = (wish.goal.is_some()
+        && (wish.reference.is_some() || seen.as_ref().is_some_and(park_answer)))
+    .then(|| engine.lock())
+    .transpose()?;
     let locked = lock(engine, &cards)?;
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
@@ -329,6 +363,36 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         card.bind(value, queue.as_ref(), &cards.all())?;
     }
     let mut before = locked.same(&card);
+    if let Some(reference) = wish.reference {
+        let Some(old) = &before else {
+            return told(STALE);
+        };
+        if card.worker.is_some()
+            || !park_answer(old)
+            || !same_reply(engine, old, reference)
+            || !queue
+                .as_ref()
+                .and_then(|q| q.goal(name))
+                .is_some_and(|g| old.taken_here(g))
+        {
+            return told(STALE);
+        }
+    } else if let Some(old) = before.as_ref().filter(|c| park_answer(c)) {
+        let q = queue.as_ref().ok_or_else(|| STALE.to_string())?;
+        q.check_usable()?;
+        if is_at_stop_of(old, Some(q))
+            && old
+                .answers
+                .iter()
+                .any(|a| a.rest.contains_key("park_follow_up_v1"))
+            && q.goal(name)
+                .is_some_and(|g| old.taken_here(g) || old.waiting_answer().is_some())
+        {
+            return told(
+                "check the latest park reply and use --from-answer REF for a new question",
+            );
+        }
+    }
     // An answer that nobody has read is refused below.
     let is_answered = before
         .as_ref()
@@ -345,7 +409,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         }
         card
     };
-    if (is_checked || wish.login_page.is_some())
+    if (is_checked
+        || wish.login_page.is_some()
+        || before.as_ref().is_some_and(park_answer)
+        || seen.as_ref().is_some_and(park_answer)
+        || wish.reference.is_some())
         && !is_answered
         && before.clone().map(writing) != seen.map(writing)
     {
@@ -391,6 +459,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         }
     });
     clarification::issue(engine, exposure, &mut card, previous, &wish)?;
+    let mut replace = None;
     if let Some(before) = before {
         // Whoever has written that one has looked at the work for the person. This one is only the word of its author.
         let is_of_other = before.worker != card.worker || before.by != card.by;
@@ -418,7 +487,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         need_no_answer(engine, &before)?;
         if !before.answers.is_empty() {
             // What was answered is over, and this is another question, perhaps with the same words.
-            locked.close(&before, None, now())?;
+            if park_answer(&before) {
+                replace = Some(before);
+            } else {
+                locked.close(&before, None, now())?;
+            }
         } else if before.stop == card.stop || is_at_stop_of(&before, queue.as_ref()) {
             // With a better text, a question does not look new. At another stop, it is another one.
             card.asked_at = before.asked_at;
@@ -435,8 +508,13 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         }
     }
     set_until(engine, &mut card, until, queue.as_ref(), &cards)?;
-    locked.tidy(&place, queue.as_ref(), now());
-    locked.write(&card)?;
+    if let Some(old) = replace {
+        locked.replace_park(&old, serde_json::to_string_pretty(&card), now())?;
+    } else {
+        locked.tidy(&place, queue.as_ref(), now());
+        locked.write(&card)?;
+    }
+    drop(queue_guard);
     if card.to.is_some() {
         // What an extension prints is its answer, and the title can be from anybody. It also knows best when it is done
         // asking, so it tells the person itself.
@@ -513,6 +591,7 @@ fn nothing_open(engine: &mut Engine, cards: &Cards, id: &str) -> Done {
     engine.settings.stop.get_or_insert_with(stop::listen);
     let place = Place::of(&engine.settings)?;
     let me = engine.asker();
+    let _queue_lock = engine.lock()?;
     let locked = lock(engine, cards)?;
     let queue = engine.store.read()?;
     let Some(goal) = queue.goal(id) else {
@@ -553,10 +632,16 @@ fn nothing_open(engine: &mut Engine, cards: &Cards, id: &str) -> Done {
                 title(&before)
             ));
         }
-        locked.close(&before, None, now())?;
+        if park_answer(&before) {
+            locked.replace_park(&before, serde_json::to_string_pretty(&said), now())?;
+        } else {
+            locked.close(&before, None, now())?;
+            locked.write_nothing(&said)?;
+        }
+    } else {
+        locked.write_nothing(&said)?;
     }
     locked.tidy(&place, Some(&queue), now());
-    locked.write_nothing(&said)?;
     let mut words = match goal.asks_person() {
         true => format!(
             "noted that nothing is open. {id} stops at the gate {gate} all the same, because a person wants to decide at each of its gates"
@@ -756,22 +841,141 @@ fn language(wanted: &str) -> String {
 }
 
 fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) -> Done {
+    let report = check_report(wish)?;
+    let _queue_lock = wish.goal.map(|_| engine.lock()).transpose()?;
+    let locked = lock(engine, cards)?;
+    let queue = queue(engine);
+    let card = place.find(cards, name, wish.goal.is_some())?;
+    need_no_answer(engine, &card)?;
+    if wish
+        .reference
+        .is_some_and(|r| !same_reply(engine, &card, r))
+    {
+        return told(STALE);
+    }
+    if park_answer(&card) {
+        let q = queue.as_ref().ok_or_else(|| STALE.to_string())?;
+        q.check_usable()?;
+        if is_at_stop_of(&card, Some(q)) {
+            return told(
+                "the goal is still parked. Leave the reply open or record the decision with card --keep --goal ID --from-answer REF --say TEXT",
+            );
+        }
+    }
+    locked.close(&card, report, now())?;
+    locked.tidy(place, queue.as_ref(), now());
+    if card.to.is_none() {
+        say(&format!("closed \"{}\"", title(&card)));
+    }
+    Ok(())
+}
+
+fn check_report<'a>(wish: &Wish<'a>) -> Result<Option<&'a str>, Failure> {
     let report = wish.report.map(str::trim);
     if report.is_some_and(|report| report.is_empty() || report.chars().count() > REPORT) {
         return told(format!(
             "--say is what you have done, in one to three sentences with at most {REPORT} characters"
         ));
     }
-    let locked = lock(engine, cards)?;
-    let queue = queue(engine);
-    let card = place.find(cards, name, wish.goal.is_some())?;
-    need_no_answer(engine, &card)?;
-    locked.close(&card, report, now())?;
-    locked.tidy(place, queue.as_ref(), now());
-    // The output of an extension is its answer, as when it asks.
-    if card.to.is_none() {
-        say(&format!("closed \"{}\"", title(&card)));
+    Ok(report)
+}
+
+const STALE: &str = "Check the current park, work and latest taken reply in inbox before acting.";
+
+fn park_answer(card: &Card) -> bool {
+    card.goal.is_some()
+        && card.to.is_none()
+        && !card.answers.is_empty()
+        && card.stop.as_ref().is_some_and(|s| s.why == "park")
+}
+
+fn same_reply(engine: &Engine, card: &Card, reference: &str) -> bool {
+    crate::cards::answer_ref(card, &engine.settings).as_deref() == Some(reference)
+        && card
+            .answers
+            .last()
+            .is_some_and(|a| a.taken_by.is_none() || a.taken_by == engine.asker())
+}
+
+/// Keep the original question and its replies through both phases of a wait.
+fn keep(engine: &Engine, name: &str, reference: &str, wish: &Wish) -> Done {
+    let report = check_report(wish)?;
+    let cards = Cards::of(engine.settings.given.as_ref())?;
+    let place = Place::of(&engine.settings)?;
+    let mut card = place.find(&cards, name, true)?;
+    let snapshot = engine.store.read()?;
+    let goal = snapshot.goal(name).ok_or_else(|| STALE.to_string())?;
+    if !park_answer(&card)
+        || !place.has(&card)
+        || card.goal.as_deref() != Some(name)
+        || worker(engine).is_some()
+        || card.blocks()
+        || card.rest.contains_key(KEY)
+        || !card.taken_here(goal)
+        || !same_reply(engine, &card, reference)
+        || fit(engine, &place, &card)? != Some(Fit::Now)
+    {
+        return told(STALE);
     }
+    let _queue_lock = engine.lock()?;
+    let locked = cards.lock(|| true)?;
+    let q = engine.store.read()?;
+    q.check_usable()?;
+    if q.goal(name) != Some(goal)
+        || locked.same(&card).as_ref() != Some(&card)
+        || !same_reply(engine, &card, reference)
+    {
+        return told(STALE);
+    }
+    if let Some(previous) = card.park_report() {
+        if report.is_some_and(|r| r != previous) {
+            return told("a different report is already recorded");
+        }
+        let Some(value) = wish.until else {
+            return Ok(());
+        };
+        if let Some(bound) = card.until() {
+            if bound != value {
+                return told("a different wait is already recorded");
+            }
+            let mut check = card.clone();
+            check.bind(value, Some(&q), &cards.all())?;
+            if check.rest.get("wait_target") != card.rest.get("wait_target") {
+                return told(STALE);
+            }
+            return Ok(());
+        }
+    } else {
+        let Some(report) = report else {
+            return told("record what was decided with --say TEXT first");
+        };
+        let last = card.answers.last_mut().expect("checked taken answer");
+        if last.rest.contains_key("park_follow_up_v1") {
+            return told(STALE);
+        }
+        last.rest.insert(
+            "park_follow_up_v1".into(),
+            json!({"answer_ref":reference,"report":report}),
+        );
+        for key in ["until", "wait_target", "observation", "wait_scan"] {
+            card.rest.shift_remove(key);
+        }
+    }
+    if let Some(value) = wish.until {
+        if value == "only the person can end this" {
+            return told("give a dependency or omit --until");
+        }
+        set_until(engine, &mut card, Some(value), Some(&q), &cards)?;
+    } else if let Some(view) = card.view(
+        Some(&q),
+        &[],
+        now(),
+        &engine.settings.follow,
+        engine.settings.kernel.watch_secs,
+    ) {
+        card.sample(now(), &view, Some(&q));
+    }
+    locked.write(&card)?;
     Ok(())
 }
 
@@ -872,7 +1076,10 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
     if is_first {
         (last.taken_at, last.taken_by) = (Some(now()), me.clone());
     }
-    if is_first && let Some(stop) = stop {
+    if is_first
+        && !last.rest.contains_key("taken_stop")
+        && let Some(stop) = stop
+    {
         last.rest.insert("taken_stop".into(), json!(stop));
     }
     let text = &card.text;
@@ -887,6 +1094,9 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         && let Some(reference) = crate::cards::answer_ref(&card, &engine.settings)
     {
         shown["answer_ref"] = reference.into();
+        if let Some(report) = card.park_report() {
+            shown["park_follow_up"] = json!({"report":report,"until":card.until()});
+        }
     }
     if wish.to.is_some()
         && let Some(selection) = answer.rest.get("selection_v1")
