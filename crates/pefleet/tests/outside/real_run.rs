@@ -189,7 +189,7 @@ fn a_run_in_which_all_goes_well_says_yes_and_cleans_up() {
             &s.stage.stub.join("claude-version"),
             "2.1.347 (Claude Code)\n",
         );
-        let said = ends(s.real_run(&["--unless", &row]), 0);
+        let said = ends(s.real_run(&["--unless", row]), 0);
         assert!(said.lines().last().unwrap().contains(" | 2.1.347 | "));
         assert_eq!(s.opened(), opened + 1);
     });
