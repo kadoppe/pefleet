@@ -4,6 +4,33 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.27.0 - 2026-12-31
+
+### What you have to do
+
+- Update worker and operator instructions and restart older inbox readers. New
+  decision cards require purpose, progress, obstacle, waits and reason. Supply
+  pick for numbered options. Older saved cards remain readable.
+- If you integrate the optional Codex Watch adapter, update the host callbacks and supply a separate bounded grant before arming it. See “Connecting a local Codex client” in the operating guide.
+
+### Added
+
+- `review/crit` shows the worker's answers under questions from the last review.
+  An open thread with only the worker's answer since your comment no longer sends the goal back.
+  Reply again to request more work.
+- In `pefleet inbox --here`, review one proposed gate decision from a GitHub issue comment. The person chooses the author and confirms locally for the exact work. Update the daemon too so it can check these decisions.
+- `pefleet inbox` and `pefleet review ID --wait` warn when a branch moves during review. After a base merge, you can finish a review of identical changes in `inbox` and approve the new commit separately.
+- `pefleet add --purpose TEXT` gives goal cards a safe summary. `inbox` shows
+  the available replies and distinguishes a park waiting only on a condition.
+- An operator can opt into bounded collection through Claude Code Monitor or a local Codex App Server client that controls all input. The original conversation can inspect later work behind an unconfirmed batch. Stock Codex CLI alone still needs foreground recovery. Idle delivery on live hosts remains unverified.
+
+### Changed
+
+- Use `pefleet card --keep` to report a taken reply while its goal stays parked.
+  Give the wait condition now or later. Closing that reply at the same park is refused.
+  When the wait clears, the operator can check the result without asking the same question again.
+- Without a card, `inbox` shows the goal's purpose or ID in place of prompt text.
+
 ## 0.26.0 - 2026-12-31
 
 ### Added
