@@ -72,11 +72,15 @@ pub enum Mode {
     Follow,
     Watch,
     Bound(u128),
+    Continuous(u128),
 }
 
 impl Mode {
     fn follows(self) -> bool {
-        matches!(self, Self::Follow | Self::Watch | Self::Bound(_))
+        matches!(
+            self,
+            Self::Follow | Self::Watch | Self::Bound(_) | Self::Continuous(_)
+        )
     }
 }
 
@@ -86,24 +90,41 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, mode: Mode) -> Result<(), 
     let home = &engine.settings.home;
     let _waiting =
         flock::reader(&home.join(WAITING), follow).map_err(|e| format!("cannot listen: {e}"))?;
+    if monitor::wake::exclusive(engine)? {
+        return Err("Continuous watch owns collection. Check monitor inspect"
+            .to_string()
+            .into());
+    }
     listen(engine, limit, mode)
 }
 
 pub fn bound(engine: &Engine, args: &[&str]) -> Result<(), Failure> {
     let _waiting = flock::reader(&engine.settings.home.join(WAITING), true)
         .map_err(|e| format!("cannot listen: {e}"))?;
-    let (run, _guard) = monitor::wake::begin(engine, args)?;
-    if args.last() == Some(&"--client") {
+    let (run, _guard, ready, continuous) = monitor::wake::begin(engine, args)?;
+    if ready {
         writeln!(std::io::stdout(), "pefleet ready {run:032x}").map_err(|e| e.to_string())?;
     }
-    listen(engine, None, Mode::Bound(run))
+    let result = listen(
+        engine,
+        None,
+        if continuous {
+            Mode::Continuous(run)
+        } else {
+            Mode::Bound(run)
+        },
+    );
+    if continuous && result.is_err() {
+        monitor::wake::overdue(engine)?;
+    }
+    result
 }
 
 fn listen(engine: &Engine, limit: Option<Duration>, mode: Mode) -> Result<(), Failure> {
     let home = &engine.settings.home;
     let follow = mode.follows();
     loop {
-        if let Mode::Bound(run) = mode {
+        if let Mode::Bound(run) | Mode::Continuous(run) = mode {
             monitor::wake::check(engine, run)?;
         }
         let (known, delivery) = delivery::load(home)?;
@@ -158,13 +179,22 @@ fn scan(
     let author = if follow { engine.asker() } else { me.clone() };
     let cards = Cards::of(engine.settings.given.as_ref()).ok();
     let place = Place::of(&engine.settings).ok();
+    let seen = if matches!(mode, Mode::Continuous(_)) {
+        if cards.is_none() || place.is_none() {
+            return Err("Cannot read operator cards".to_string().into());
+        }
+        monitor::wake::revisions(engine)?
+    } else {
+        BTreeSet::new()
+    };
     let answers = |position: &mut Position| match (&cards, &place) {
         (Some(cards), Some(place)) => position.answers(
             engine,
             cards,
             place,
             author.as_deref(),
-            matches!(mode, Mode::Bound(_)),
+            matches!(mode, Mode::Bound(_) | Mode::Continuous(_)),
+            &seen,
         ),
         _ => Vec::new(),
     };
@@ -210,7 +240,7 @@ fn scan(
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         if follow {
-            if let Mode::Bound(run) = mode {
+            if let Mode::Bound(run) | Mode::Continuous(run) = mode {
                 monitor::wake::check(engine, run)?;
             }
             if monitor::read(home)? == State::Off {
@@ -329,7 +359,14 @@ fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
     {
         unresolved.push(json!({"name":card.name,"goal":card.goal,"answers":card.answers.len(),"taken":card.waiting_answer().is_none()}));
     }
-    news.extend(cursor.answers(engine, &cards, &place, me.as_deref(), true));
+    news.extend(cursor.answers(
+        engine,
+        &cards,
+        &place,
+        me.as_deref(),
+        true,
+        &BTreeSet::new(),
+    ));
     keys.extend(
         cursor
             .answers
@@ -710,6 +747,7 @@ impl Position {
         place: &Place,
         me: Option<&str>,
         bound: bool,
+        seen: &BTreeSet<String>,
     ) -> Vec<Event> {
         let now = now();
         let mut open = cards.all();
@@ -756,7 +794,7 @@ impl Position {
                 Some(before) => passed(before, TELL_AGAIN),
                 None => is_mine || is_left || passed(answer.at, FOR_AUTHOR),
             };
-            if is_due {
+            if is_due && !seen.contains(&monitor::wake::digest(&revision)) {
                 events.extend(answered(engine, card));
             }
             if is_due || before(&revision).is_some() {
@@ -976,6 +1014,7 @@ fn entries(lines: &str) -> Vec<Entry> {
     entries
 }
 
+#[derive(Clone)]
 struct Event {
     event: &'static str,
     goal: Option<String>,

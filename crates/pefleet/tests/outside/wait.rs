@@ -1768,3 +1768,110 @@ fn bound_old_offer_exposes_new_work_and_survives_competing_renewals() {
         assert!(s.run("monitor status").contains("Untaken card replies: 1"));
     });
 }
+
+#[test]
+fn continuous_recovery_survives_restarts_and_breaks_only_on_failures() {
+    crate::scene::play_with_fake_clock(|s| {
+        let (finite, epoch) = bound_watch(s, 1);
+        let command = finite.replace("--max-attempts 1 --minutes 5", "--continuous");
+        let (mut listener, _) = s.in_background_to(&command, "continuous");
+        s.wait_until("armed", || {
+            assert!(listener.is_running());
+            s.home().join("monitor-wake.json").exists()
+        });
+        let inspect = || -> Value { serde_json::from_str(&s.run("monitor inspect")).unwrap() };
+        let state = inspect();
+        assert_eq!(state["mode"], "continuous");
+        let run = state["run"].as_str().unwrap();
+        drop(listener);
+        s.refused("monitor watch");
+        for (generation, offset) in [(1, 5), (2, 20)] {
+            let recover = format!("monitor recover {run} {generation} transient");
+            s.run(&recover);
+            let resume = format!("monitor watch --continue {run} {generation} --if-on {epoch}");
+            s.refused(&resume);
+            s.ahead(offset);
+            let (mut a, _) = s.in_background_to(&resume, "left");
+            let (mut b, _) = s.in_background_to(&resume, "right");
+            s.wait_until("exclusive restart", || {
+                a.is_running() != b.is_running() && inspect()["generation"] == generation + 1
+            });
+            assert_eq!(inspect()["failures"], generation);
+        }
+        s.run(&format!("monitor recover {run} 3 transient"));
+        assert_eq!(inspect()["suspended"], "failures");
+        s.ahead(100000);
+        s.refused(&format!("monitor watch --continue {run} 3 --if-on {epoch}"));
+        s.refused(&command);
+        assert_eq!(s.notices_about("wake suspended"), 1);
+        s.run("monitor off");
+        s.run("monitor on");
+        s.refused(&format!("monitor recover {run} 3 resume"));
+    });
+}
+
+#[test]
+fn continuous_native_batches_a_burst_and_stops_on_missing_progress() {
+    crate::scene::play_with_fake_clock(|s| {
+        let (finite, epoch) = bound_watch(s, 1);
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        let command = finite.replace("--max-attempts 1 --minutes 5", "--continuous");
+        s.refused(&format!("{command} --minutes 5"));
+        let (mut listener, path) = s.in_background_to(&command, "notices");
+        s.wait_until("initial scan", || {
+            assert!(listener.is_running());
+            s.home().join("wait.json").exists()
+        });
+        let log = s.home().join("pefleet.log");
+        crate::inbox::answer_in_the_file(s);
+        let first = "2026-12-13 10:00:00 PARK first: why\n";
+        write(&log, first);
+        let two = format!("{first}2026-12-13 10:00:01 PARK second: why\n");
+        write(&log, &two);
+        let ids = bound_line(s, &path, 0);
+        let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        assert_eq!(offer["count"], 3);
+        s.ahead(15);
+        s.run(&format!(
+            "monitor finish {ids} {} pending pending pending",
+            offer["token"].as_str().unwrap()
+        ));
+        drop(listener);
+        let run = ids.split_whitespace().next().unwrap();
+        s.run(&format!("monitor recover {run} 1 transient"));
+        // A reminder loses its ordinary cursor key. Preserve the unchanged
+        // answer but only notify for the unrelated fresh park after the gap.
+        let cursor = s.home().join("wait.json");
+        let mut position: Value = serde_json::from_str(&read(&cursor)).unwrap();
+        position["answers"] = json!({});
+        write(&cursor, &position.to_string());
+        s.ahead(90000);
+        write(&log, &format!("{two}2026-12-13 10:00:02 PARK later: why\n"));
+        let (mut listener, path) = s.in_background_to(
+            &format!("monitor watch --continue {run} 1 --if-on {epoch}"),
+            "replacement",
+        );
+        let next = bound_line(s, &path, 0);
+        let fresh: Value =
+            serde_json::from_str(&s.run(&format!("monitor collect {next}"))).unwrap();
+        assert_eq!(fresh["count"], 1);
+        assert_eq!(fresh["events"][0]["goal"], "later");
+        assert_ne!(ids, next);
+        write(
+            &log,
+            &format!(
+                "{two}2026-12-13 10:00:02 PARK later: why\n2026-12-13 10:00:03 PARK another: why\n"
+            ),
+        );
+        s.ahead(90601);
+        listener.ends();
+        let info: Value = serde_json::from_str(&s.run("monitor inspect")).unwrap();
+        assert_eq!(info["suspended"], "overdue");
+        assert_eq!(read(&path).lines().count(), 1);
+        assert_eq!(s.notices_about("wake suspended"), 1);
+        s.run(&format!("monitor revoke {}", info["run"].as_str().unwrap()));
+        s.refused(&command);
+        assert_eq!(poll(s)["batch"], info["batch"]);
+    });
+}

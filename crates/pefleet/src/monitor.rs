@@ -182,12 +182,18 @@ fn load(home: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         result => result.map_err(|error| bad(error.to_string()))?,
     };
-    if !file
-        .metadata()
-        .map_err(|error| bad(error.to_string()))?
-        .is_file()
-    {
+    let meta = file.metadata().map_err(|error| bad(error.to_string()))?;
+    if !meta.is_file() {
         return Err(bad("expected a regular file".into()));
+    }
+    if name == wake::FILE {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions.
+        // A simultaneous atomic replacement can unlink the opened snapshot.
+        if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 || meta.nlink() > 1
+        {
+            return Err(bad("expected a private grant".into()));
+        }
     }
     let record = serde_json::from_reader(std::io::BufReader::new(file))
         .map_err(|error| bad(error.to_string()))?;
@@ -362,6 +368,9 @@ impl Monitor {
             self.interrupted();
             return Ok(Notice::None);
         }
+        if let Err(error) = wake::overdue(engine) {
+            *warning = Some(error);
+        }
         let revision = delivery::revision(home);
         let cursor = delivery::load(home);
         let evidence = |d: &delivery::Delivery| -> Result<_, String> {
@@ -455,6 +464,11 @@ impl Monitor {
         let (after, notice) = monitor::observe(&current, prior, seen, at, unread);
         if before != after {
             save(engine, after)?;
+        }
+        if matches!(notice, Notice::Loss | Notice::Stalled | Notice::Uncollected)
+            && wake::suspension(engine).is_some()
+        {
+            return Ok(Notice::None);
         }
         Ok(notice)
     }

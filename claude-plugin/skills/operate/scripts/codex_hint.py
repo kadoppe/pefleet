@@ -49,6 +49,7 @@ class Local:
         self.sequence = 0
         self.reply = None
         self.checking_offer = False
+        self.activity = 0
 
     async def connect(self):
         self.reader, self.writer = await asyncio.open_unix_connection(str(self.socket[0]))
@@ -94,6 +95,7 @@ class Local:
                 if "id" not in message:
                     require("method" in message, "Unexpected control message")
                     if message.get("params", {}).get("threadId") == self.thread:
+                        self.activity += 1
                         # The arming turn itself may finish while the queue is quiet.
                         require(not self.checking_offer and message["method"] != "thread/closed",
                                 "Thread changed during check")
@@ -428,6 +430,119 @@ class Continuing:
             await asyncio.gather(reader, stopped, return_exceptions=True)
 
 
+async def capability(program, *args):
+    child = await asyncio.create_subprocess_exec(
+        program, *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT)
+    try:
+        data, _ = await asyncio.wait_for(child.communicate(), 10)
+        require(child.returncode == 0, "Cannot check local capabilities")
+        return data.decode()
+    finally:
+        if child.returncode is None:
+            child.kill()
+            await child.wait()
+
+
+class Advisory(Watch):
+    """Only the original operator may collect. A CLI result never does."""
+
+    async def start(self, args):
+        usage = await capability(self.program, "help")
+        require(all(word in usage for word in (
+            "monitor watch --bound STATE --if-on EPOCH --continuous", "--hint",
+            "monitor recover RUN GENERATION", "monitor finish RUN NOTICE",
+            "monitor status --json STATE")), "Update pefleet and the operate skill together")
+        queue = await capability(self.host.codex, "queue", "--help")
+        require("--thread" in queue and "--message" in queue, "No local CLI queue support")
+        await asyncio.wait_for(self.host.connect(), 5)
+        self.advisory = True
+        if args.resume_continuous:
+            run, generation, epoch = args.resume_continuous
+            await self.resume_continuous(run=run, generation=decimal(generation), epoch=epoch)
+        else:
+            await self.arm_continuous(epoch=args.allow_continuous_paid_notices)
+        print("Continuous hints ready. Wake unverified.", flush=True)
+        await self.task
+        require(not self.error, self.error or "Continuous hints stopped")
+
+    async def settled(self):
+        state = await self.inspect()
+        if state["confirmed"] == self.batch:
+            receipt = (await sample(self))["collected"]
+            require(receipt and receipt["id"] == self.batch, "Conflicting receipt")
+            return True
+        require(state["notice"] == self.notice and state["pending"]
+                and state["pending"]["id"] == self.batch, "Offer changed")
+        return False
+
+    async def guard(self):
+        while True:
+            await asyncio.sleep(1)
+            if await self.settled():
+                return "collected"
+
+    async def hint(self):
+        while not await self.settled():
+            sequence = self.host.activity
+            await self.loaded()
+            if await self.status() != "idle" or sequence != self.host.activity:
+                await asyncio.sleep(1)
+                continue
+            state = await self.inspect()
+            if state["phase"] == "reading":
+                break
+            require(state["phase"] == "offered", "Unexpected dispatch state")
+            await self.pending()
+            if sequence != self.host.activity:
+                continue
+            try:
+                await self.command("dispatch", self.run, self.notice, "reserve")
+            except Unavailable:
+                if await self.settled():
+                    return
+                if (await self.inspect())["phase"] == "reading":
+                    break
+                raise
+            reserve(self.state, self.batch, self.identities[1])
+            await self.loaded()
+            if await self.settled():
+                return
+            if (await self.inspect())["phase"] == "reading":
+                break
+            require(await self.status() == "idle" and self.host.activity == sequence,
+                    "Input changed during reservation")
+            state = await self.inspect()
+            require(state["phase"] == "reserved" and state["notice"] == self.notice
+                    and self.host.activity == sequence and self.child.returncode is None,
+                    "Reservation changed")
+            guard = asyncio.create_task(self.guard())
+            try:
+                submitted = await submit(self, self.host, guard)
+            except Exception:
+                if await self.settled():
+                    return
+                raise Unavailable("Submission unknown. Reconcile before resuming")
+            finally:
+                guard.cancel()
+                await asyncio.gather(guard, return_exceptions=True)
+            if not submitted or await self.settled():
+                return
+            try:
+                await self.command("dispatch", self.run, self.notice, "submitted")
+            except Unavailable:
+                if await self.settled():
+                    return
+                require((await self.inspect())["phase"] == "reading", "Submission unknown")
+            break
+        until = time.monotonic() + RECEIPT_LIMIT
+        while not await self.settled():
+            require(time.monotonic() < until, "Receipt overdue")
+            await asyncio.sleep(1)
+            await self.loaded()
+            await self.status()
+
+
 def decimal(value):
     if not re.fullmatch("[0-9]+", value):
         raise argparse.ArgumentTypeError("Expected decimal digits")
@@ -443,13 +558,20 @@ async def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--allow-paid-notice", action="store_true")
     mode.add_argument("--allow-paid-notices", metavar="EPOCH")
+    mode.add_argument("--allow-continuous-paid-notices", metavar="EPOCH")
+    mode.add_argument("--resume-continuous", nargs=3, metavar=("RUN", "GENERATION", "EPOCH"))
     parser.add_argument("--max-attempts", type=decimal)
     parser.add_argument("--minutes", type=decimal)
     args = parser.parse_args()
     flags = [word.split("=")[0] for word in sys.argv[1:] if word.startswith("--")]
     if len(set(flags)) != len(flags):
         parser.error("Repeated option")
-    if args.allow_paid_notice:
+    ongoing = args.allow_continuous_paid_notices is not None or args.resume_continuous is not None
+    if ongoing:
+        epoch = args.resume_continuous[-1] if args.resume_continuous else args.allow_continuous_paid_notices
+        if args.max_attempts is not None or args.minutes is not None or not re.fullmatch("[0-9a-f]{32}", epoch):
+            parser.error("Continuous consent requires EPOCH without finite limits")
+    elif args.allow_paid_notice:
         if args.max_attempts is not None or args.minutes is not None:
             parser.error("Limits require continuing consent")
     elif not (re.fullmatch("[0-9a-f]{32}", args.allow_paid_notices)
@@ -462,11 +584,13 @@ async def main():
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     require(home.is_absolute(), "Check local Codex home")
     host = Local(args.thread, home, args.codex)
-    watch = Watch(host, args.program, args.state, args.thread, os.environ)
+    watch = (Advisory if ongoing else Watch)(host, args.program, args.state, args.thread, os.environ)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         asyncio.get_running_loop().add_signal_handler(sig, host.detach)
     try:
-        if args.allow_paid_notice:
+        if ongoing:
+            await watch.start(args)
+        elif args.allow_paid_notice:
             await one_offer(watch, host)
             print("Hint attempted. Delivery unverified. Check the original chat and monitor status.")
         else:

@@ -36,9 +36,65 @@ cannot authenticate a caller.
 
 ## What crosses the boundary
 
-The following is a draft. The baseline is pefleet at `4353e7ef` and the reviewed
-#270 changes at `27d771724868eb629a334b98a5a67b5459e73c38`. #270 owns the field
-definitions and local presentation. See its “Writing a card” in
+**Ownership.** pehq defines and versions the canonical card schema and the
+APIs for card registration and subscription to answer events for all producers.
+Use `pehq-card-contract` as the source for both interfaces, including required
+fields, validation, errors, idempotency and compatibility. As a client, pefleet
+will register its cards and subscribe to answers. It keeps verification, queue
+state and execution authority local.
+Other producers need no pefleet goals, stops or commits. pehq has no dependency
+on pefleet.
+
+### What the first client can represent
+
+Use pehq's README, schema and synthetic examples together. A named question
+or a park asking only for text can use a question. A review needs explicit
+approval and decline outcomes. A condition alone can use a wait, which takes
+no answer. Local notes, numbered choices, shortcuts, corrections and combined
+actions stay in pefleet. A park alone tells us nothing about the desired reply.
+Keep private evidence, recipient, stop and commit bindings local. An answer
+event cannot approve work on its own.
+
+Check registration and replay with synthetic data only. No service, public
+export, second writer or live subscription is part of this check.
+
+### Trying the synthetic exchange
+
+The [example messages](crates/pefleet/tests/outside/inbox/pehq-v1.json)
+are a copy of pehq's `contract/v1/examples.json`. Read them as data alongside
+pehq's README and `contract/v1/protocol.schema.json`. Those three files govern
+the exchange. The [outside tests](crates/pefleet/tests/outside/inbox/pehq.rs)
+use the real local card writer and two in-memory stand-ins. After
+`cargo build`, run `cargo test -p pefleet --test outside inbox::pehq::`.
+An independent reader can use the JSON file without running pefleet.
+
+1. Compare `question`, `review` and `wait` as complete registration messages.
+   The samples use reviewed text for context, evidence and risk. The two
+   review outcomes and the wait condition need explicit summaries. Never
+   split prose to guess them. Match `receipt` to `review` by producer, card ID
+   and revision. An unchanged retry is a duplicate. A changed retry at the
+   same revision yields `conflict`.
+2. Start with `start` even if the person has already answered. Read `first`,
+   then use `resume` to read `second` twice. Expect two pending events for
+   studio, ink then map. After `expired`, start again and retain both event
+   identities. The checkpoint follows intake. It proves no action.
+3. Reject the three entries under `invalid`. Stop on unknown versions, fields,
+   gaps or changed replays. On an outage keep local cards available. A stale
+   answer needs reconciliation even if it was valid when written.
+
+This checks selected values in memory. Authentication, duplicate keys in raw
+JSON, durable replay, operator alerts and integration with a real service
+remain untested. A final answer per revision leaves local corrections and
+take-back unresolved for migration.
+
+### Earlier design considerations
+
+The following draft through “Action and answer delivery” records earlier needs.
+Where it differs, pehq's contract governs. In particular the proposed version
+negotiation, action lists, answer corrections and claims are outside this check.
+It defines no public pefleet export format. The baseline is pefleet at `4353e7ef` and the reviewed
+#270 changes at `27d771724868eb629a334b98a5a67b5459e73c38`. #270 defines
+pefleet's local fields and presentation. See its “Writing a card” in
 [Operating](docs/OPERATING.md#writing-a-card), `Text::author` and `Card::may_answer`
 in [kernel cards](crates/pefleet-kernel/src/cards.rs), and `reply_forms` in
 [inbox entries](crates/pefleet/src/inbox_view/inbox/entries.rs) at that revision.
@@ -81,6 +137,11 @@ delivery protocol. The local interfaces are [still subject to change](docs/STABI
    returns and edits without logging prose. Elapsed time cannot prove understanding.
 
 ### Action and answer delivery
+
+Check that a subscriber can recover answers saved before it subscribed and
+replay missed events after a disconnect. pefleet must recognize duplicates
+across restarts and refuse to act on a superseded revision. The recovery ideas
+below are subject to `pehq-card-contract`.
 
 The reviewed `REPLIES` display depends on live keys, review state and the reader.
 pefleet must supply machine-readable actions with their recipient, meaning,
@@ -141,8 +202,10 @@ These are source walkthroughs and proposed recovery checks.
 
 ## Remaining work
 
-Before freezing the contract, compare the actual landed #270 revision with
-the reviewed one, including its schema, docs and saved results. Recheck the
+At v0.27.0 (`0b196f28`), the kernel card definitions, card command and inbox
+entries match the reviewed #270 revision. Test the mapping against the reviewed
+`pehq-card-contract` examples for both interfaces.
+Use synthetic data only and treat any local stand-in as provisional. Check the
 standalone question, park and review cases in [inbox tests](crates/pefleet/tests/outside/inbox.rs),
 the reviewed park in [review tool tests](crates/pefleet/tests/outside/review_tools.rs)
 and the condition cases in [the card spec](spec/cards.json).
