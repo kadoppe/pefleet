@@ -68,7 +68,10 @@ pub fn command(program: impl AsRef<Path>) -> Command {
         }
     }
     command
-        .env("PATH", fixture::path())
+        .env(
+            "PATH",
+            fixture::path(|| std::env::var_os("PATH").unwrap_or_default()),
+        )
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "pefleet-test")

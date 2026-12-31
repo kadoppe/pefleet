@@ -50,7 +50,11 @@ pub fn executable() -> PathBuf {
 /// once, so that a test which has lost the setting of a stand-in cannot reach the real one. See tests/not-the-real-one.
 /// Only this file reads the `PATH` of the tests.
 pub fn path() -> OsString {
-    path_over(fixture::path())
+    path_over(inherited_path())
+}
+
+fn inherited_path() -> &'static OsStr {
+    fixture::path(|| std::env::var_os("PATH").unwrap_or_default())
 }
 
 /// The same with another `PATH` behind
@@ -583,7 +587,7 @@ impl Stage {
 
     /// The `PATH` of a command on this stage
     pub fn path(&self) -> OsString {
-        self.path_over(fixture::path())
+        self.path_over(inherited_path())
     }
 
     /// The same with `inherited` behind the stand-in for Claude Code and [`path_over`]

@@ -25,10 +25,10 @@ pub fn check_tmpdir(root: &Path) {
 
 /// As in tests/cargo.sh, bypass the macOS git launcher for the many calls in a
 /// fixture. Keep earlier PATH entries (including stand-ins and Bash 3.2) first.
-pub fn path() -> &'static std::ffi::OsStr {
+pub fn path(inherited: impl FnOnce() -> std::ffi::OsString) -> &'static std::ffi::OsStr {
     static PATH: OnceLock<std::ffi::OsString> = OnceLock::new();
     PATH.get_or_init(|| {
-        let original = std::env::var_os("PATH").unwrap_or_default();
+        let original = inherited();
         if cfg!(target_os = "macos") {
             let mut dirs: Vec<_> = std::env::split_paths(&original).collect();
             if let Some(i) = dirs.iter().position(|dir| dir.join("git").is_file())
