@@ -104,7 +104,10 @@ authority and evidence under the appropriate locks. Refuse a changed target.
 The orchestrator gathers slow facts outside locks. The kernel decides queue
 changes without I/O. The engine persists the outcome identity with the transition
 in one write. Report the outcome back to pehq. Keep ordinary replies for their
-designated reader. Reserve or reconcile outside effects separately.
+designated reader. Reserve outside effects separately before sending. A
+reservation cannot tell whether GitHub or a worker acted before a timeout.
+Retry only reads, idempotent operations or sends proven to have had no effect.
+Otherwise mark the outcome unknown and require reconciliation before resending.
 
 ## Five cases to verify before migration
 
@@ -133,7 +136,7 @@ These are source walkthroughs and proposed recovery checks.
 5. **Lost delivery.** Local [take](../crates/pefleet/src/card.rs) flushes output
    before marking collection. Ignore output from an unsuccessful take. Across
    tools, poll after missed notifications and resume outstanding local receipts
-   after a crash. If application remains uncertain, stop after bounded retries,
+   after a crash. Bound retries of safe operations. If application is uncertain,
    keep the item visible and ask the operator to reconcile prior effects.
 
 ## Remaining work
