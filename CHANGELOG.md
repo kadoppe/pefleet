@@ -4,6 +4,32 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.26.0 - 2026-12-31
+
+### Added
+
+- Workers can request a local page check with `card --park TOKEN --login-page URL`. If the page stops answering, `inbox` and `list` warn you. Use the `continue --prepare-login` command in `inbox` to ask the worker to prepare it again.
+- `pefleet insights` shows how often each reason stopped work and how many goals it affected, also with `--json` and `--compare-since`. Stops without a recorded reason count as `unknown`.
+- In local Codex CLI you can authorize hints for successive batches in the same conversation, with time and attempt limits. Each hint can start a paid turn. Idle delivery remains unverified.
+- The optional `slack/mentions` listener periodically searches through an existing authorized Slack user integration and asks in `pefleet inbox` before adding a checked issue or saving a private draft from a direct Slack mention in an allowed public channel. Search may miss requests.
+
+### Changed
+
+- `pefleet inbox` shows numbered references beside the evidence, before the choices and recommendation, on screen and in print. Workers and operators now learn to point to the exact check and explain what each answer changes.
+- Workers and operators now get the same advice to open each `inbox` card with who does what, where and when, and the limit most likely to affect your decision.
+- `pefleet issues --planned` explains why eligibility is provisional, which checks passed and what can still block admission. JSON entries add `eligibility`. Preview leaves the project issue check to the daemon.
+- When you save a reply for the operator, `pefleet inbox` can point you back to the original chat in a monitored queue. A running listener alone cannot confirm collection.
+- The operate skill explains gaps before leaving a continuous watch and offers bounded hints once in eligible Codex CLI conversations. Paid hints still require separate consent.
+- At final review, `pefleet inbox` explains when approval leaves a linked issue in Building. After cleanup, inbox shows the last scan’s idle Building count and `pefleet issues --project-sync` shows what to check for each issue.
+
+### Fixed
+
+- In Herdr and Rex, pefleet also checks the Claude Code transcript for the current
+  request, including `pefleet tell`. A match during verification avoids a false
+  warning that would wake `pefleet wait`.
+- `split/size` leaves out changes merged from the target, including a fetched target ahead of the local branch. It still counts edits made to resolve conflicts, separately for each part.
+- `pefleet wait` no longer reports a gate just because the machine slept. After wake, pefleet retries a missing follower answer once while the previous answer is still fresh. If the check keeps failing or the answer expires, `wait_changed` says why.
+
 ## 0.25.0 - 2026-12-27
 
 ### Added
