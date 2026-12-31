@@ -643,14 +643,26 @@ impl<'a> AtGate<'a> {
                     .into(),
             );
         }
-        self.parked()?;
+        self.check_park_card()?;
         let said = pefleet(self.settings, &["accept", self.at.goal])?;
         Ok(self.given(Kind::Yes, "", said))
+    }
+
+    /// A condition-only card may have replaced the proposal during the review.
+    fn check_park_card(&self) -> Result<(), String> {
+        let goal = self.parked()?;
+        let _locked = lock(self.cards)?;
+        let current = self.current_card(&goal)?;
+        if current.is_some_and(|c| c.text.wait_only == Some(true)) {
+            return Err("No decision requested while waiting for a condition.".into());
+        }
+        Ok(())
     }
 
     /// Send a parked goal back with what the person has written and the comments of their reviews. Like at a gate, that is
     /// right also if there is more work by now.
     fn send_back(&self, feedback: &str) -> Result<Value, String> {
+        self.check_park_card()?;
         let feedback = feedback.trim();
         let scratch = Scratch::new("answer")?;
         let file = scratch.path().join("written");
@@ -714,7 +726,7 @@ impl<'a> AtGate<'a> {
     }
 
     /// Is the card still the one that the person has read, and about this work? If there was none, there is still none.
-    fn same_card(&self, goal: &Goal, tip: &str, files: &str) -> Result<(), String> {
+    fn current_card(&self, goal: &Goal) -> Result<Option<Card>, String> {
         let mut cards = self.cards.all().into_iter();
         let card = cards.find(|card| {
             card.home.as_deref() == Some(self.home)
@@ -725,6 +737,11 @@ impl<'a> AtGate<'a> {
         if card.as_ref().map(id) != shown.as_ref().map(id) {
             return Err("The card has changed. Read it, and answer again.".into());
         }
+        Ok(card)
+    }
+
+    fn same_card(&self, goal: &Goal, tip: &str, files: &str) -> Result<(), String> {
+        let card = self.current_card(goal)?;
         match card.map(|card| card.fit(Some(goal), Some(tip), Some(files))) {
             None | Some(Fit::Now) => Ok(()),
             Some(_) => Err("The card is about other work. Nothing was approved.".into()),
@@ -840,7 +857,7 @@ pub fn edit(editor: &str, entry: &Value, text: &str) -> Result<String, String> {
     let file = scratch.path().join("answer.md");
     let card = &entry["card"];
     let part = |key: &str| card[key].as_str().unwrap_or_default().trim();
-    let below = [
+    let mut below = [
         "title",
         "about",
         "purpose",
@@ -853,14 +870,23 @@ pub fn edit(editor: &str, entry: &Value, text: &str) -> Result<String, String> {
         "until",
         "unsure",
     ]
-    .map(part);
+    .map(part)
+    .into_iter()
+    .filter(|v| !v.is_empty())
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    for (key, label) in [("options", "Option"), ("more", "Source")] {
+        if let Some(list) = card[key].as_array() {
+            for (i, value) in list.iter().enumerate() {
+                if let Some(line) = value.as_str() {
+                    below.push(format!("{label} {}: {line}", i + 1));
+                }
+            }
+        }
+    }
     // A goal at a gate can have no card.
     let below = match card.is_object() {
-        true => below
-            .into_iter()
-            .filter(|v| !v.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n"),
+        true => below.join("\n\n"),
         false => entry["first_line"].as_str().unwrap_or_default().into(),
     };
     let whole = format!(

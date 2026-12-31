@@ -627,7 +627,7 @@ Ask for one concrete action with its parameters or offer alternatives. If you ca
 
 Give `pefleet add` a safe summary with `--purpose TEXT` (one or two nonempty lines, 200 characters total). Each goal card gets that summary automatically. Omit the field when the goal supplies it. Otherwise write `purpose` yourself, including for a standalone question without a queue. Never copy the prompt. Cite safe goal, PR and notes references in `more` where useful.
 
-REPLIES shows the current forms. A binary proposal accepts yes or no. Alternatives accept a numbered option. Both allow free text where offered. A gate verdict goes to pefleet. Read the review and return step before answering. Written answers at a questions gate go back to the worker. Ordinary park replies go to the operator and leave the goal parked.
+REPLIES shows the current forms. A binary proposal accepts yes or no. Alternatives accept a numbered option. Both allow free text where offered. A gate verdict goes to pefleet. Read the review and return step before answering. Written answers at a questions gate go back to the worker. Ordinary park replies go to the operator and leave the goal parked. After review of a parked proposal, `y` accepts the reviewed work. Use the number keys for options then. A condition-only park offers no verdict even after review.
 
 **Waiting without a decision.** On a park with only an external dependency, use a factual title, `wait_only: true` and a specific `until` below. Give purpose, about, progress, obstacle, waits and unsure. Omit decide, recommend, reason, options, pick, yes and blocks. No login, person-only or obsolescence condition fits. You can send a note. There is no vote on the condition. When due or unknown the operator checks the outcome. A proposal with just `until` retains its decision. A wait after a reply keeps that reply as described below.
 
@@ -936,7 +936,7 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 | `at`, `via` | When and where the person has answered |
 | `answer_ref` | Optional reference for a current goal reply. When that reply calls for a decision you have verified, pass it with [`--from-answer`](REFERENCE.md#commands). Keep all review and scope checks. A question alone calls for no approval |
 | `taken_at` | When this session has read it before, or `null`. Then it may have begun already |
-| `name`, `goal`, `card` | What the question was |
+| `name`, `goal`, `card` | What the question was. New author cards include the saved context, ordered sources and any condition in `card`. Older replies can lack these fields |
 | `with` | The goal with which the question ends, or `null` |
 
 - **An answer is for one use.** Another session is refused after that. `--again` is for taking over from one that is gone: find out first what it has done.

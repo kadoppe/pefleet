@@ -1076,6 +1076,43 @@ fn a_parked_goal_without_commits_of_its_own_offers_no_review() {
 }
 
 #[test]
+fn reviewed_park_does_not_offer_a_vote_on_a_condition_or_two_meanings_for_yes() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let path = s.dir().join("question");
+        let common = "purpose: Publish the change\nprogress: Code ready\nabout: No PR yet\nobstacle: Missing PR\nwaits: Verification needs a PR\nunsure: CI";
+        let command = format!("card --goal a --commit {} question", tip(s));
+        write(
+            &path,
+            &format!("title: Waiting for PR\n{common}\nwait_only: true\nuntil: at 2020-01-01"),
+        );
+        s.run(&command);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("free text")
+                && !shown.contains("yes accepts")
+                && !shown.contains("no returns"),
+            "{shown}"
+        );
+        write(
+            &path,
+            &format!(
+                "title: Which PR?\n{common}\noptions: Old\nNew\nyes: 2\npick: 2\ndecide: Reuse or open\nrecommend: New\nreason: Old branch deleted"
+            ),
+        );
+        s.run(&command);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("option 1") && !shown.contains("yes selects"),
+            "{shown}"
+        );
+    });
+}
+
+#[test]
 fn after_a_review_of_a_parked_goal_its_card_still_takes_a_text() {
     play_on_one_terminal(|s| {
         parked(s, true);

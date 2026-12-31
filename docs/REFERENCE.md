@@ -167,6 +167,7 @@ To change what a goal waits for, its prompt, its theme, its steps or its place, 
 | Key | Meaning |
 |---|---|
 | `id` | Up to 29 lowercase letters, digits and hyphens, starting with a letter |
+| `purpose` | Optional display summary for inbox. New goal cards keep a copy. |
 | `prompt` | The request. In a goal with steps, it comes before the request of each step |
 | `cwd` | Working directory. The worktree is made from the repository it is in |
 | `after` | Array of dependencies: `"<id>"` or `"<id>@<step>"` |

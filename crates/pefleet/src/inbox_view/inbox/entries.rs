@@ -502,6 +502,19 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     } else {
         pages.put(0, &title, Style::bold(INK));
     }
+    // Keep the decision and its impact together, ahead of long reviews and evidence.
+    // The writer supplies the first line. Never guess sentence boundaries by language.
+    let about = text_of(card, "about");
+    let evidence = if card["purpose"].is_string() {
+        let (opening, rest) = about.split_once('\n').unwrap_or((about, ""));
+        pages.slot("PURPOSE", text_of(card, "purpose"));
+        pages.field("WHY NOW / EVIDENCE", opening);
+        pages.slot("PROGRESS", text_of(card, "progress"));
+        pages.slot("OBSTACLE", text_of(card, "obstacle"));
+        rest
+    } else {
+        about
+    };
     if condition_only || kept {
         pages.slot("WAITING FOR", text_of(card, "until"));
     }
@@ -643,18 +656,18 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     }
     if card.is_object() {
         pages.rows.push(Vec::new());
-        pages.field("WHY NOW / EVIDENCE", text_of(card, "about"));
+        if card["purpose"].is_string() {
+            if !evidence.is_empty() {
+                pages.put(2, evidence, INK);
+            }
+        } else {
+            pages.field("WHY NOW / EVIDENCE", evidence);
+        }
         for (number, target) in (1..).zip(more) {
             if !target.trim().is_empty() {
                 pages.put(2, &format!("[{number}] {target}"), MID);
             }
         }
-        if card["purpose"].is_null() && entry.program().is_none() {
-            pages.put(0, "Earlier card · Some context may be missing.", MID);
-        }
-        pages.slot("PURPOSE", text_of(card, "purpose"));
-        pages.slot("PROGRESS", text_of(card, "progress"));
-        pages.slot("OBSTACLE", text_of(card, "obstacle"));
         if condition_only {
             pages.slot(
                 "DECISION",
@@ -721,6 +734,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
     pages.part("WAITING FOR THIS", text_of(card, "blocks"), INK);
     if card.is_object() {
+        if card["purpose"].is_null() && entry.program().is_none() {
+            pages.put(0, "Earlier card · Some context may be missing.", MID);
+        }
         pages.slot("REPLIES", &reply_forms(entry, reading));
         if !condition_only && !kept {
             put_where(&mut pages, entry, reading);
@@ -838,6 +854,9 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                         true => "They are not in your answer. u takes that back.".into(),
                         false => "They are not in your answer.".into(),
                     },
+                    _ if entry.value["card"]["wait_only"] == true => {
+                        "No verdict requested while waiting.".into()
+                    }
                     Reading::Open(..) => format!("{key} sends them to the worker."),
                     _ => "They go to the worker with a no in pefleet inbox.".into(),
                 };
@@ -1124,7 +1143,7 @@ fn reply_forms(entry: &Entry, reading: Reading) -> String {
                     if entry.is_parked() {
                         "yes accepts reviewed work"
                     } else {
-                        "yes approves (pefleet verdict)"
+                        "yes (pefleet verdict)"
                     }
                     .into(),
                 );

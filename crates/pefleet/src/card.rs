@@ -272,24 +272,30 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     if let Some(token) = wish.no_pr {
         return propose_no_pr(engine, name, token, wish.commit, written);
     }
-    let about = match wish.goal {
-        Some(goal) => about_goal(engine, goal, wish.commit, wish.park)?,
-        None => About::default(),
-    };
+    // Read the safe default from the same snapshot as the stop. Diagnose missing
+    // fields before asking git for a commit or inspecting any artifacts.
+    let snapshot = wish.goal.map(|_| engine.store.read()).transpose()?;
+    let goal = snapshot.as_ref().and_then(|q| q.goal(name));
     let text = if wish.to.is_some() {
         Text::read(&written, false)
     } else {
-        Text::author(written, wish.goal.is_some(), about.purpose.as_deref())
+        Text::author(
+            written,
+            wish.goal.is_some(),
+            goal.and_then(|g| g.text("purpose")),
+        )
     }
     .map_err(Failure::Lines)?;
     if text.wait_only == Some(true)
-        && (about.stop.is_none() || until.is_none() || wish.login_page.is_some())
+        && (goal.is_none() || until.is_none() || wish.login_page.is_some())
     {
         return told("wait_only needs a park with an external until condition and no login");
     }
-    if let Some(stop) = &about.stop {
-        text.may_stand_at(stop)?;
-    }
+    let about = match (wish.goal, goal) {
+        (Some(id), None) => return told(format!("no such goal: {id}")),
+        (_, Some(goal)) => about_goal(engine, goal, wish.commit, wish.park, &text)?,
+        _ => About::default(),
+    };
     if let Some(goal) = wish.with {
         need_open_goal(engine, goal)?;
     }
@@ -367,9 +373,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             .as_ref()
             .and_then(|q| q.goal(id))
             .ok_or_else(|| format!("{id} is no longer available"))?;
-        if current.text("purpose") != about.purpose.as_deref()
-            || current.get("wait_id") != &about.identity
-        {
+        if goal.is_none_or(|before| {
+            current.get("purpose") != before.get("purpose")
+                || current.get("wait_id") != before.get("wait_id")
+        }) {
             return told("The goal changed while writing its card. Check its purpose again.");
         }
     }
@@ -1132,12 +1139,23 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
             "recommend": text.recommend, "unsure": text.unsure, "options": text.options, "yes": text.yes},
     });
     if text.purpose.is_some() {
-        for (key, value) in serde_json::to_value(text)
-            .expect("card text")
-            .as_object()
-            .expect("text object")
-        {
-            shown["card"][key] = value.clone();
+        let fields = json!(text);
+        for key in [
+            "purpose",
+            "progress",
+            "obstacle",
+            "waits",
+            "reason",
+            "pick",
+            "wait_only",
+            "more",
+        ] {
+            if let Some(value) = fields.get(key) {
+                shown["card"][key] = value.clone();
+            }
+        }
+        if let Some(condition) = card.until() {
+            shown["card"]["until"] = condition.into();
         }
     }
     if fit == Some(Fit::Now)
@@ -1406,8 +1424,6 @@ pub fn out_of_reach(engine: &Engine, goal: &Goal, what: &str) -> Option<String> 
 /// What pefleet adds to a card about a goal
 #[derive(Default)]
 struct About {
-    purpose: Option<String>,
-    identity: Value,
     stop: Option<Stop>,
     park_identity: Option<Value>,
     commit: Option<String>,
@@ -1418,14 +1434,12 @@ struct About {
 
 fn about_goal(
     engine: &Engine,
-    id: &str,
+    goal: &Goal,
     read: Option<&str>,
     park: Option<&str>,
+    message: &Text,
 ) -> Result<About, Failure> {
-    let queue = engine.store.read()?;
-    let Some(goal) = queue.goal(id) else {
-        return told(format!("no such goal: {id}"));
-    };
+    let id = goal.id();
     let stop = match park {
         Some(token) => Stop::for_park(goal, token)
             .ok_or_else(|| format!("{id} is no longer running this request"))?,
@@ -1439,10 +1453,9 @@ fn about_goal(
             stop
         }
     };
+    message.may_stand_at(&stop)?;
     let some = |text: String| Some(text).filter(|text| !text.is_empty());
     Ok(About {
-        purpose: goal.text("purpose").map(String::from),
-        identity: goal.get("wait_id").clone(),
         park_identity: (stop.why == "park" && stop.request.is_none()).then(|| goal.park_identity()),
         stop: Some(stop),
         commit: commit(engine, goal, read)?,

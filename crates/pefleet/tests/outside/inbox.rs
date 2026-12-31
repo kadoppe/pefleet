@@ -2038,6 +2038,10 @@ fn standalone_decision_and_legacy_question() {
 #[test]
 fn standalone_park_and_condition_have_different_replies() {
     play_on_one_terminal(|s| {
+        assert!(
+            s.refused("add a PRIVATE --purpose '   '")
+                .contains("purpose")
+        );
         s.run("add a PRIVATE --purpose 'Verify import'");
         s.edit("a", "status", json!("park"));
         s.edit("a", "parked_at", json!(5));
@@ -2059,6 +2063,19 @@ fn standalone_park_and_condition_have_different_replies() {
                 && shown.contains("free text")
                 && !shown.contains("PRIVATE"),
             "{shown}"
+        );
+        let (saved, mut old) = the_card(s);
+        assert!(!old.to_string().contains("PRIVATE"));
+        for key in ["purpose", "progress", "obstacle", "reason", "waits"] {
+            old.as_object_mut().unwrap().remove(key);
+        }
+        write(&saved, &old.to_string());
+        let legacy = inbox(s);
+        assert!(
+            legacy.contains("Provide fixture?")
+                && legacy.contains("free text")
+                && !legacy.contains("PRIVATE"),
+            "{legacy}"
         );
         let wait = format!("title: Waiting for fixture\n{common}\nwait_only: true");
         write(&file, &wait);
@@ -2085,6 +2102,17 @@ fn standalone_park_and_condition_have_different_replies() {
         );
         assert_eq!(the_card(s).1["purpose"], "Verify import");
         s.refused("card --goal a --until 'only the person can end this'");
+        edit_card(
+            s,
+            "answers",
+            json!([{"answer":"text","text":"Fixture received","at":7,"via":"inbox"}]),
+        );
+        let reply = s.run("card --take --goal a");
+        assert!(!reply.contains("PRIVATE"));
+        let taken: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(taken["card"]["until"], "at 2020-01-01");
+        assert_eq!(taken["card"]["purpose"], "Verify import");
+        assert_eq!(s.status("a"), "park");
     });
 }
 
@@ -2099,10 +2127,16 @@ fn standalone_review_explains_the_verdict() {
         );
         let review = "title: Approve tag search?\npurpose: Find tagged pages\nabout: Search now checks tags.\nprogress: Index built\nobstacle: Existing pages lack tags\nwaits: Deployment awaits review\ndecide: Accept index or revise\nrecommend: Accept\nunsure: Scale";
         write(&file, review);
+        assert!(s.refused("card --goal search review").contains("reason"));
         assert!(s.refused(&command).contains("reason"));
-        write(&file, &format!("{review}\nreason: Search tests passed"));
+        let long = review.replace(
+            "Search now checks tags.",
+            &format!("Search now checks tags.\n{}", "evidence\n".repeat(25)),
+        );
+        write(&file, &format!("{long}\nreason: Search tests passed"));
         s.run(&command);
         let shown = inbox(s);
+        assert!(shown.find("Index built").unwrap() < shown.find("evidence").unwrap());
         for field in [
             "Find tagged pages",
             "Index built",

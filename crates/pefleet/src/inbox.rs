@@ -988,6 +988,10 @@ fn add_parked(
     };
     entry["review"] = review(settings, at, work.map(|work| &work.outlook), None);
     entry["review"]["stop"] = json!({"home": home, "gate": gate, "since": since});
+    // A review can still be read, but a wait is not a request to accept the work.
+    if entry["card"]["wait_only"] == true {
+        return;
+    }
     // Only once the person has finished one. A tool that did not start, or a review that was ended, says nothing.
     let all = reviews::of_stop(settings, at);
     if !all
@@ -1018,6 +1022,8 @@ fn add_parked(
     }
     entry["keys"]["yes"] = not_yes.is_none().into();
     entry["keys"]["no"] = not_no.is_none().into();
+    // After review y belongs to accept. Number keys still answer the card.
+    entry["keys"]["yes_is"] = Value::Null;
     entry["keys"]["ask"] = false.into();
     entry["commit"] = tip.into();
     entry["files"] = work.map(|work| work.files.as_str()).into();
