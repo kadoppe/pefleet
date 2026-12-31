@@ -2,7 +2,7 @@
 # Publish a version that was built and tested: make the draft, bring the commit into main, and publish the draft, which
 # makes the tag. Nothing reaches main before the files are with GitHub. Each step looks first whether it was done, so
 # after a failure, run the same again.
-# If main has moved on, GitHub merges the commit. If that has a conflict, the draft goes away and main stays as it is.
+# Only the tested direct child of the unchanged base can land.
 # RELEASE_HOLD: the reason why nothing may land, or nothing. It stops only what is not in main yet.
 # Usage: GITHUB_REPOSITORY=owner/name packaging/land.sh <version> <commit> <directory>
 #   The directory has the archives, the packages, SHA256SUMS and the text of the release as notes.md.
@@ -34,7 +34,7 @@ releases() {
 has() { local all; all=$(releases) || exit 1; [[ "$all" = *" $1"* ]]; }
 delete_drafts() {
   local all id what
-  all=$(releases) || exit 1
+  all=$(ask "$repository/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\" and .draft and .target_commitish == \"$commit\") | \"\(.id) draft\"") || exit 1
   while read -r id what; do
     [ "$what" != draft ] || ask "$repository/releases/$id" --method DELETE
   done <<< "$all"
@@ -67,11 +67,39 @@ check_workflows() {
   stop "main has got other workflows since this run began, and GitHub then refuses to release $commit. Nothing was published, and main has no version $version. Start a new run."
 }
 
+base=$(git rev-parse HEAD)
+remote="https://github.com/$GITHUB_REPOSITORY.git"
+authenticated() {
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"
+}
+authenticated fetch --no-tags "$remote" "$commit"
+[ "$(git show -s --format=%P "$commit")" = "$base" ] || stop "The release must have $base as its only parent."
+
 check_tag
 where=$(compare)
 if ! in_main "$where" && ! has published; then
   [ -z "${RELEASE_HOLD:-}" ] || stop "$version does not land, because RELEASE_HOLD is set: $RELEASE_HOLD"
   check_workflows
+fi
+
+# A displaced run has no claim on another candidate's draft.
+check_main() {
+  local head
+  head=$(ask "$repository/commits/main" --jq .sha) || exit 1
+  [ "$head" != "$commit" ] || return 0
+  if has published; then
+    [ "$head" = "$base" ] || in_main "$1" || stop "$tag is published, but main has changed. Check the tag and main by hand."
+  elif in_main "$1"; then
+    stop "main has advanced beyond $commit. Check the complete draft by hand."
+  elif [ "$head" != "$base" ]; then
+    delete_drafts
+    stop "main has changed since $base. Start a new run."
+  fi
+}
+check_main "$where"
+if ! has published; then
+  drafts=$(ask "$repository/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\" and .draft) | .target_commitish")
+  [ -z "$drafts" ] || [ "$drafts" = "$commit" ] || stop "Another draft exists for $tag. Check it by hand."
 fi
 
 # A draft from before may lack files, unless main has the version already: then it is the one that was complete
@@ -87,34 +115,23 @@ fi
 
 # What GitHub says about a step can get lost, so what counts is where main is afterwards. This also looks after a release
 # that a person has published before it was in main.
-conflict="" try=0
+try=0
 while where=$(compare) || exit 1; ! in_main "$where"; do
+  check_main "$where"
   try=$((try + 1))
-  if [ "$try" -gt 3 ]; then
-    if [ -n "$conflict" ] && has published; then
-      stop "$tag is published, but it has a conflict with main. Merge the tag into main yourself."
-    elif [ -n "$conflict" ]; then
-      delete_drafts
-      stop "What has come to main meanwhile has a conflict with the release of $version. main is as it was. Start a new run, which begins from what it has now."
-    fi
-    stop "The release of $version could not be brought into main. $again" "$(cat "$tmp/said")"
-  fi
+  [ "$try" -le 3 ] || stop "The release of $version could not be brought into main. $again" "$(cat "$tmp/said")"
   [ "$try" -eq 1 ] || sleep "$pause"
-  conflict=""
-  if [ "$where" = behind ]; then
-    gh api "$repository/git/refs/heads/main" --method PATCH -f "sha=$commit" -F force=false > /dev/null 2> "$tmp/said" || true
-  else
-    gh api "$repository/merges" --method POST -f base=main -f "head=$commit" -f "commit_message=Merge the release of $version" \
-      > /dev/null 2> "$tmp/said" || ! grep -q '(HTTP 409)' "$tmp/said" || conflict=1
-  fi
-  cat "$tmp/said" >&2
+  authenticated push --force-with-lease="refs/heads/main:$base" "$remote" "$commit:refs/heads/main" \
+    > /dev/null 2> "$tmp/said" || cat "$tmp/said" >&2
 done
+check_main "$where"
 
 hint="main has the version $version, but maybe it is not published yet. $again $by_hand"
 for try in 1 2 3; do
   ! has published || break
   [ "$try" -eq 1 ] || sleep "$pause"
   check_tag
+  [ "$(ask "$repository/commits/main" --jq .sha)" = "$commit" ] || stop "main has changed. Check the draft by hand."
   gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest >&2 || true
 done
 has published || stop "main has the version $version, but it is not published. $again $by_hand"

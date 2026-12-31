@@ -24,3 +24,19 @@ hint=""
 ask() {
   gh api "$@" || stop "GitHub has not answered, or refused: gh api $1.${hint:+ $hint}"
 }
+
+# Only CI of main in this repository can vouch for the base. Used for both
+# discovery and individual run reads, including the last read before a retry.
+# shellcheck disable=SC2016 # jq variables
+ci_identity='
+  def eligible:
+    (.event == "push" or .event == "workflow_dispatch") and
+    .repository.full_name == $repo and .head_repository.full_name == $repo and
+    .head_branch == "main" and .head_sha == $sha and .path == ".github/workflows/ci.yml" and
+    (.id | type == "number" and . > 0 and floor == .);'
+
+ci_run() {
+  gh api "$repository/actions/runs/$1" |
+    jq -ce --arg repo "$GITHUB_REPOSITORY" --arg sha "$2" --arg id "$1" "$ci_identity"'
+      select(eligible and (.id|tostring) == $id and (.run_attempt|type=="number" and .>0 and floor==.))'
+}

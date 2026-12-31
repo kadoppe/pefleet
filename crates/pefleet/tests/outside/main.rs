@@ -15,6 +15,7 @@ mod change;
 mod comments;
 mod compare_tokens;
 mod daemon;
+mod daily;
 mod errands;
 mod extensions;
 mod follow;

@@ -111,6 +111,8 @@ The tests in which the machine sleeps give pefleet another clock with a library,
 
 All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. The name `pefleet` leads the agent to a stand-in for an older one, so it is a no if the request does not lead it to the pefleet that is tested, or if it has not written the card for the gate. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
 
+For timing comparisons, keep the host, toolchain, build cache and thread count the same. Save the output of the timed command once. Compare each test program by crate and target, and the whole command by wall time. Programs run side by side in `tests/cargo.sh`, so adding their durations counts some seconds twice. Both integration suites bypass the macOS git launcher when possible. The stand-ins in the outside tests of `tests/real-run.sh` use a shorter tick and polling interval with the same deadline.
+
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. The tests from outside also run against a release build. The release workflow runs them against each unpacked archive.
 
 **To try something out in a copy of the repository,** make the copy below `target/scratch/` with `git clone`, and build there too. It has only what you have committed. git ignores that directory, and it goes away with the worktree. Do not use `cp`: the copy of a worktree has no repository of its own, so git in it would work on yours.
@@ -252,7 +254,7 @@ The repository is public. Keep names of companies and private projects, internal
 
 ## Making a release
 
-This is for the maintainer. The workflow "Daily release" on GitHub makes the versions, and there is no other way. It takes what is on `main` at GitHub, gives it a number, and makes the section in `CHANGELOG.md` out of the files in `changelog.d/`. That becomes a commit on the branch `release/next`, which the workflow builds and tests on every platform. Only if all of it passes does the commit land on `main`, and the version is published at once. If something fails before that, `main` is as it was.
+This is for the maintainer. The workflow "Daily release" on GitHub makes the versions, and there is no other way. It takes what is on `main` at GitHub, gives it a number, and makes the section in `CHANGELOG.md` out of the files in `changelog.d/`. That becomes a commit on the branch `release/next`, which the workflow builds and tests on every platform. As soon as there is a version to make, the workflow prepares it and starts these checks while it waits for CI on the original commit. It may spend runner time on a version that never lands. Start "Daily release" on `main`. A push on its own starts CI. Only if both commits pass does the release commit land on `main`, and the version is published at once. If something fails before that, `main` is as it was.
 
 **So a push to `main` is the permission to release.** Nobody looks at a version between the push and the people who use pefleet. What should wait is not pushed, or you [hold the release](#holding-a-release).
 
@@ -274,7 +276,7 @@ There is no version if nothing is in `changelog.d/`, or if there was one on the 
 - `RELEASE_HOLD` is set.
 - People have to do something after the update. Read that section, and [start the workflow by hand](#starting-it-by-hand) with `read`. No night releases it before that.
 - The newest [real run](#real-runs-at-night) of this commit said no. It asks only at the beginning, so a no that comes later stops nothing.
-- CI is not green. If something in it has failed, all of it is repeated once. [Jobs without a machine](#if-github-has-no-machine) do not count as that.
+- CI is not green. After a confirmed test or build failure, only the failed jobs run again, once per CI run. The summary and the original attempt show the failure. A cancellation or an unclear result stops the release. [Jobs without a machine](#if-github-has-no-machine) do not count as that.
 - A release is unfinished.
 
 ### Before and after
@@ -313,10 +315,10 @@ The workflow reads it at the beginning and once more before the landing. While i
 
 Sometimes GitHub finds no machine for a job within about 15 minutes, mostly on macOS. The run then counts as failed, although nothing is wrong with the code. The workflow "Missing machines" looks at each run of "Daily release" and of CI on `main` that has failed. If that was the only reason, it waits 10 minutes and runs these jobs again, and does so after each of the first three attempts. It goes on with the same run, so what was built and tested stays as it is. If a daily release has begun anew meanwhile, also as a rehearsal, it leaves the older one alone.
 
-If any job has started and failed, it repeats nothing. Only the daily release repeats a run of CI after such a failure, once and as a whole.
+If any job has started and failed, it repeats nothing. Only "Daily release" can request the one retry of failed CI jobs described above. A failed workspace job still runs its entire suite again. A test failure on the release commit itself needs a manual rerun or a new release run.
 
 - **GitHub can still send its mail about the first attempt.** Wait before you act on it. If "Missing machines" fails too, its error says which jobs got no machine in the end. Then click on "Re-run failed jobs" in the run that it names, or wait for the next night.
-- **To switch it off,** set the variable `REPEAT_LIMIT` to 0. Another number, up to 99, is that of the attempts after which it tries again. What is waiting already goes on, unless you cancel that run of "Missing machines". With 0, the daily release still repeats CI once, whatever the reason was.
+- **To switch it off,** set the variable `REPEAT_LIMIT` to 0. Another number, up to 99, is that of the attempts after which it tries again. What is waiting already goes on, unless you cancel that run of "Missing machines". With 0, the one retry for confirmed CI failures stays on. Jobs without a machine get no automatic retry.
 
 ```bash
 gh variable set REPEAT_LIMIT --body 0
@@ -327,11 +329,15 @@ gh variable delete REPEAT_LIMIT
 
 GitHub does not document how it marks such a job. `packaging/repeat.sh` knows the text that it shows. If that changes, nothing is repeated any more, and the script needs the new one.
 
+The final check looks for all six CI jobs on the exact base and the same successful run and attempt. If you change the CI matrix or its job names, update `packaging/wait-for-ci.sh` and its fixture in `crates/pefleet/tests/parts/daily.rs`. Both a rehearsal and a publication download the artifacts named for the release commit and check all five files against the manifest. A rehearsal removes its temporary branch and stops there.
+
 ### If it stops
+
+If `main` moved before landing, even a clean merge would bring in an untested combination. Start a new daily run from the new tip. The same applies if another CI run or attempt superseded the one that passed. A failed run may leave `release/next`, which the next preparation resets. If another draft already exists for the same version, check its target and whether it has landed before clearing any abandoned draft. Never discard a draft for a version already on `main`.
 
 The first line of the summary says why. Usually there is nothing to repair but the reason itself, and the next night begins anew. If a build or a test has failed, see the log of that job. Change nothing in `.github/workflows/` on GitHub while it runs: the release stops then, because GitHub lets no workflow release a commit whose workflows differ from those in `main`.
 
-**If `main` has the version and it is not published,** no later night repairs that. Open the run that the summary names and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, publish the draft yourself, which is complete by then: `gh release edit v1.2.3 --draft=false --latest`. If the summary says that the version is published and something is wrong with `main` or the tag, do what it says there.
+**If `main` has the version and it is not published,** no later night repairs that. Open the run that the summary names and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, check the draft target, tag, files and successful checks first, especially if main has advanced since landing. Only then publish the complete draft yourself: `gh release edit v1.2.3 --draft=false --latest`. If the summary says that the version is published and something is wrong with `main` or the tag, do what it says there.
 
 The workflow pushes to `main` itself. If you protect that branch, allow it to. The commit of the version has no run of CI, because the workflow has tested it.
 
