@@ -6,7 +6,7 @@ attachment object replaced on disconnect or handover. See OPERATING.md.
 import asyncio
 import hashlib
 import os
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 import json
 from pathlib import Path
 import re
@@ -299,6 +299,9 @@ class Watch:
 
     async def replace_reader(self):
         self.proof = None
+        if self.child is not None:
+            require(self.child.returncode is not None and self.child.returncode <= 0,
+                    "Listener reported failure. Check monitor status before resuming")
         info = json.loads(await self.command("inspect"))
         require(info["run"] == self.run and info["generation"] == self.generation
                 and info["valid"] and not info["live"] and not info["suspended"]
@@ -391,8 +394,27 @@ class Watch:
         self.renewing = True
         end_child(self.child)
 
+    async def handle_notice(self):
+        info = await self.inspect()
+        if self.advisory and (info["notice"] != self.notice or info["phase"] == "quiet"):
+            # A foreground turn can finish before this pipe is read.
+            return
+        require(info["notice"] == self.notice and
+                (info["phase"] == "offered" or self.advisory and info["phase"] == "reading"),
+                "Different notice")
+        self.batch = info["batch"]
+        self.proof = self.started_turn = self.early_end = self.token = None
+        self.foreground = False
+        self.phase = "waiting"
+        self.done.clear()
+        if self.advisory:
+            await self.hint()
+        else:
+            await self.dispatch()
+
     async def listen(self):
         recovered = False
+        stalled = None
         try:
             while True:
                 try:
@@ -403,14 +425,21 @@ class Watch:
                         await self.loaded()
                         await self.status()
                         state = json.loads(await self.command("status", "--json", self.state))
-                        if state["pending"] is None and state["scan"] == "stale":
+                        if state["pending"] is None and state["scan"] == "recent":
+                            stalled = None
+                        elif stalled is None:
+                            stalled = time.monotonic()
+                        elif time.monotonic() - stalled >= (5 if state["scan"] == "stale" and
+                                                            state["pending"] is None else 45):
                             end_child(self.child)
                             await asyncio.wait_for(self.child.wait(), 10)
                             await self.replace_reader()
+                            stalled = None
                             continue
                     if self.run:
                         await self.inspect()
                     continue
+                stalled = None
                 if not line or self.renewing:
                     await asyncio.wait_for(self.child.wait(), 10)
                     self.proof = None
@@ -429,21 +458,22 @@ class Watch:
                 require(match, "Incomplete watch notice")
                 require(self.run in (None, match[1].decode()), "Different run")
                 self.notice = match[2].decode()
-                info = await self.inspect()
-                require(info["notice"] == self.notice and info["phase"] == "offered",
-                        "Different notice")
-                self.batch = info["batch"]
-                recovered = False
-                self.proof = self.started_turn = self.early_end = self.token = None
-                self.foreground = False
-                self.phase = "waiting"
-                self.done.clear()
-                if self.advisory:
-                    await self.hint()
+                try:
+                    await self.handle_notice()
+                except Unavailable:
+                    if not self.continuous or self.child.returncode is None:
+                        raise
+                    # The listener may die while input defers the wake. Rust
+                    # suspends instead of restarting if a reservation escaped.
+                    await self.replace_reader()
                     self.batch = None
                     self.phase = "listening"
                     continue
-                await self.dispatch()
+                recovered = False
+                if self.advisory:
+                    self.batch = None
+                    self.phase = "listening"
+                    continue
                 until = time.monotonic() + 600
                 if self.deadline is not None:
                     until = min(self.deadline, until)
@@ -470,13 +500,25 @@ class Watch:
                     await self.suspend()
             await self.stop()
 
+    @asynccontextmanager
+    async def input_lock(self):
+        if self.continuous:
+            await asyncio.wait_for(self.host.dispatch.acquire(), 10)
+            try:
+                yield
+            finally:
+                self.host.dispatch.release()
+        else:
+            async with self.host.dispatch:
+                yield
+
     async def dispatch(self):
         while True:
             if self.foreground:
                 return
             await self.inspect()
             await self.loaded()
-            async with self.host.dispatch:
+            async with self.input_lock():
                 if self.foreground:
                     return
                 if await self.status() == "idle" and self.ready():
@@ -519,7 +561,7 @@ class Watch:
 
     async def collect_active(self, thread, turn):
         """At a safe point in a human turn. This never submits input."""
-        async with self.host.dispatch:
+        async with self.input_lock():
             self.check()
             require(self.phase == "waiting" and self.thread == thread and turn
                     and self.host.turn == turn and not self.host.pending_request,
@@ -606,7 +648,7 @@ class Watch:
         self.phase = "closed"
         if self.child:
             end_child(self.child)
-            await self.child.wait()
+            await asyncio.wait_for(self.child.wait(), 10)
 
     async def close(self):
         self.phase = "closed"

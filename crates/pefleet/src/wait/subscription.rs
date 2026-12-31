@@ -69,6 +69,11 @@ pub(super) fn offer(
         next.conditions(engine, &engine.store.read()?, &mut batch, false);
     }
     next.version = Some(OURS.into());
+    // A newly deferred gate or park can disappear during the gathering window.
+    // An empty pending offer would be unreadable even on the next invocation.
+    if batch.is_empty() {
+        return checkpoint(engine, &next, &mut d, mode);
+    }
     d.pending = Some(Offer {
         id,
         at: now(),
@@ -95,16 +100,26 @@ pub(super) fn send(
     if let Mode::Bound(run) | Mode::Continuous(run) = mode {
         loop {
             connected(engine)?;
-            let (_, keys) = super::preview(engine, offer)?;
+            // Only a finite native watch can emit again for preview changes.
+            // Continuous recipients see later work when they collect.
+            let keys = if matches!(mode, Mode::Continuous(_)) {
+                Vec::new()
+            } else {
+                super::preview(engine, offer)?.1
+            };
             if let Some(line) = monitor::wake::offer(engine, run, &offer.id, &keys)? {
                 monitor::wake::check(engine, run)?;
                 write_line(engine, &line, true, Some(&offer.id))?;
             }
             let d = delivery::load(&engine.settings.home)?.1;
             if d.pending.is_none() {
-                if d.collected.is_some_and(|r| r.id == offer.id)
-                    && monitor::wake::inspect(engine)?["confirmed"] == offer.id
-                {
+                let info = monitor::wake::inspect(engine)?;
+                if d.collected.is_some_and(|r| r.id == offer.id) && info["confirmed"] == offer.id {
+                    // Do not publish B between the receipt and turn completion of A.
+                    if matches!(mode, Mode::Continuous(_)) && info["phase"] == "accepted" {
+                        sleep(PAUSE);
+                        continue;
+                    }
                     return Ok(());
                 }
                 return Err("Receipt outside the bound conversation".into());

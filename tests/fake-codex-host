@@ -184,8 +184,6 @@ async def main():
     watch.bind()
     if mode == "ongoing":
         await watch.arm_continuous(epoch=grant["epoch"])
-        watch.child.kill()
-        await watch.child.wait()
     else:
         await watch.arm(**grant)
     await refused(watch.arm(**grant))
@@ -217,6 +215,14 @@ async def main():
         return
     elif mode != "lost":
         print("idle")
+    if mode == "ongoing":
+        # The first reply arrived while a turn was still active.
+        await host.busy.wait()
+        watch.child.kill()
+        await watch.child.wait()
+        while watch.generation == 1 and not watch.task.done():
+            await asyncio.sleep(.02)
+        assert not watch.error, watch.error
     host.ready = True
     if mode in ("ambiguous","lost"):
         await watch.task

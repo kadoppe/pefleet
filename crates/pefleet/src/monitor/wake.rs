@@ -33,6 +33,14 @@ fn identity(path: &Path) -> Result<(u64, u64), String> {
     let m = path.metadata().map_err(|e| e.to_string())?;
     Ok((m.dev(), m.ino()))
 }
+fn safe_directory(home: &Path) -> Result<(), String> {
+    let meta = home.symlink_metadata().map_err(|e| e.to_string())?;
+    // SAFETY: geteuid has no preconditions.
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0 {
+        return Err("Continuous wake needs an owner-controlled queue directory".into());
+    }
+    Ok(())
+}
 fn owner(engine: &Engine) -> Result<String, String> {
     let ids = engine.askers();
     let [one] = ids.as_slice() else {
@@ -113,11 +121,23 @@ fn current(engine: &Engine) -> Result<Run, String> {
 }
 impl Run {
     fn save(&mut self, e: &Engine) -> Result<(), String> {
+        if self.continuous.is_some() {
+            safe_directory(&e.settings.home)?;
+            if self.sent == 0 {
+                self.deadline_ms = 0;
+            } else if self.deadline_ms == 0 {
+                self.deadline_ms = crate::asleep::sample()
+                    .ok_or(GAP)?
+                    .total
+                    .saturating_add(600_000);
+            }
+        }
         self.checked = now();
         replace(e, FILE, &json!(self), None)
     }
     fn valid(&self, e: &Engine) -> Result<bool, String> {
         if self.continuous.is_some() {
+            safe_directory(&e.settings.home)?;
             return Ok(!self.revoked && epoch(&e.settings.home)?.as_ref() == Some(&self.epoch));
         }
         Ok(!self.revoked
@@ -137,7 +157,7 @@ impl Run {
             || self
                 .continuous
                 .as_ref()
-                .is_some_and(|c| c.suspended.is_some() || c.overdue(self.sent))
+                .is_some_and(|c| c.suspended.is_some() || c.overdue(self))
         {
             return Err(GAP.into());
         }
@@ -216,6 +236,7 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), Stri
                     )
                 }
                 ["--continuous", rest @ ..] => {
+                    safe_directory(home)?;
                     (0, 0, !rest.is_empty(), Some(Continuous::new(rest)?))
                 }
                 _ => return Err(GAP.into()),
@@ -231,6 +252,7 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), Stri
             }
             if let Some(old) = &prior
                 && (old.valid(e)?
+                    || old.continuous.is_some() && old.revoked && old.epoch == *binding
                     || pending
                         .as_ref()
                         .is_some_and(|p| p.id == old.batch && old.phase != Phase::Offered))
@@ -382,7 +404,12 @@ pub fn revoke(e: &Engine, run: &str) -> Result<(), String> {
         return Err(GAP.into());
     }
     s.revoked = true;
-    s.save(e)
+    s.save(e)?;
+    // An old helper command must not enroll itself again after revocation.
+    if s.continuous.is_some() && super::saved_epoch(&e.settings.home)?.as_ref() == Some(&s.epoch) {
+        std::fs::remove_file(e.settings.home.join(super::BINDING)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn dispatch(

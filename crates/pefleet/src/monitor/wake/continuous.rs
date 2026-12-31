@@ -100,8 +100,11 @@ impl Continuous {
         Ok(())
     }
 
-    pub fn overdue(&self, sent: i64) -> bool {
-        sent != 0 && !(sent..sent.saturating_add(600)).contains(&now())
+    pub fn overdue(&self, s: &Run) -> bool {
+        s.sent != 0
+            && (!(s.sent..s.sent.saturating_add(600)).contains(&now())
+                || crate::asleep::sample()
+                    .is_none_or(|sample| !(s.began_ms..s.deadline_ms).contains(&sample.total)))
     }
 }
 
@@ -122,11 +125,13 @@ impl Run {
 }
 
 pub fn exclusive(e: &Engine) -> Result<bool, String> {
-    if super::super::read(&e.settings.home)? == pefleet_kernel::monitor::State::Off {
-        return Ok(false);
-    }
     match previous(e)? {
-        Some(s) if s.continuous.is_some() => s.valid(e),
+        Some(s)
+            if s.continuous.is_some()
+                && super::super::read(&e.settings.home)? != pefleet_kernel::monitor::State::Off =>
+        {
+            s.valid(e)
+        }
         _ => Ok(false),
     }
 }
@@ -189,7 +194,7 @@ pub fn overdue(e: &Engine) -> Result<(), String> {
     let due = |s: &Run| {
         s.continuous
             .as_ref()
-            .is_some_and(|c| c.suspended.is_none() && c.overdue(s.sent))
+            .is_some_and(|c| c.suspended.is_none() && c.overdue(s))
     };
     if !previous(e)?.as_ref().is_some_and(due) {
         return Ok(());
@@ -217,6 +222,7 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
     }
     let live = super::bound(&e.settings.home)?;
     let d = delivery::load(&e.settings.home)?.1;
+    let elapsed = s.continuous.as_ref().ok_or(GAP)?.overdue(&s);
     let c = s.continuous.as_mut().ok_or(GAP)?;
     let mut cause = None;
     match action {
@@ -235,7 +241,7 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
         }
         "suspend" if c.suspended.is_some() => return Ok(()),
         "suspend" => {
-            cause = Some(if c.overdue(s.sent) {
+            cause = Some(if elapsed {
                 Cause::Overdue
             } else if matches!(
                 s.phase,
@@ -248,7 +254,11 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
         }
         "reconcile" if !live && c.suspended.is_some() => {
             if let Some(p) = d.pending {
-                if !s.batch.is_empty() && s.batch != p.id && s.phase != Phase::Quiet {
+                if !s.batch.is_empty()
+                    && s.batch != p.id
+                    && s.phase != Phase::Quiet
+                    && !(s.confirmed == s.batch && d.collected.is_some_and(|r| r.id == s.confirmed))
+                {
                     return Err(GAP.into());
                 }
                 s.batch = p.id;
