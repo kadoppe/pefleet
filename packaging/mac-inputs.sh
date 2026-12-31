@@ -15,7 +15,7 @@ audit() {
     s/^version = "[0-9.]*"$/version = "local"/
   }'
 }
-reviewed=45a5f497a047bbd4ee72c20f110f352917c55ab6f3a4296828a7a6079fabfee3
+reviewed=51582622eae348698429feb07f240fcfc82f59d794c72581d878913a9f086526
 digest=$(audit | sha)
 if [ "${1:-}" = audit ]; then echo "$digest"; exit 0; fi
 [ "$digest" = "$reviewed" ]
