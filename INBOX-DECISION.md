@@ -45,7 +45,24 @@ state and execution authority local.
 Other producers need no pefleet goals, stops or commits. pehq has no dependency
 on pefleet.
 
-The following draft describes needs to check against pehq's contract.
+### What the first client can represent
+
+Use pehq's README, schema and synthetic examples together. A named question
+or a park asking only for text can use a question. A review needs explicit
+approval and decline outcomes. A condition alone can use a wait, which takes
+no answer. Local notes, numbered choices, shortcuts, corrections and combined
+actions stay in pefleet. A park alone tells us nothing about the desired reply.
+Keep private evidence, recipient, stop and commit bindings local. An answer
+event cannot approve work on its own.
+
+Check registration and replay with synthetic data only. No service, public
+export, second writer or live subscription is part of this check.
+
+### Earlier design considerations
+
+The following draft through “Action and answer delivery” records earlier needs.
+Where it differs, pehq's contract governs. In particular the proposed version
+negotiation, action lists, answer corrections and claims are outside this check.
 It defines no public pefleet export format. The baseline is pefleet at `4353e7ef` and the reviewed
 #270 changes at `27d771724868eb629a334b98a5a67b5459e73c38`. #270 defines
 pefleet's local fields and presentation. See its “Writing a card” in
@@ -157,8 +174,8 @@ These are source walkthroughs and proposed recovery checks.
 ## Remaining work
 
 At v0.27.0 (`0b196f28`), the kernel card definitions, card command and inbox
-entries match the reviewed #270 revision. Before implementing the mapping,
-obtain a version of `pehq-card-contract` with both interfaces and their fixtures.
+entries match the reviewed #270 revision. Test the mapping against the reviewed
+`pehq-card-contract` examples for both interfaces.
 Use synthetic data only and treat any local stand-in as provisional. Check the
 standalone question, park and review cases in [inbox tests](crates/pefleet/tests/outside/inbox.rs),
 the reviewed park in [review tool tests](crates/pefleet/tests/outside/review_tools.rs)
