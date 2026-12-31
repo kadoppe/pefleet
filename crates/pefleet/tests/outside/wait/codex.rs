@@ -372,14 +372,13 @@ fn advisory_hint_only_spends_one_attempt_and_leaves_collection_to_the_operator()
         assert!(!hint(s, "idle").wait().unwrap().success());
         assert_eq!(poll(s), offer);
         assert_eq!(read(&calls), expected);
-        let host = Host::start(s, "auto");
-        host.hear("idle");
-        assert_eq!(host.hear("wake"), offer["batch"]);
-        host.hear("chat");
-        assert_eq!(host.hear("confirmed"), offer["batch"]);
-        host.hear("renewed");
+        // A paid hint already spent the reservation. The operator can
+        // collect during that turn without another turn/start.
+        let host = Host::start(s, "hinted");
+        assert_eq!(host.hear("active"), offer["batch"]);
+        drop(host);
+        assert!(s.run("monitor status").contains("Untaken card replies: 0"));
         s.run("monitor off");
-        host.hear("stopped");
         s.run("monitor on");
 
         correct(s, "Why?");

@@ -1618,6 +1618,7 @@ fn bound_native_monitor_collects_two_replies_and_revokes() {
             assert_ne!(last, id);
             last = id.into();
             let token = batch["token"].as_str().unwrap();
+            s.refused(&format!("monitor ack {id}"));
             s.refused(&format!("monitor finish {ids} {token}"));
             assert!(s.run("monitor status").contains("Untaken card replies: 1"));
             let taken = s.run("card --take release");
@@ -1631,10 +1632,11 @@ fn bound_native_monitor_collects_two_replies_and_revokes() {
             );
             if index == 0 {
                 let (file, mut card) = crate::inbox::the_card(s);
+                let at = card["answers"][0]["at"].clone();
                 card["answers"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!({"answer":"text","text":"Which step?","at":now()+1,"via":"inbox"}));
+                    .push(json!({"answer":"text","text":"Which step?","at":at,"via":"inbox"}));
                 write(&file, &card.to_string());
             }
         }
@@ -1660,6 +1662,14 @@ fn bound_old_offer_exposes_new_work_and_survives_competing_renewals() {
             "2026-12-13 10:00:00 PARK z: why\n",
         );
         let newer = bound_line(s, &path, 1);
+        write(
+            &s.home().join("pefleet.log"),
+            "2026-12-13 10:00:00 PARK z: why\n2026-12-13 10:00:01 NUDGE z: ignore\n",
+        );
+        s.refused(&format!(
+            "monitor ack {} --if-on {epoch}",
+            old["batch"].as_str().unwrap()
+        ));
         let seen: Value =
             serde_json::from_str(&s.run(&format!("monitor collect {newer}"))).unwrap();
         assert_eq!(seen["batch"], old["batch"]);

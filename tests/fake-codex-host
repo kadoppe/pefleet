@@ -107,12 +107,15 @@ async def main():
     watch = Watch(host, program, home, owner, dict(os.environ))
     host.watch = watch
     watch.bind()
-    grant = dict(attempts=3, minutes=5, epoch=json.loads(run("monitor", "binding",
+    grant = dict(attempts=2 if mode == "bound" else 3, minutes=5, epoch=json.loads(run("monitor", "binding",
                                                            str(Path(home).resolve())))["epoch"])
     host.thread = other
     await refused(watch.arm(**grant))
     host.thread = owner
-    await refused(Watch(host, program, os.getcwd(), owner, dict(os.environ)).arm(**grant))
+    wrong = Watch(host, program, os.getcwd(), owner, dict(os.environ))
+    wrong.bind()
+    await refused(wrong.arm(**grant))
+    watch.bind()
     await watch.arm(**grant)
     await refused(watch.arm(**grant))
     if mode == "busy":
@@ -126,13 +129,15 @@ async def main():
         print("pending-input")
         assert sys.stdin.readline().strip() == "clear"
         host.pending_request = host.pending_input = False
-    elif mode == "active":
+    elif mode in ("active", "hinted"):
         host.turn = "work"
         while watch.phase != "waiting":
             await asyncio.sleep(.02)
         event = SimpleNamespace(threadId=owner, turnId=host.turn)
         offer = await host.collect(event)
         assert offer["events"][0]["event"] == "answer"
+        if mode == "hinted":
+            assert json.loads(run("card", "--take", "--goal", "search"))["text"] == "Why?"
         await host.finish(event, offer["batch"], offer["token"], ["pending"])
         host.end_event(owner, host.turn, "completed")
         assert not host.starts and not watch.confirmed
@@ -151,6 +156,7 @@ async def main():
             run("monitor", "revoke", watch.run)
             host.attached = object()
             host.watch = Watch(host, program, home, owner, dict(os.environ))
+            host.watch.bind()
             await refused(host.watch.arm(**grant))
             assert host.starts == 1
             print("blocked")
@@ -227,11 +233,16 @@ async def main():
             if mode == "inspect":
                 assert (await watch.readiness())["wake"] == "unverified"
             await refused(host.finish(event, batch, token, outcomes))
+            if mode == "bound" and host.starts == 2:
+                await asyncio.wait_for(watch.child.wait(), 5)
+                assert not (await watch.inspect())["live"]
             host.turn = None
             host.end_event(owner, turn, "completed")
             assert watch.confirmed == (owner, turn, batch)
             print("confirmed", batch)
             if mode == "bound" and host.starts == 2:
+                await watch.task
+                assert watch.error is None
                 break
             if mode == "inspect":
                 while watch.phase == "completed":

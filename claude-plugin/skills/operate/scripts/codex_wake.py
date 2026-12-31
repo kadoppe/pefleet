@@ -60,6 +60,7 @@ class Watch:
         self.deadline = self.generation = self.count = None
         self.early_end = None
         self.foreground = False
+        self.bound = self.final = False
 
     def check(self):
         require(self.host.attached is self.attachment and self.host.thread == self.thread,
@@ -200,10 +201,12 @@ class Watch:
             task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
 
     async def loaded(self):
-        self.check()
+        until = min(self.deadline, time.monotonic() + 10)
         params = {}
         for _ in range(100):
-            page = await self.rpc("thread/loaded/list", params)
+            self.check()
+            page = await asyncio.wait_for(self.rpc("thread/loaded/list", params),
+                                          until - time.monotonic())
             if isinstance(page["data"], list) and self.thread in page["data"]:
                 return
             if not page.get("nextCursor"):
@@ -213,7 +216,11 @@ class Watch:
 
     async def inspect(self):
         info = json.loads(await self.command("inspect"))
-        require(info["live"] and info["valid"] and info["run"] == self.run
+        # The last receipt releases the listener before the model necessarily
+        # finishes. This exception cannot authorize another send or live proof.
+        final_read = (self.final and self.phase in ("confirming", "finished", "completed")
+                      and info["confirmed"] == self.batch and info["remaining"] == 0)
+        require((info["live"] or final_read) and info["valid"] and info["run"] == self.run
                 and info["generation"] == self.generation, "Listener changed or revoked")
         return info
 
@@ -230,8 +237,13 @@ class Watch:
             return await self.finish(event.threadId, event.turnId, batch, token, outcomes)
 
         self.host.register_wake(self.started, self.completed, collect, finish, self.close)
+        self.bound = True
 
     async def arm(self, *, attempts, minutes, epoch):
+        require(self.bound and self.phase == "new", "Bind the original client before arming")
+        require(type(minutes) is int and 1 <= minutes <= 1440, "Invalid duration")
+        self.deadline = time.monotonic() + minutes * 60
+        await self.loaded()
         async with self.host.dispatch:
             require(self.phase == "new", "Watch already armed")
             require(type(attempts) is int and 1 <= attempts <= 100
@@ -239,8 +251,6 @@ class Watch:
                     and re.fullmatch("[0-9a-f]{32}", epoch)
                     and getattr(self.host, "exclusive_local", False) is True,
                     "Need a bounded grant and exclusive local input")
-            self.deadline = time.monotonic() + minutes * 60
-            await self.loaded()
             await self.status()
             sample = json.loads(await self.command("status", "--json", self.state))
             require(sample["epoch"] == epoch and sample["state"] == str(self.state)
@@ -314,6 +324,8 @@ class Watch:
                         require(time.monotonic() < until, "Receipt overdue")
                         await self.inspect()
                 require(self.phase == "completed", "Turn ended without confirmation")
+                if self.final:
+                    return
                 self.batch = self.turn = None
                 self.phase = "listening"
         except Unavailable as error:
@@ -325,17 +337,24 @@ class Watch:
 
     async def dispatch(self):
         while True:
+            if self.foreground:
+                return
             await self.inspect()
+            await self.loaded()
             async with self.host.dispatch:
                 if self.foreground:
                     return
-                await self.loaded()
                 if await self.status() == "idle" and self.ready():
                     await self.pending()
                     if self.ready():
                         from codex_hint import reserve
                         reserve(self.state, self.batch, self.identities[1])
                         await self.command("dispatch", self.run, self.notice, "reserve")
+                        info = await self.inspect()
+                        self.final = info["remaining"] == 0
+                        require(info["phase"] == "reserved" and info["notice"] == self.notice
+                                and info["pending"] and info["pending"]["id"] == self.batch,
+                                "Reservation changed before submission")
                         require(self.ready(), "Input changed during reservation")
                         self.dispatched_child = self.child
                         self.phase = "starting"

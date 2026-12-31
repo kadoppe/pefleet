@@ -48,7 +48,7 @@
 | `monitor watch` | With monitoring on, [send short notices to the operator](OPERATING.md#resuming-in-the-same-conversation) on the exclusive follow subscription. Each line is `pefleet batch ID`. [Continuing hints in Codex CLI](OPERATING.md#continuing-hints-in-codex-cli) need separate consent and limits |
 | `monitor watch --bound STATE --if-on EPOCH --max-attempts N --minutes M [--client]` | [Bind one local conversation](OPERATING.md#bounded-collection-in-the-original-conversation) for 1–100 wake attempts and 1–1440 minutes. Only the owning adapter uses --client |
 | `monitor watch --continue RUN GENERATION --if-on EPOCH` | Replace a lost listener once per generation without extending permission |
-| `monitor inspect` | Private JSON for the original owner with run, generation, live listener, notice, pending batch, limits, gap and dispositions. Access is no proof of reading |
+| `monitor inspect` | Private JSON for the original owner with run, generation, live listener, notice, pending batch, limits, gap and dispositions. Access is no proof of reading. During a bound watch ordinary ack is refused. Revoke and check listener absence before foreground recovery |
 | `monitor collect RUN NOTICE` | Return JSON with the immutable batch and events, count, read token, later work and unresolved card references |
 | `monitor finish RUN NOTICE TOKEN OUTCOME...` | Confirm that read with one disposition per event in order, each pending, handled or obsolete. Takes no answer and grants no permission |
 | `monitor revoke RUN` | Stop that grant, preserving monitoring and pending work |

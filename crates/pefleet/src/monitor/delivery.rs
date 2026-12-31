@@ -264,6 +264,9 @@ pub(crate) fn save_checked(
 
 pub fn ack(engine: &Engine, id: &str, binding: Option<&str>) -> Result<&'static str, String> {
     let _lock = engine.lock()?;
+    if super::wake::bound(&engine.settings.home)? {
+        return Err("The bound listener needs monitor collect and finish".into());
+    }
     ack_locked(engine, id, binding)
 }
 

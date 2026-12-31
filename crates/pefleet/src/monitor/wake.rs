@@ -9,6 +9,9 @@ use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 pub(super) const FILE: &str = "monitor-wake.json";
 const LIVE: &str = "monitor-wake.lock";
+pub(super) fn bound(home: &Path) -> Result<bool, String> {
+    flock::same_reader(&home.join(LIVE), true, true).map_err(|e| e.to_string())
+}
 const GAP: &str =
     "Wake unavailable. Check monitor inspect and reconcile in the original conversation";
 
@@ -110,7 +113,7 @@ impl Run {
             && epoch(&e.settings.home)?.as_ref() == Some(&self.epoch))
     }
     fn live(&self, e: &Engine) -> bool {
-        flock::same_reader(&e.settings.home.join(LIVE), true, true).unwrap_or(false)
+        bound(&e.settings.home).unwrap_or(false)
     }
     fn check(&self, e: &Engine, run: &str) -> Result<(), String> {
         if self.run != run || !self.valid(e)? || !self.live(e) || self.phase == Phase::Uncertain {

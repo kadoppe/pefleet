@@ -310,7 +310,6 @@ fn scan(
     }
 }
 
-/// An answer can be long, so the event says how to read it.
 /// Look beyond an immutable offer without advancing either position.
 fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
     let mut cursor = p.next.clone();
@@ -319,12 +318,6 @@ fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
     let queue = engine.store.read()?;
     queue.check_usable()?;
     let mut keys = Vec::new();
-    if !news.is_empty() {
-        keys.push(monitor::wake::digest(format!(
-            "{} {}",
-            cursor.before, cursor.last
-        )));
-    }
     let mut unresolved = vec![];
     let cards = Cards::of(engine.settings.given.as_ref())?;
     let place = Place::of(&engine.settings)?;
@@ -347,10 +340,19 @@ fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
     if cursor.planned != p.next.planned {
         keys.push(monitor::wake::digest(json!(cursor.planned).to_string()));
     }
-    let before = news.len();
     cursor.conditions(engine, &queue, &mut news, false);
-    if news.len() > before {
-        keys.push(monitor::wake::digest(json!(cursor.conditions).to_string()));
+    // Count identical visible entries separately. Ignored log traffic,
+    // deferred parks and a wait_changed event's scan time are not news.
+    let mut occurrences = BTreeMap::new();
+    for event in &news {
+        let key = match event.event {
+            "wait_changed" => format!("{} {:?}", event.text, cursor.conditions),
+            "answer" | "planned_follow_up" => continue,
+            _ => event.json().to_string(),
+        };
+        let n = occurrences.entry(key.clone()).or_insert(0usize);
+        *n += 1;
+        keys.push(monitor::wake::digest(format!("{n} {key}")));
     }
     Ok((
         json!({"later":news.iter().map(Event::json).collect::<Vec<_>>(),"unresolved":unresolved}),
@@ -370,6 +372,7 @@ pub fn collect(engine: &Engine, run: &str, notice: &str) -> Result<Value, String
     Ok(result)
 }
 
+/// An answer can be long, so the event says how to read it.
 fn with_answer(engine: &Engine, mut event: Event) -> Event {
     if let ("reply", Some(goal)) = (event.event, &event.goal) {
         let read = engine.settings.command(&format!("ask {goal}"));
@@ -749,20 +752,14 @@ impl Position {
             // but elapsed time alone must not buy another turn.
             let revision = format!("{key} revision {} {}", card.asked_at, card.answers.len());
             let is_due = match before(if is_mine { &own_key } else { &key }) {
-                Some(_) if bound => {
-                    before(&revision).is_none()
-                        && self
-                            .answers
-                            .keys()
-                            .any(|k| k.starts_with(&format!("{key} revision ")))
-                }
+                Some(_) if bound => before(&revision).is_none(),
                 Some(before) => passed(before, TELL_AGAIN),
                 None => is_mine || is_left || passed(answer.at, FOR_AUTHOR),
             };
             if is_due {
                 events.extend(answered(engine, card));
             }
-            if bound && (is_due || before(&revision).is_some()) {
+            if is_due || before(&revision).is_some() {
                 told.insert(revision, now);
             }
             for (key, is_told) in [(key, is_due), (own_key, is_due && is_mine)] {
