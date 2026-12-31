@@ -434,6 +434,13 @@ impl Monitor {
         {
             return Ok(Notice::None);
         }
+        // The machine can sleep after the round started. As for a queue
+        // decision, sample the time first and account for sleep under the
+        // same lock before charging any of that time to the listener.
+        engine.write_sleep_in(&lock).map_err(|why| {
+            why.outage()
+                .map_or_else(|| "cannot record sleep".to_owned(), |fault| fault.why)
+        })?;
         self.pending = pending;
         let current = lock.read()?;
         current.check_usable()?;
