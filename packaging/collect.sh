@@ -23,7 +23,7 @@ for file in changelog.d/*; do
 done
 
 # The first input is the changelog, of which only "Unreleased" is taken apart. Of the others, it is everything.
-text=$(VERSION="$version" DATE="$(date +%Y-%m-%d)" awk '
+text=$(VERSION="$version" DATE="${RELEASE_DATE:-$(date +%Y-%m-%d)}" awk '
   function wrong(where, why) { print where ": " why > "/dev/stderr"; failed = 1 }
   BEGIN {
     count = split("What you have to do,Added,Changed,Fixed", titles, ",")

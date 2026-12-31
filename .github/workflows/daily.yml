@@ -15,6 +15,10 @@ on:
   #   - cron: '13 20 * * *'
   workflow_dispatch:
     inputs:
+      full:
+        description: Run the complete Mac workspace even with matching CI
+        type: boolean
+        default: false
       rehearse:
         description: Only rehearse. Do everything up to the landing, and publish nothing
         type: boolean
@@ -115,6 +119,7 @@ jobs:
       statuses: read
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
+      tree: ${{ steps.expected.outputs.tree }}
     env:
       BASE: ${{ needs.decide.outputs.base }}
       VERSION: ${{ needs.decide.outputs.version }}
@@ -131,7 +136,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: packaging/real-rows.sh "$BASE" > "$RUNNER_TEMP/rows"
-      - run: packaging/prepare.sh "$VERSION" "$RUNNER_TEMP/rows"
+      - id: expected
+        run: |
+          RELEASE_DATE=$(date +%Y-%m-%d)
+          export RELEASE_DATE
+          if tree=$(packaging/expected-tree.sh "$BASE" "$VERSION"); then
+            echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          fi
+          packaging/prepare.sh "$VERSION" "$RUNNER_TEMP/rows"
         env:
           TZ: Asia/Tokyo   # the date in the changelog
       - name: Commit it on release/next
@@ -147,10 +159,15 @@ jobs:
 
   build:
     name: Build
-    needs: prepare
+    needs: [decide, prepare]
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/release.yml
     with:
       commit: ${{ needs.prepare.outputs.commit }}
+      base: ${{ needs.decide.outputs.base }}
+      tree: ${{ !inputs.full && needs.prepare.outputs.tree || '' }}
 
   land:
     name: Land and publish
@@ -165,6 +182,10 @@ jobs:
       BASE: ${{ needs.decide.outputs.base }}
       VERSION: ${{ needs.decide.outputs.version }}
       COMMIT: ${{ needs.prepare.outputs.commit }}
+      EXPECTED_TREE: ${{ !inputs.full && needs.prepare.outputs.tree || '' }}
+      MAC_RECEIPT: ${{ needs.build.outputs.receipt }}
+      CI_RUN: ${{ needs.base_ci.outputs.run }}
+      CI_ATTEMPT: ${{ needs.base_ci.outputs.attempt }}
     steps:
       - &checkout-base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,17 +199,12 @@ jobs:
           pattern: ${{ needs.prepare.outputs.commit }}-*
       - &verify-release
         run: packaging/verify-release.sh "$VERSION" "$COMMIT"
-      - &check-ci
-        run: packaging/wait-for-ci.sh "$BASE" "$RUN" "$ATTEMPT"
+      - run: packaging/mac-proof.sh land "$MAC_RECEIPT"
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ needs.base_ci.outputs.run }}
-          ATTEMPT: ${{ needs.base_ci.outputs.attempt }}
       - run: packaging/land.sh "$VERSION" "$COMMIT" dist
         env:
           GH_TOKEN: ${{ github.token }}
-          CI_RUN: ${{ needs.base_ci.outputs.run }}
-          CI_ATTEMPT: ${{ needs.base_ci.outputs.attempt }}
           RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}   # somebody may have set it during the build
       - run: packaging/branch.sh release/next --delete "$COMMIT"
         env:
@@ -209,11 +225,17 @@ jobs:
       BASE: ${{ needs.decide.outputs.base }}
       VERSION: ${{ needs.decide.outputs.version }}
       COMMIT: ${{ needs.prepare.outputs.commit }}
+      EXPECTED_TREE: ${{ !inputs.full && needs.prepare.outputs.tree || '' }}
+      MAC_RECEIPT: ${{ needs.build.outputs.receipt }}
+      CI_RUN: ${{ needs.base_ci.outputs.run }}
+      CI_ATTEMPT: ${{ needs.base_ci.outputs.attempt }}
     steps:
       - *checkout-base
       - *get-files
       - *verify-release
-      - *check-ci
+      - run: packaging/mac-proof.sh rehearse "$MAC_RECEIPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: packaging/branch.sh release/next --delete "$COMMIT"
         env:
           GH_TOKEN: ${{ github.token }}

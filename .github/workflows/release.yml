@@ -8,7 +8,14 @@ name: Release
 on:
   workflow_dispatch:
   workflow_call:
+    outputs:
+      receipt:
+        value: ${{ jobs.mac.outputs.receipt }}
     inputs:
+      base:
+        type: string
+      tree:
+        type: string
       commit:
         description: The commit to build, all 40 digits. It has its version and the section for it in the changelog
         required: true
@@ -69,15 +76,83 @@ jobs:
           - { target: aarch64-apple-darwin, os: macos-latest }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+        exclude:
+          - platform: { target: aarch64-apple-darwin, os: macos-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}   # empty without a caller, and then it is what started the run
           persist-credentials: false
-      - uses: ./.github/actions/bash-3.2
-        if: runner.os == 'macOS'
       - run: rustup target add ${{ matrix.platform.target }}
       - run: cargo test --workspace --locked --no-fail-fast --target ${{ matrix.platform.target }}
+
+  mac:
+    name: Test (aarch64-apple-darwin)
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      receipt: ${{ steps.done.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/bash-3.2
+      - run: rustup target add aarch64-apple-darwin
+      - name: Check the candidate
+        id: candidate
+        env:
+          BASE: ${{ inputs.base }}
+          COMMIT: ${{ inputs.commit }}
+          EXPECTED_TREE: ${{ inputs.tree }}
+        run: |
+          if [ -n "$COMMIT" ]; then
+            test "$(git rev-parse HEAD)" = "$COMMIT"
+            test "$(git show -s --format=%P HEAD)" = "$BASE"
+          fi
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE" ] &&
+              fingerprint=$(packaging/mac-inputs.sh); then
+            echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.candidate.outputs.fingerprint == ''
+        run: packaging/mac-tests.sh full
+      - if: steps.candidate.outputs.fingerprint != ''
+        run: packaging/mac-tests.sh first
+      # Look once after the rest of the workspace. Never wait here for CI.
+      - name: Look for a matching Mac result
+        id: proof
+        if: steps.candidate.outputs.fingerprint != ''
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ needs.version.outputs.version }}
+          EXPECTED_TREE: ${{ inputs.tree }}
+          FINGERPRINT: ${{ steps.candidate.outputs.fingerprint }}
+        run: |
+          if proof=$(packaging/mac-proof.sh probe "$FINGERPRINT"); then
+            echo "match=$proof" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.candidate.outputs.fingerprint != '' && steps.proof.outputs.match == ''
+        run: packaging/mac-tests.sh remaining
+      - if: steps.proof.outputs.match != ''
+        run: packaging/mac-tests.sh matched
+      - id: done
+        env:
+          BASE: ${{ inputs.base }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ needs.version.outputs.version }}
+          RESULT: ${{ steps.proof.outputs.match || 'full' }}
+        run: |
+          echo "Mac extension tests for $COMMIT (base $BASE): $RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "receipt=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$BASE:$COMMIT:$VERSION:$RESULT" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.platform.target }})

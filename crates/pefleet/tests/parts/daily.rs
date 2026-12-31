@@ -86,6 +86,8 @@ case "$call" in
   "GET actions/workflows/daily.yml/runs?"*) answer=$(jq '{workflow_runs: .}' "$STUB/daily.json") ;;
   "GET actions/runs/"*"/jobs?filter=latest&per_page=100")
     answer=$(cat "$STUB/latest.json") ;;
+  "GET actions/runs/"*"/artifacts?per_page=100")
+    answer=$(cat "$STUB/artifacts.json") ;;
   "GET actions/runs/"*"/attempts/"*"/jobs?per_page=100")
     attempt="${path#*/attempts/}"
     answer=$(jq --arg n "${attempt%%/*}" '.[$n] | {total_count: length, jobs: .}' "$STUB/jobs.json") ;;
@@ -253,6 +255,11 @@ PATH="${PATH#*:}" exec git "$@"
         let path = common::path();
         let path = path.to_str().unwrap();
         let mut command = Command::new(self.dir.join("mine/packaging").join(script));
+        let receipt = if script == "land.sh" && words.len() >= 2 {
+            format!("77:1:{}:{}:{}:full", self.base, words[1], words[0])
+        } else {
+            String::new()
+        };
         command
             .args(words)
             .current_dir(&*self.dir)
@@ -264,6 +271,9 @@ PATH="${PATH#*:}" exec git "$@"
             .env("BASE", &self.base)
             .env("CI_RUN", "5")
             .env("CI_ATTEMPT", "1")
+            .env("MAC_RECEIPT", receipt)
+            .env("GITHUB_RUN_ID", "77")
+            .env("GITHUB_RUN_ATTEMPT", "1")
             .env("GH_HOST", "github.invalid")
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GH_TOKEN", "none")
@@ -1390,7 +1400,8 @@ fn steps_with_tests(workflow: &str) -> Vec<(String, BTreeSet<String>)> {
             *step += &format!("{text}\n");
         }
     }
-    steps.retain(|(step, _)| step.contains("cargo test"));
+    steps
+        .retain(|(step, _)| step.contains("cargo test") || step.contains("packaging/mac-tests.sh"));
     steps
 }
 
@@ -1400,7 +1411,7 @@ fn tests_run_with_the_same_variables_in_a_release_as_in_ci() {
     // Those that are meant for the tests, and say which executable they are about or what has to be there
     let meant = ["FAKE_CLOCK", "PEFLEET_BEFORE", "PEFLEET_UNDER_TEST"];
     let meant = BTreeSet::from(meant.map(String::from));
-    for (name, count) in [("ci.yml", 3), ("release.yml", 2)] {
+    for (name, count) in [("ci.yml", 3), ("release.yml", 6)] {
         let steps = steps_with_tests(&workflow(name));
         assert_eq!(steps.len(), count, "{name}: {steps:?}");
         for (step, variables) in steps {
@@ -1466,7 +1477,7 @@ fn every_job_of_a_release_takes_the_commit_that_it_is_told() {
         );
         count += 1;
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 7);
     // The answer to "which commit?" can change during a run
     assert!(!workflow("daily.yml").contains("github.sha"));
 }
@@ -1556,7 +1567,7 @@ fn rehearsal_and_publication_both_need_the_two_verifications() {
     assert!(daily.contains("if: ${{ !inputs.rehearse }}"));
     assert!(daily.contains("commit: ${{ needs.prepare.outputs.commit }}"));
     assert!(daily.contains("pattern: ${{ needs.prepare.outputs.commit }}-*"));
-    assert!(daily.contains("      - *check-ci"));
+    assert!(daily.contains("packaging/mac-proof.sh rehearse"));
     assert!(daily.contains("      - *verify-release"));
     assert_eq!(
         daily
@@ -1619,4 +1630,111 @@ fn an_attempt_started_during_upload_blocks_landing() {
     assert_ne!(here.land(&commit).code, 0);
     assert_eq!(here.github(&["rev-parse", "main"]), here.base);
     assert_eq!(here.github(&["tag"]), "");
+}
+
+#[test]
+fn only_current_mac_evidence_survives_the_rehearsal_and_landing_checks() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    let fingerprint = "d".repeat(64);
+    let tree = "a".repeat(40);
+    let mut jobs: Value = serde_json::from_str(&read(&here.dir.join("latest.json"))).unwrap();
+    for (i, job) in jobs["jobs"].as_array_mut().unwrap().iter_mut().enumerate() {
+        job["id"] = json!(100 + i);
+        job["run_attempt"] = json!(1);
+    }
+    jobs["jobs"][0]["steps"] = json!(
+        ["Test the workspace", "Record Mac inputs"]
+            .map(|name| json!({"name":name,"status":"completed","conclusion":"success"}))
+    );
+    here.json("latest", jobs.clone());
+    let artifact = json!({"total_count":1,"artifacts":[{"id":88,"expired":false,
+        "name":format!("mac-v1-{}-5-1-{fingerprint}",here.base),
+        "workflow_run":{"id":5,"head_sha":here.base,"repository_id":42,"head_repository_id":42}}]});
+    here.json("artifacts", artifact.clone());
+    let prefix = format!("77:1:{}:{commit}:0.2.0", here.base);
+    let suffix = format!("{tree}:5:100:88:{fingerprint}");
+    let receipt = format!("{prefix}:{suffix}");
+    let check = |mode: &str, value: &str| {
+        let said = here.run(
+            "mac-proof.sh",
+            &[mode, value],
+            &[
+                ("GITHUB_REPOSITORY_ID", "42"),
+                ("GITHUB_RUN_ID", "77"),
+                ("GITHUB_RUN_ATTEMPT", "1"),
+                ("COMMIT", &commit),
+                ("VERSION", "0.2.0"),
+                ("EXPECTED_TREE", &tree),
+            ],
+        );
+        assert!(here.changes().is_empty());
+        said
+    };
+    let hit = check("probe", &fingerprint);
+    assert_eq!(hit.code, 0, "{}", hit.err);
+    assert_eq!(hit.out.trim(), suffix);
+    for mode in ["rehearse", "land"] {
+        let said = check(mode, &receipt);
+        assert_eq!(said.code, 0, "{}", said.err);
+        assert_eq!(check(mode, &format!("{prefix}:full")).code, 0);
+        for bad in [
+            "".into(),
+            receipt.replace(&commit, NO_COMMIT),
+            receipt.replace(&here.base, NO_COMMIT),
+            receipt.replace("77:1:", "77:2:"),
+            receipt.replace(":88:", ":99:"),
+            receipt.replace(&tree, NO_COMMIT),
+        ] {
+            assert_ne!(check(mode, &bad).code, 0);
+        }
+    }
+    for run in [
+        green(2),
+        ci(5, 1, "completed", Some("cancelled")),
+        ci(6, 1, "completed", Some("success")),
+    ] {
+        here.json("runs", json!([[run]]));
+        assert_ne!(check("land", &receipt).code, 0);
+    }
+    here.json("runs", json!([[green(1)]]));
+    for (field, value) in [
+        ("expired", json!(true)),
+        ("name", json!("wrong")),
+        ("workflow_run", json!({})),
+    ] {
+        let mut stale = artifact.clone();
+        stale["artifacts"][0][field] = value;
+        here.json("artifacts", stale);
+        assert_ne!(check("probe", &fingerprint).code, 0);
+    }
+    here.json("artifacts", artifact);
+    for field in ["steps", "id", "run_attempt", "conclusion"] {
+        let mut missing = jobs.clone();
+        missing["jobs"][0][field] = Value::Null;
+        here.json("latest", missing);
+        assert_ne!(check("probe", &fingerprint).code, 0);
+    }
+    here.json("latest", jobs);
+    here.github(&["update-ref", "refs/heads/main", &commit]);
+    assert_ne!(check("rehearse", &receipt).code, 0);
+    assert_eq!(check("land", &receipt).code, 0);
+    here.push("elsewhere", "new");
+    assert_ne!(check("land", &receipt).code, 0);
+}
+
+#[test]
+fn a_missing_proof_runs_the_rest_and_both_endings_check_the_receipt() {
+    let daily = workflow("daily.yml");
+    assert!(daily.contains("packaging/expected-tree.sh"));
+    assert!(daily.contains("packaging/mac-proof.sh rehearse"));
+    assert!(daily.contains("packaging/mac-proof.sh land"));
+    assert_eq!(daily.matches("needs.build.outputs.receipt").count(), 2);
+    let release = workflow("release.yml");
+    assert!(release.contains("name: Test (aarch64-apple-darwin)"));
+    assert!(release.contains("packaging/mac-tests.sh remaining"));
+    assert!(release.contains("packaging/mac-tests.sh matched"));
+    assert!(release.contains("packaging/mac-tests.sh full"));
+    assert!(release.contains("packaging/mac-proof.sh probe"));
+    assert!(workflow("ci.yml").contains("name: Record Mac inputs"));
 }

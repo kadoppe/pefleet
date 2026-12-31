@@ -279,6 +279,27 @@ There is no version if nothing is in `changelog.d/`, or if there was one on the 
 - CI is not green. After a confirmed test or build failure, only the failed jobs run again, once per CI run. The summary and the original attempt show the failure. A cancellation or an unclear result stops the release. [Jobs without a machine](#if-github-has-no-machine) do not count as that.
 - A release is unfinished.
 
+### What Daily release can take from CI
+
+CI 52976861873 tested `780af76c`. Daily release 52976858389 tested its child `0b196f28` for 0.27.0. The diff moved six fragments into the changelog and changed the workspace version and three local package versions in the lockfile. Even that changes what `pefleet` says to a waiting client, how it detects updates and what `doctor` reports. All four Mac runs of **pefleet** from outside stay. The saving is in the separate **pefleet-extensions** tests.
+
+| Check | Before | With matching evidence |
+| --- | --- | --- |
+| CI on main | Both Rust jobs, both Outside, release build jobs and both Update jobs | Same six checks |
+| Mac workspace on the candidate | All tests on aarch64-apple-darwin | All pefleet, kernel and extension unit tests, plus the seven extension outside tests in `start::` |
+| Extension outside tests across both Mac workspaces | 399 twice | 399 on main and seven on the candidate |
+| Linux workspace on the candidate | Both aarch64 and x86_64 with musl | Both in full |
+| Optimized candidate programs | Build, check both versions, pack, unpack and test on all three targets | Same three checks of the actual archives |
+| Distribution | Static linking on Linux, both Debian packages, checksums, formula, notes and draft | All unchanged |
+
+The extension tests use stand-ins for pefleet. Only the `--version` branch in the extension program reads its package version. The test for it is in `start.rs`. The other 392 cases exercise the same source behavior. They cannot vouch for a shipped binary. The optimized CI builds use the checkout. Linux CI also needs a dynamic program for the fake clock, which cannot be loaded into the static musl programs.
+
+The release predicts the whole Git tree from the base, the new version and the date. Even a change to a terminal row or an extra change inside Cargo.lock sends it through full testing. Both jobs check the reviewed source digest in `packaging/mac-inputs.sh`, the Mac image, tools, native and explicit target and locked default features of the test builds. After a change to the audited files, review the extension code, tests, stand-ins, scripts, manifests and profile settings for new inputs, including reads of the version and released files. Only then take the digest from `packaging/mac-inputs.sh audit` at the committed revision and update `reviewed`. Leaving it alone runs all tests.
+
+The Mac tests start while CI runs. After testing the other parts, the job looks once for matching evidence from the successful first attempt of the current CI run on that exact main commit. Without it the remaining tests run. A rehearsal and publication both check the result for that candidate again. After reuse, a changed run, attempt or artifact stops the release. Before landing, start Daily release again with `full=true` for a fresh check. If the commit has already landed, follow the interrupted release instructions below and verify the draft and test evidence before publication.
+
+For capacity planning, count occupied runner time separately from elapsed time. For example, suppose the omitted tests cost three minutes and the extra work costs half a minute on the candidate. With one Mac slot, 94 Mac minutes for the two workflows would become 91.5, and 98 minutes to publication would become 95.5 if that slot determined the finish. With two slots and the archive finishing last, elapsed time could stay at 53 minutes with the same saving in runner time. These are illustrations. No hosted timings were measured. A miss can cost the extra half minute.
+
 ### Before and after
 
 To [announce a change on its issue](docs/ISSUES.md#tell-an-issue-what-shipped), annotate its changelog point after landing and before publication. This is optional. The release workflow sends no comments.
@@ -297,6 +318,7 @@ gh workflow run daily.yml -f rehearse=false
 ```
 
 - `rehearse` is on if you say nothing: the workflow does everything up to the landing, and publishes nothing.
+- `full=true` runs the entire Mac workspace even if CI already tested the extension behavior.
 - `read=true` says that you have read what people have to do after the update.
 - `again=true` is for a second version on the same day.
 
