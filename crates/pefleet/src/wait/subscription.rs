@@ -18,8 +18,11 @@ pub(super) fn checkpoint(
         .as_ref()
         .map(|_| delivery::Reader::observe(&engine.settings.home));
     let _lock = engine.lock()?;
-    if let Mode::Bound(run) = mode {
+    if let Mode::Bound(run) | Mode::Continuous(run) = mode {
         monitor::wake::check(engine, run)?;
+        if matches!(mode, Mode::Continuous(_)) && d.pending.is_none() {
+            monitor::wake::checkpoint(engine, run)?;
+        }
     }
     if monitor::read(&engine.settings.home)? == State::Off {
         return Err("monitoring stopped".into());
@@ -42,12 +45,35 @@ pub(super) fn offer(
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| e.to_string())?;
     let id = format!("{:032x}", u128::from_ne_bytes(bytes));
+    let mut batch = events.to_vec();
+    if let Mode::Continuous(run) = mode {
+        // One fixed gathering window. Nothing is committed until finish.
+        sleep(std::time::Duration::from_secs(2));
+        monitor::wake::check(engine, run)?;
+        let entries = super::entries(&next.lines(&engine.settings.log)?);
+        let (news, _) = next.news(&entries, None);
+        batch.extend(
+            news.into_iter()
+                .map(|event| super::with_answer(engine, event)),
+        );
+        let cards = super::Cards::of(engine.settings.given.as_ref())?;
+        let place = super::Place::of(&engine.settings)?;
+        batch.extend(next.answers(
+            engine,
+            &cards,
+            &place,
+            engine.asker().as_deref(),
+            true,
+            &monitor::wake::revisions(engine)?,
+        ));
+        next.conditions(engine, &engine.store.read()?, &mut batch, false);
+    }
     next.version = Some(OURS.into());
     d.pending = Some(Offer {
         id,
         at: now(),
         next,
-        events: events.iter().map(Event::json).collect(),
+        events: batch.iter().map(Event::json).collect(),
     });
     checkpoint(engine, committed, &mut d, mode)?;
     send(
@@ -66,7 +92,7 @@ pub(super) fn send(
 ) -> Result<(), String> {
     // A host may truncate a long notification. Keep queue text out of
     // the wakeup and let the operator fetch the complete offer separately.
-    if let Mode::Bound(run) = mode {
+    if let Mode::Bound(run) | Mode::Continuous(run) = mode {
         loop {
             connected(engine)?;
             let (_, keys) = super::preview(engine, offer)?;

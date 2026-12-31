@@ -1,4 +1,7 @@
 [
+  [{"valid":true,"remaining":null,"phase":"quiet","new_work":true},"offer"],
+  [{"valid":true,"remaining":null,"phase":"sent","new_work":true},"wait"],
+  [{"valid":true,"remaining":null,"phase":"reserved","new_work":true},"wait"],
   [{"valid":false,"remaining":1,"phase":"quiet","new_work":true},"stop"],
   [{"valid":true,"remaining":1,"phase":"quiet","new_work":true},"offer"],
   [{"valid":true,"remaining":0,"phase":"quiet","new_work":true},"stop"],

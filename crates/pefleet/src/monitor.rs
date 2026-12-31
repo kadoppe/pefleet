@@ -362,6 +362,9 @@ impl Monitor {
             self.interrupted();
             return Ok(Notice::None);
         }
+        if let Err(error) = wake::overdue(engine) {
+            *warning = Some(error);
+        }
         let revision = delivery::revision(home);
         let cursor = delivery::load(home);
         let evidence = |d: &delivery::Delivery| -> Result<_, String> {
@@ -443,6 +446,11 @@ impl Monitor {
         let (after, notice) = monitor::observe(&current, prior, seen, at, unread);
         if before != after {
             save(engine, after)?;
+        }
+        if matches!(notice, Notice::Loss | Notice::Stalled | Notice::Uncollected)
+            && wake::suspension(engine).is_some()
+        {
+            return Ok(Notice::None);
         }
         Ok(notice)
     }

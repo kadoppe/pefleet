@@ -531,7 +531,7 @@ pathlib.Path("submitted").touch()
 fn prepare_hints(s: &Scene) {
     crate::common::script(
         &s.dir().join("codex"),
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> calls\ntest ! -f ambiguous",
+        "#!/bin/sh\nif [ \"$2\" = --help ]; then echo '--thread --message'; exit; fi\nprintf '%s\\n' \"$@\" >> calls\ntest ! -f ambiguous",
     );
     let binding: Value = serde_json::from_str(&s.run(&format!(
         "monitor binding '{}'",
@@ -547,6 +547,132 @@ fn sample(s: &Scene) -> Value {
         s.home().canonicalize().unwrap().display()
     )))
     .unwrap()
+}
+
+fn inspect(s: &Scene) -> Value {
+    serde_json::from_str(&s.run("monitor inspect")).unwrap()
+}
+
+#[test]
+fn continuous_cli_defers_input_and_reconciles_exit_one_without_resending() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        prepare_hints(s);
+        let busy = s.dir().join("busy");
+        write(&busy, "");
+        let calls = s.dir().join("calls");
+        let mut child = hint(s, "keep-continuous");
+        crate::inbox::answer_in_the_file(s);
+        s.wait_until("continuous offer", || {
+            assert!(child.try_wait().unwrap().is_none());
+            !sample(s)["pending"].is_null()
+        });
+        assert!(!calls.exists());
+        fs::remove_file(busy).unwrap();
+        s.wait_until("submitted", || inspect(s)["phase"] == "sent");
+        let first = inspect(s);
+        assert!(first["remaining"].is_null());
+        let ids = format!(
+            "{} {}",
+            first["run"].as_str().unwrap(),
+            first["notice"].as_str().unwrap()
+        );
+        let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        s.run(&format!(
+            "monitor finish {ids} {} pending",
+            offer["token"].as_str().unwrap()
+        ));
+        write(&s.dir().join("ambiguous"), "");
+        correct(s, "Fresh answer");
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success());
+        assert_eq!(
+            read(&calls).lines().count(),
+            10,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let lost = inspect(s);
+        assert_eq!(lost["phase"], "uncertain");
+        assert!(lost["suspended"].is_string());
+        assert!(!sample(s)["pending"].is_null());
+        assert!(!hint(s, "keep-continuous").wait().unwrap().success());
+        assert_eq!(read(&calls).lines().count(), 10);
+        let run = lost["run"].as_str().unwrap();
+        s.run(&format!("monitor recover {run} 1 reconcile"));
+        let ids = format!("{run} {}", inspect(s)["notice"].as_str().unwrap());
+        let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        s.run(&format!(
+            "monitor finish {ids} {} pending",
+            offer["token"].as_str().unwrap()
+        ));
+        assert_eq!(sample(s)["collected"]["id"], offer["batch"]);
+        s.run("monitor off");
+    });
+}
+
+#[test]
+fn continuous_cli_can_collect_an_active_gate_without_a_paid_hint() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        s.run("monitor on");
+        prepare_hints(s);
+        write(&s.dir().join("busy"), "");
+        let mut child = hint(s, "keep-continuous");
+        s.wait_until("active gate", || {
+            assert!(child.try_wait().unwrap().is_none());
+            !sample(s)["pending"].is_null() && inspect(s)["phase"] == "offered"
+        });
+        let state = inspect(s);
+        let ids = format!(
+            "{} {}",
+            state["run"].as_str().unwrap(),
+            state["notice"].as_str().unwrap()
+        );
+        let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        let events = offer["events"].as_array().unwrap();
+        assert!(events.iter().any(|item| item["event"] == "gate"));
+        s.run(&format!(
+            "monitor finish {ids} {} {}",
+            offer["token"].as_str().unwrap(),
+            "pending ".repeat(events.len())
+        ));
+        s.run("monitor off");
+        assert!(!child.wait().unwrap().success());
+        assert_eq!(sample(s)["listener"], "absent");
+        assert!(!s.dir().join("calls").exists());
+    });
+}
+
+#[test]
+fn continuous_stream_passes_both_finite_limits() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let host = Host::start(s, "stream");
+        assert_eq!(host.hear("stream"), "105");
+    });
+}
+
+#[test]
+fn continuous_client_collects_again_across_turns() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let host = Host::start(s, "ongoing");
+        host.hear("idle");
+        crate::inbox::answer_in_the_file(s);
+        for i in 0..2 {
+            let id = host.hear("wake");
+            host.hear("chat");
+            assert_eq!(host.hear("confirmed"), id);
+            if i == 0 {
+                correct(s, "Which step?");
+            }
+        }
+        s.run("monitor off");
+        host.hear("stopped");
+    });
 }
 
 #[test]

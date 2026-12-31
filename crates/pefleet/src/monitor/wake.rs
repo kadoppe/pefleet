@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
+mod continuous;
+use continuous::Continuous;
+pub use continuous::{checkpoint, exclusive, overdue, recover, revisions, suspension};
+
 pub(super) const FILE: &str = "monitor-wake.json";
 const LIVE: &str = "monitor-wake.lock";
 pub(super) fn bound(home: &Path) -> Result<bool, String> {
@@ -48,6 +52,8 @@ fn owner(engine: &Engine) -> Result<String, String> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Run {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continuous: Option<Continuous>,
     version: u8,
     run: String,
     owner: String,
@@ -85,9 +91,14 @@ fn previous(engine: &Engine) -> Result<Option<Run>, String> {
     if !meta.is_file()
         || meta.mode() & 0o077 != 0
         || meta.uid() != home.metadata().map_err(|e| e.to_string())?.uid()
-        || state.version != 1
-        || state.remaining > state.limit
-        || !(1..=100).contains(&state.limit)
+        || match &state.continuous {
+            None => {
+                state.version != 1
+                    || state.remaining > state.limit
+                    || !(1..=100).contains(&state.limit)
+            }
+            Some(c) => state.version != 2 || !c.consistent(&state),
+        }
     {
         return Err(GAP.into());
     }
@@ -106,6 +117,9 @@ impl Run {
         replace(e, FILE, &json!(self), None)
     }
     fn valid(&self, e: &Engine) -> Result<bool, String> {
+        if self.continuous.is_some() {
+            return Ok(!self.revoked && epoch(&e.settings.home)?.as_ref() == Some(&self.epoch));
+        }
         Ok(!self.revoked
             && (self.began_ms..self.deadline_ms)
                 .contains(&crate::asleep::sample().ok_or(GAP)?.total)
@@ -116,7 +130,15 @@ impl Run {
         bound(&e.settings.home).unwrap_or(false)
     }
     fn check(&self, e: &Engine, run: &str) -> Result<(), String> {
-        if self.run != run || !self.valid(e)? || !self.live(e) || self.phase == Phase::Uncertain {
+        if self.run != run
+            || !self.valid(e)?
+            || !self.live(e)
+            || self.phase == Phase::Uncertain
+            || self
+                .continuous
+                .as_ref()
+                .is_some_and(|c| c.suspended.is_some() || c.overdue(self.sent))
+        {
             return Err(GAP.into());
         }
         Ok(())
@@ -127,7 +149,11 @@ impl Run {
         run: &str,
         notice: &str,
     ) -> Result<delivery::Offer, String> {
-        self.check(e, run)?;
+        if !self.continuous.as_ref().is_some_and(|c| c.reconciling) {
+            self.check(e, run)?;
+        } else if self.run != run || !self.valid(e)? || self.live(e) {
+            return Err(GAP.into());
+        }
         delivery::load(&e.settings.home)?
             .1
             .pending
@@ -136,11 +162,12 @@ impl Run {
     }
 }
 
-pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File), String> {
+pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), String> {
     let home = &e.settings.home;
     let who = owner(e)?;
     let _lock = e.lock()?;
     let prior = previous(e)?;
+    let guard = flock::reader(&home.join(LIVE), true).map_err(|e| e.to_string())?;
     let mut state = match args {
         ["--continue", run, generation, "--if-on", binding] => {
             let mut s = prior.ok_or(GAP)?;
@@ -153,11 +180,15 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File), String> {
                     s.phase,
                     Phase::Reserved | Phase::Accepted | Phase::Uncertain
                 )
+                || s.continuous.is_some() && !matches!(s.phase, Phase::Offered | Phase::Quiet)
                 || s.client && s.phase == Phase::Reading
             {
                 return Err(GAP.into());
             }
             s.generation = s.generation.checked_add(1).ok_or(GAP)?;
+            if let Some(c) = &mut s.continuous {
+                c.restart()?;
+            }
             s.token.clear();
             if s.phase == Phase::Offered {
                 // Only a private client pipe was written. No reservation yet.
@@ -166,32 +197,38 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File), String> {
             }
             s
         }
-        [
-            "--bound",
-            path,
-            "--if-on",
-            binding,
-            "--max-attempts",
-            count,
-            "--minutes",
-            minutes,
-            rest @ ..,
-        ] => {
+        ["--bound", path, "--if-on", binding, options @ ..] => {
             let number = |n: &str, max: u32| {
                 n.parse::<u32>()
                     .ok()
                     .filter(|i| (1..=max).contains(i) && i.to_string() == n)
                     .ok_or(GAP)
             };
-            let limit = number(count, 100)?;
-            let duration = number(minutes, 1440)?;
-            if !matches!(rest, [] | ["--client"])
-                || home.canonicalize().map_err(|e| e.to_string())? != Path::new(path)
+            let (limit, duration, client, continuous) = match options {
+                ["--max-attempts", count, "--minutes", minutes, rest @ ..]
+                    if matches!(rest, [] | ["--client"]) =>
+                {
+                    (
+                        number(count, 100)?,
+                        number(minutes, 1440)?,
+                        !rest.is_empty(),
+                        None,
+                    )
+                }
+                ["--continuous", rest @ ..] => {
+                    (0, 0, !rest.is_empty(), Some(Continuous::new(rest)?))
+                }
+                _ => return Err(GAP.into()),
+            };
+            if home.canonicalize().map_err(|e| e.to_string())? != Path::new(path)
                 || epoch(home)?.as_deref() != Some(*binding)
             {
                 return Err(GAP.into());
             }
             let pending = delivery::load(home)?.1.pending;
+            if continuous.is_some() && pending.is_some() {
+                return Err("Collect the existing offer before granting continuous wake".into());
+            }
             if let Some(old) = &prior
                 && (old.valid(e)?
                     || pending
@@ -202,12 +239,13 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File), String> {
             }
             let began_ms = crate::asleep::sample().ok_or(GAP)?.total;
             Run {
-                version: 1,
+                version: if continuous.is_some() { 2 } else { 1 },
+                continuous,
                 run: id()?,
                 owner: who,
                 epoch: binding.to_string(),
                 generation: 1,
-                client: !rest.is_empty(),
+                client,
                 revoked: false,
                 remaining: limit,
                 limit,
@@ -234,18 +272,19 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File), String> {
         }
         _ => return Err("Check monitor watch options".into()),
     };
-    let guard = flock::reader(&home.join(LIVE), true).map_err(|e| e.to_string())?;
     state.save(e)?;
     Ok((
         u128::from_str_radix(&state.run, 16).map_err(|_| GAP)?,
         guard,
+        state.client && (state.continuous.is_some() || args.last() == Some(&"--client")),
+        state.continuous.is_some(),
     ))
 }
 
 pub fn check(e: &Engine, run: u128) -> Result<(), String> {
     let s = current(e)?;
     s.check(e, &format!("{run:032x}"))?;
-    if s.remaining == 0 && s.phase == Phase::Quiet {
+    if s.continuous.is_none() && s.remaining == 0 && s.phase == Phase::Quiet {
         return Err("Wake attempt limit reached".into());
     }
     Ok(())
@@ -265,13 +304,16 @@ pub fn offer(
     if d.pending.as_ref().is_none_or(|p| p.id != batch) {
         return Ok(None);
     }
+    if s.continuous.is_some() && s.phase == Phase::Accepted && s.confirmed == s.batch {
+        return Ok(None);
+    }
     if s.batch != batch && s.phase != Phase::Quiet {
         return Err(GAP.into());
     }
     let new_work = s.batch != batch || keys.iter().any(|key| !s.covered.contains(key));
     let decision = Wake {
         valid: true,
-        remaining: s.remaining,
+        remaining: s.continuous.is_none().then_some(s.remaining),
         phase: s.phase,
         new_work,
     }
@@ -279,7 +321,7 @@ pub fn offer(
     match decision {
         WakeDecision::Stop => return Err(GAP.into()),
         WakeDecision::Wait => {
-            if s.sent != 0 && now() - s.sent >= 600 {
+            if s.continuous.is_none() && s.sent != 0 && now() - s.sent >= 600 {
                 return Err("Wake receipt overdue".into());
             }
             return Ok(None);
@@ -295,12 +337,18 @@ pub fn offer(
             .cloned()
             .collect::<Vec<_>>(),
     );
-    s.sent = now();
+    s.sent = if s.client && s.continuous.is_some() {
+        0
+    } else {
+        now()
+    };
     if s.client {
         s.phase = Phase::Offered
     } else {
         s.phase = Phase::Sent;
-        s.remaining -= 1;
+        if s.continuous.is_none() {
+            s.remaining -= 1;
+        }
     }
     s.save(e)?;
     Ok(Some(format!("pefleet wake {} {}\n", s.run, s.notice)))
@@ -315,11 +363,15 @@ pub fn inspect(e: &Engine) -> Result<Value, String> {
         .1
         .pending
         .map(|p| json!({"id":p.id,"count":p.events.len()}));
+    let c = s.continuous.as_ref();
     Ok(
         json!({"run":s.run,"generation":s.generation,"live":live,"valid":valid,"phase":s.phase,
         "pending":pending,"records":s.records,
-        "remaining":s.remaining,"expires":s.expires,"notice":s.notice,"batch":s.batch,"confirmed":s.confirmed,
-        "gap":(!live||!valid||s.phase==Phase::Uncertain).then_some(GAP)}),
+        "mode":if c.is_some() {"continuous"} else {"finite"},
+        "transport":c.map(|c| c.transport),"failures":c.map(|c| c.failures),"retry_at":c.and_then(|c| c.retry_at),
+        "suspended":c.and_then(|c| c.suspended),"reconciling":c.is_some_and(|c| c.reconciling),
+        "remaining":c.is_none().then_some(s.remaining),"expires":c.is_none().then_some(s.expires),"notice":s.notice,"batch":s.batch,"confirmed":s.confirmed,
+        "gap":(!live||!valid||s.phase==Phase::Uncertain||c.is_some_and(|c| c.suspended.is_some())).then_some(GAP)}),
     )
 }
 
@@ -342,21 +394,48 @@ pub fn dispatch(
 ) -> Result<(), String> {
     let _lock = e.lock()?;
     let mut s = current(e)?;
+    if let Some(c) = &s.continuous {
+        c.host_check()?;
+        s.check(e, run)?;
+        if s.notice != notice {
+            return Err(GAP.into());
+        }
+        if action == "complete"
+            && !c.hint()
+            && s.phase == Phase::Accepted
+            && s.turn == digest(turn)
+            && s.confirmed == s.batch
+        {
+            s.progress();
+            return s.save(e);
+        }
+        if c.hint() && !matches!(action, "reserve" | "submitted" | "uncertain") {
+            return Err(GAP.into());
+        }
+    }
     s.require_offer(e, run, notice)?;
     if !s.client {
         return Err(GAP.into());
     }
     match (s.phase, action) {
-        (Phase::Offered, "reserve") if s.remaining > 0 => {
+        (Phase::Offered, "reserve") if s.remaining > 0 || s.continuous.is_some() => {
             s.phase = Phase::Reserved;
-            s.remaining -= 1;
+            if s.continuous.is_none() {
+                s.remaining -= 1;
+            }
             s.sent = now();
+        }
+        (Phase::Reserved, "submitted") if s.continuous.as_ref().is_some_and(Continuous::hint) => {
+            s.phase = Phase::Sent
         }
         (Phase::Reserved, "accepted") if !turn.is_empty() => {
             s.phase = Phase::Accepted;
             s.turn = digest(turn);
         }
         (Phase::Offered, "active") if !turn.is_empty() => {
+            if s.continuous.is_some() {
+                s.sent = now();
+            }
             s.phase = Phase::Accepted;
             s.turn = digest(turn);
         }
@@ -372,10 +451,17 @@ pub fn collect(e: &Engine, run: &str, notice: &str, batch: &str) -> Result<Value
     let _lock = e.lock()?;
     let mut s = current(e)?;
     let p = s.require_offer(e, run, notice)?;
-    if p.id != batch || !matches!(s.phase, Phase::Accepted | Phase::Sent | Phase::Reading) {
+    if p.id != batch
+        || !(matches!(s.phase, Phase::Accepted | Phase::Sent | Phase::Reading)
+            || s.continuous.as_ref().is_some_and(Continuous::hint)
+                && matches!(s.phase, Phase::Offered | Phase::Reserved))
+    {
         return Err(GAP.into());
     }
     s.token = id()?;
+    if s.sent == 0 {
+        s.sent = now();
+    }
     s.phase = Phase::Reading;
     s.save(e)?;
     Ok(json!({"batch":p.id,"events":p.events,"count":p.events.len(),"token":s.token}))
@@ -405,10 +491,29 @@ pub fn finish(
         p.id.clone(),
         outcomes.iter().map(|o| o.to_string()).collect(),
     );
+    if let Some(c) = &mut s.continuous {
+        c.revisions.extend(
+            p.next
+                .answers
+                .keys()
+                .filter(|key| key.contains(" revision "))
+                .map(digest),
+        );
+    }
     s.save(e)?;
     let result = delivery::ack_locked(e, &p.id, Some(&s.epoch))?;
     s.confirmed = p.id;
-    s.phase = Phase::Quiet;
+    if s.continuous.is_some()
+        && s.client
+        && !s
+            .continuous
+            .as_ref()
+            .is_some_and(|c| c.hint() || c.reconciling)
+    {
+        s.phase = Phase::Accepted;
+    } else {
+        s.progress();
+    }
     s.covered.clear();
     s.token.clear();
     s.save(e)?;

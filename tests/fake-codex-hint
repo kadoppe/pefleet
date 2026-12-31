@@ -96,7 +96,9 @@ with tempfile.TemporaryDirectory() as home, socket.socket(socket.AF_UNIX) as ser
         thread.start()
     args = [sys.executable, "-IB", str(helper), program, state, str(Path.cwd() / "codex"),
             "not-a-uuid" if mode == "invalid" else owner]
-    if mode.startswith("keep"):
+    if mode == "keep-continuous":
+        args.extend(["--allow-continuous-paid-notices", Path("epoch").read_text()])
+    elif mode.startswith("keep"):
         epoch = Path("epoch").read_text()
         args.extend(["--allow-paid-notices", epoch, "--max-attempts", "2", "--minutes", "1"])
         # Run the same entry point with shorter local timers.
@@ -114,5 +116,5 @@ hint.run()
 """, str(helper.parent)]
     elif mode != "consent":
         args.append("--allow-paid-notice")
-    result = subprocess.run(args, timeout=15)
+    result = subprocess.run(args, timeout=40)
     sys.exit(result.returncode)

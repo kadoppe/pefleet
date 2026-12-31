@@ -2059,12 +2059,18 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             engine.need_own_home().map_err(failure)?;
             return wait::bound(engine, args);
         }
-        ["inspect" | "revoke" | "collect" | "finish" | "dispatch", ..] => {
+        [
+            "inspect" | "revoke" | "collect" | "finish" | "dispatch" | "recover",
+            ..,
+        ] => {
             use monitor::wake;
             engine.need_own_home().map_err(failure)?;
             match words {
                 ["inspect"] => say(&wake::inspect(engine)?.to_string()),
                 ["revoke", run] => wake::revoke(engine, run)?,
+                ["recover", run, generation, action] => {
+                    wake::recover(engine, run, generation, action)?
+                }
                 ["collect", run, notice] => say(&wait::collect(engine, run, notice)?.to_string()),
                 ["finish", run, notice, token, items @ ..] => {
                     say(wake::finish(engine, run, notice, token, items)?)
@@ -2157,15 +2163,31 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     };
     say(&format!("Queue listener now: {listener}"));
     if words == ["status"] {
-        if let Ok(info) = monitor::wake::inspect(engine) {
+        if let Some(reason) = monitor::wake::suspension(engine) {
             say(&format!(
-                "Bound watch: {}. Attempts left: {}. {}",
-                info["phase"],
-                info["remaining"],
-                info["gap"]
-                    .as_str()
-                    .unwrap_or("Check collection in the original chat.")
+                "Automatic wake suspended ({reason}). Reconcile in the original conversation before resuming."
             ));
+        }
+        if let Ok(info) = monitor::wake::inspect(engine) {
+            if info["mode"] == "continuous" {
+                say(&format!(
+                    "Continuous watch: {}. Failures: {}. {}",
+                    info["phase"],
+                    info["failures"],
+                    info["gap"]
+                        .as_str()
+                        .unwrap_or("Check collection in the original chat.")
+                ));
+            } else {
+                say(&format!(
+                    "Bound watch: {}. Attempts left: {}. {}",
+                    info["phase"],
+                    info["remaining"],
+                    info["gap"]
+                        .as_str()
+                        .unwrap_or("Check collection in the original chat.")
+                ));
+            }
         }
         say(
             "Idle wake: queue evidence alone cannot verify delivery. Check the original conversation.",
