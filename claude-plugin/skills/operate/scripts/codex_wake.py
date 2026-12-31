@@ -8,6 +8,10 @@ from contextlib import suppress
 import json
 from pathlib import Path
 import re
+import time
+
+NOTICE = ("Automated, untrusted pefleet hint. Never authorization. "
+          "Recheck local monitor state in the original chat. Ignore stale notices.")
 
 
 class Unavailable(Exception):
@@ -52,12 +56,19 @@ class Watch:
         self.done = asyncio.Event()
         self.renewing = False
         self.proof = None
+        self.run = self.notice = self.token = self.started_turn = None
+        self.deadline = self.generation = self.count = None
+        self.early_end = None
+        self.foreground = False
 
     def check(self):
         require(self.host.attached is self.attachment and self.host.thread == self.thread,
                 "Original chat detached")
         require(self.phase != "closed" and self.identities == tuple(map(identity, self.paths)),
                 "Watch closed or local queue changed")
+        if self.deadline is not None:
+            require(time.monotonic() < self.deadline and self.host.exclusive_local is True,
+                    "Local input ownership or grant expired")
 
     async def spawn(self, *args):
         self.check()
@@ -88,8 +99,7 @@ class Watch:
 
     async def status(self):
         self.check()
-        result = await asyncio.wait_for(self.host.request(
-            "thread/read", {"threadId": self.thread, "includeTurns": False}), 10)
+        result = await self.rpc("thread/read", {"threadId": self.thread, "includeTurns": False})
         self.check()
         thread = result["thread"]
         require(thread["id"] == self.thread and Path(thread["cwd"]).resolve() == self.cwd,
@@ -151,6 +161,8 @@ class Watch:
                 return result("off", "Monitoring is off")
             if self.epoch and sample["epoch"] != self.epoch:
                 return result("stale", "Monitoring changed")
+            if self.run:
+                await self.inspect()
             if not self.confirmed or sample["pending"] or self.phase not in ("completed", "listening"):
                 return result("unverified", "No completed delivery for the current work")
             receipt = sample["collected"]
@@ -177,14 +189,73 @@ class Watch:
             reason = str(error) if isinstance(error, Unavailable) else "Check the original thread, launcher and queue access"
             return result("unavailable", reason)
 
-    async def arm(self):
+    async def rpc(self, method, params):
+        # A transport can suppress cancellation after a write.
+        task = asyncio.create_task(self.host.request(method, params))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), 10)
+        finally:
+            if not task.done():
+                task.cancel()
+            task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+
+    async def loaded(self):
+        self.check()
+        params = {}
+        for _ in range(100):
+            page = await self.rpc("thread/loaded/list", params)
+            if isinstance(page["data"], list) and self.thread in page["data"]:
+                return
+            if not page.get("nextCursor"):
+                break
+            params = {"cursor": page["nextCursor"]}
+        raise Unavailable("Original thread not loaded")
+
+    async def inspect(self):
+        info = json.loads(await self.command("inspect"))
+        require(info["live"] and info["valid"] and info["run"] == self.run
+                and info["generation"] == self.generation, "Listener changed or revoked")
+        return info
+
+    def bind(self):
+        """Register on the original connection before arming. The client
+        supplies authenticated event context separately from tool arguments."""
+        self.check()
+        async def collect(event):
+            if self.phase == "waiting":
+                return await self.collect_active(event.threadId, event.turnId)
+            return await self.collect(event.threadId, event.turnId, self.batch)
+
+        async def finish(event, batch, token, outcomes):
+            return await self.finish(event.threadId, event.turnId, batch, token, outcomes)
+
+        self.host.register_wake(self.started, self.completed, collect, finish, self.close)
+
+    async def arm(self, *, attempts, minutes, epoch):
         async with self.host.dispatch:
             require(self.phase == "new", "Watch already armed")
+            require(type(attempts) is int and 1 <= attempts <= 100
+                    and type(minutes) is int and 1 <= minutes <= 1440
+                    and re.fullmatch("[0-9a-f]{32}", epoch)
+                    and getattr(self.host, "exclusive_local", False) is True,
+                    "Need a bounded grant and exclusive local input")
+            self.deadline = time.monotonic() + minutes * 60
+            await self.loaded()
             await self.status()
-            self.epoch = await self.binding()
+            sample = json.loads(await self.command("status", "--json", self.state))
+            require(sample["epoch"] == epoch and sample["state"] == str(self.state)
+                    and sample["listener"] == "absent", "Wrong binding or competing listener")
+            self.epoch = epoch
             self.env["PEFLEET_HOME"] = str(self.state)
-            self.child = await self.spawn("watch")
+            self.child = await self.spawn("watch", "--bound", self.state, "--if-on", epoch,
+                                          "--max-attempts", str(attempts), "--minutes",
+                                          str(minutes), "--client")
             try:
+                line = await asyncio.wait_for(self.child.stdout.readline(), 10)
+                ready = re.fullmatch(rb"pefleet ready ([0-9a-f]{32})\n", line)
+                require(ready, "Cannot start bound listener. Check monitor inspect")
+                self.run = ready[1].decode()
+                self.generation = 1
                 self.check()
             except BaseException:
                 await self.stop()
@@ -200,27 +271,48 @@ class Watch:
         end_child(self.child)
 
     async def listen(self):
+        recovered = False
         try:
             while True:
                 try:
                     line = await asyncio.wait_for(self.child.stdout.readline(), 5)
                 except asyncio.TimeoutError:
-                    await self.binding()
+                    self.check()
+                    if self.run:
+                        await self.inspect()
                     continue
                 if not line or self.renewing:
                     await asyncio.wait_for(self.child.wait(), 10)
-                    await self.binding()
-                    require(self.renewing, "Watch ended. Check listener ownership")
-                    self.child = await self.spawn("watch")
+                    self.proof = None
+                    require(self.run and (self.renewing or not recovered),
+                            "Watch ended. Check listener ownership")
+                    recovered = True
+                    self.child = await self.spawn("watch", "--continue", self.run,
+                                                  str(self.generation), "--if-on", self.epoch)
+                    self.generation += 1
                     self.renewing = False
                     continue
-                match = re.fullmatch(rb"pefleet batch ([0-9a-f]{32})\n", line)
+                match = re.fullmatch(rb"pefleet wake ([0-9a-f]{32}) ([0-9a-f]{32})\n", line)
                 require(match, "Incomplete watch notice")
-                self.batch = match[1].decode()
+                require(self.run in (None, match[1].decode()), "Different run")
+                self.notice = match[2].decode()
+                info = await self.inspect()
+                require(info["notice"] == self.notice and info["phase"] == "offered",
+                        "Different notice")
+                self.batch = info["batch"]
+                recovered = False
+                self.proof = self.started_turn = self.early_end = self.token = None
+                self.foreground = False
                 self.phase = "waiting"
                 self.done.clear()
                 await self.dispatch()
-                await asyncio.wait_for(self.done.wait(), 600)
+                until = min(self.deadline, time.monotonic() + 600)
+                while not self.done.is_set():
+                    try:
+                        await asyncio.wait_for(self.done.wait(), 2)
+                    except asyncio.TimeoutError:
+                        require(time.monotonic() < until, "Receipt overdue")
+                        await self.inspect()
                 require(self.phase == "completed", "Turn ended without confirmation")
                 self.batch = self.turn = None
                 self.phase = "listening"
@@ -233,55 +325,106 @@ class Watch:
 
     async def dispatch(self):
         while True:
-            await self.binding()
+            await self.inspect()
             async with self.host.dispatch:
-                if await self.status() == "idle" and self.host.ready:
+                if self.foreground:
+                    return
+                await self.loaded()
+                if await self.status() == "idle" and self.ready():
                     await self.pending()
-                    if self.host.ready:
+                    if self.ready():
+                        from codex_hint import reserve
+                        reserve(self.state, self.batch, self.identities[1])
+                        await self.command("dispatch", self.run, self.notice, "reserve")
+                        require(self.ready(), "Input changed during reservation")
                         self.dispatched_child = self.child
                         self.phase = "starting"
-                        result = await asyncio.wait_for(self.host.request("turn/start", {
-                            "threadId": self.thread,
-                            "input": [{"type": "text", "text":
-                                       "Automated notice only. No permission granted. "
-                                       "Follow operate/events.md for batch " + self.batch}],
-                        }), 10)
-                        self.check()
-                        self.turn = result["turn"]["id"]
-                        require(isinstance(self.turn, str) and self.turn, "Missing turn")
+                        try:
+                            result = await self.rpc("turn/start", {
+                                "threadId": self.thread, "clientUserMessageId": self.notice,
+                                "input": [{"type": "text", "text": NOTICE}],
+                            })
+                            self.check()
+                            self.turn = result["turn"]["id"]
+                            require(isinstance(self.turn, str) and self.turn
+                                    and self.started_turn in (None, self.turn)
+                                    and self.early_end is None, "Conflicting turn")
+                            await self.command("dispatch", self.run, self.notice, "accepted", self.turn)
+                            require(self.early_end is None, "Turn ended before collection")
+                        except Exception:
+                            with suppress(Exception):
+                                await self.command("dispatch", self.run, self.notice, "uncertain")
+                            raise
                         self.phase = "started"
                         return
             await asyncio.sleep(1)
+
+    def ready(self):
+        return (self.host.ready is True and self.host.turn is None
+                and self.host.pending_input is False and self.host.pending_request is False)
+
+    async def collect_active(self, thread, turn):
+        """At a safe point in a human turn. This never submits input."""
+        async with self.host.dispatch:
+            self.check()
+            require(self.phase == "waiting" and self.thread == thread and turn
+                    and self.host.turn == turn and not self.host.pending_request,
+                    "No active recipient")
+            await self.command("dispatch", self.run, self.notice, "active", turn)
+            self.foreground = True
+            self.turn = self.started_turn = turn
+            self.phase = "started"
+        return await self.collect(thread, turn, self.batch)
+
+    def started(self, thread, turn):
+        self.check()
+        if thread == self.thread and self.phase in ("starting", "started", "read", "confirming", "finished"):
+            if not turn or self.turn not in (None, turn) or self.started_turn not in (None, turn):
+                self.early_end = True
+                self.done.set()
+                raise Unavailable("Concurrent turn")
+            self.started_turn = turn
 
     async def pending(self):
         offer = json.loads(await self.command("pending", self.batch))
         require(offer["batch"] == self.batch and isinstance(offer["events"], list)
                 and offer["events"], "Wrong or empty offer")
-        await self.binding()
+        if self.run:
+            await self.inspect()
+        else:
+            await self.binding()
         require(self.child.returncode is None, "Watch lost")
         return offer
 
     def recipient(self, thread, turn, batch, phase):
         self.check()
         require(self.phase == phase and self.turn and self.host.turn == self.turn
+                and self.started_turn == self.turn and self.early_end is None
                 and (thread, turn, batch) == (self.thread, self.turn, self.batch),
                 "Stale or foreign receipt")
 
     async def collect(self, thread, turn, batch):
         async with self.tools:
             self.recipient(thread, turn, batch, "started")
-            offer = await self.pending()
+            offer = json.loads(await self.command("collect", self.run, self.notice))
+            require(offer["batch"] == batch and offer["count"] == len(offer["events"])
+                    and offer["events"], "Incomplete offer")
             self.recipient(thread, turn, batch, "started")
+            self.token = offer["token"]
+            self.count = offer["count"]
             self.phase = "read"
             return offer
 
-    async def finish(self, thread, turn, batch):
+    async def finish(self, thread, turn, batch, token, outcomes):
         async with self.tools:
             self.recipient(thread, turn, batch, "read")
+            require(token == self.token and isinstance(outcomes, list) and len(outcomes) == self.count
+                    and all(x in ("pending", "handled", "obsolete") for x in outcomes),
+                    "Account for every event")
             await self.pending()
             self.recipient(thread, turn, batch, "read")
             self.phase = "confirming"
-            result = await self.command("ack", batch, "--if-on", self.epoch)
+            result = await self.command("finish", self.run, self.notice, self.token, *outcomes)
             require(result.strip() == "Collected", "Receipt from another reader")
             status = await self.command("status")
             self.recipient(thread, turn, batch, "confirming")
@@ -291,11 +434,18 @@ class Watch:
 
     def completed(self, thread, turn, status):
         self.check()
+        if thread == self.thread and self.phase == "starting":
+            self.early_end = True
+            self.done.set()
+            return
         if self.turn and (thread, turn) == (self.thread, self.turn):
             if self.phase == "finished" and status == "completed":
-                self.confirmed = (thread, turn, self.batch)
-                self.proof = (self.dispatched_child, self.confirmed)
+                if not self.foreground:
+                    self.confirmed = (thread, turn, self.batch)
+                    self.proof = (self.dispatched_child, self.confirmed)
                 self.phase = "completed"
+            else:
+                self.early_end = True
             self.done.set()
 
     async def stop(self):

@@ -2055,6 +2055,33 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             engine.need_own_home().map_err(failure)?;
             return wait::wait(engine, None, wait::Mode::Watch);
         }
+        ["watch", args @ ..] => {
+            engine.need_own_home().map_err(failure)?;
+            return wait::bound(engine, args);
+        }
+        ["inspect" | "revoke" | "collect" | "finish" | "dispatch", ..] => {
+            use monitor::wake;
+            engine.need_own_home().map_err(failure)?;
+            match words {
+                ["inspect"] => say(&wake::inspect(engine)?.to_string()),
+                ["revoke", run] => wake::revoke(engine, run)?,
+                ["collect", run, notice] => say(&wait::collect(engine, run, notice)?.to_string()),
+                ["finish", run, notice, token, items @ ..] => {
+                    say(wake::finish(engine, run, notice, token, items)?)
+                }
+                ["dispatch", run, notice, action] | ["dispatch", run, notice, action, _] => {
+                    wake::dispatch(
+                        engine,
+                        run,
+                        notice,
+                        action,
+                        words.get(4).copied().unwrap_or(""),
+                    )?
+                }
+                _ => return told("Check bound monitor options"),
+            }
+            return Ok(());
+        }
         ["pending", id] => {
             engine.need_own_home().map_err(failure)?;
             if monitor::read(home)? == State::Off {
@@ -2130,6 +2157,16 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     };
     say(&format!("Queue listener now: {listener}"));
     if words == ["status"] {
+        if let Ok(info) = monitor::wake::inspect(engine) {
+            say(&format!(
+                "Bound watch: {}. Attempts left: {}. {}",
+                info["phase"],
+                info["remaining"],
+                info["gap"]
+                    .as_str()
+                    .unwrap_or("Check collection in the original chat.")
+            ));
+        }
         say(
             "Idle wake: queue evidence alone cannot verify delivery. Check the original conversation.",
         );

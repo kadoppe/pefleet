@@ -1,0 +1,413 @@
+//! Private authorization and recipient evidence for a bound queue listener.
+//! wait.json remains the only cursor. A crash can cost a wake, never a receipt.
+use super::{Engine, delivery, epoch, flock, load, now, replace};
+use pefleet_kernel::monitor::{Phase, Wake, WakeDecision};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
+
+pub(super) const FILE: &str = "monitor-wake.json";
+const LIVE: &str = "monitor-wake.lock";
+const GAP: &str =
+    "Wake unavailable. Check monitor inspect and reconcile in the original conversation";
+
+fn id() -> Result<String, String> {
+    let mut b = [0; 16];
+    File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| e.to_string())?;
+    Ok(format!("{:032x}", u128::from_ne_bytes(b)))
+}
+pub(crate) fn digest(bytes: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn identity(path: &Path) -> Result<(u64, u64), String> {
+    let m = path.metadata().map_err(|e| e.to_string())?;
+    Ok((m.dev(), m.ino()))
+}
+fn owner(engine: &Engine) -> Result<String, String> {
+    let ids = engine.askers();
+    let [one] = ids.as_slice() else {
+        return Err("Need exactly one original operator".into());
+    };
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let home = &engine.settings.home;
+    Ok(digest(format!(
+        "{one:?} {cwd:?} {:?} {:?} {home:?} {:?}",
+        identity(&cwd)?,
+        identity(&exe)?,
+        identity(home)?
+    )))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    version: u8,
+    run: String,
+    owner: String,
+    epoch: String,
+    generation: u64,
+    client: bool,
+    revoked: bool,
+    remaining: u32,
+    limit: u32,
+    expires: i64,
+    checked: i64,
+    began_ms: u64,
+    deadline_ms: u64,
+    phase: Phase,
+    batch: String,
+    notice: String,
+    covered: Vec<String>,
+    token: String,
+    sent: i64,
+    turn: String,
+    confirmed: String,
+    records: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+fn previous(engine: &Engine) -> Result<Option<Run>, String> {
+    let home = &engine.settings.home;
+    let Some(value) = load(home, FILE)? else {
+        return Ok(None);
+    };
+    let meta = home
+        .join(FILE)
+        .symlink_metadata()
+        .map_err(|e| e.to_string())?;
+    let state: Run = serde_json::from_value(value).map_err(|_| GAP)?;
+    if !meta.is_file()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != home.metadata().map_err(|e| e.to_string())?.uid()
+        || state.version != 1
+        || state.remaining > state.limit
+        || !(1..=100).contains(&state.limit)
+    {
+        return Err(GAP.into());
+    }
+    Ok(Some(state))
+}
+fn current(engine: &Engine) -> Result<Run, String> {
+    let state = previous(engine)?.ok_or(GAP)?;
+    if state.owner != owner(engine)? {
+        return Err(GAP.into());
+    }
+    Ok(state)
+}
+impl Run {
+    fn save(&mut self, e: &Engine) -> Result<(), String> {
+        self.checked = now();
+        replace(e, FILE, &json!(self), None)
+    }
+    fn valid(&self, e: &Engine) -> Result<bool, String> {
+        Ok(!self.revoked
+            && (self.began_ms..self.deadline_ms)
+                .contains(&crate::asleep::sample().ok_or(GAP)?.total)
+            && (self.checked..self.expires).contains(&now())
+            && epoch(&e.settings.home)?.as_ref() == Some(&self.epoch))
+    }
+    fn live(&self, e: &Engine) -> bool {
+        flock::same_reader(&e.settings.home.join(LIVE), true, true).unwrap_or(false)
+    }
+    fn check(&self, e: &Engine, run: &str) -> Result<(), String> {
+        if self.run != run || !self.valid(e)? || !self.live(e) || self.phase == Phase::Uncertain {
+            return Err(GAP.into());
+        }
+        Ok(())
+    }
+    fn require_offer(
+        &self,
+        e: &Engine,
+        run: &str,
+        notice: &str,
+    ) -> Result<delivery::Offer, String> {
+        self.check(e, run)?;
+        delivery::load(&e.settings.home)?
+            .1
+            .pending
+            .filter(|p| p.id == self.batch && self.notice == notice)
+            .ok_or(GAP.into())
+    }
+}
+
+pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File), String> {
+    let home = &e.settings.home;
+    let who = owner(e)?;
+    let _lock = e.lock()?;
+    let prior = previous(e)?;
+    let mut state = match args {
+        ["--continue", run, generation, "--if-on", binding] => {
+            let mut s = prior.ok_or(GAP)?;
+            if s.run != *run
+                || s.generation.to_string() != *generation
+                || s.epoch != *binding
+                || s.owner != who
+                || !s.valid(e)?
+                || matches!(
+                    s.phase,
+                    Phase::Reserved | Phase::Accepted | Phase::Uncertain
+                )
+                || s.client && s.phase == Phase::Reading
+            {
+                return Err(GAP.into());
+            }
+            s.generation = s.generation.checked_add(1).ok_or(GAP)?;
+            s.token.clear();
+            if s.phase == Phase::Offered {
+                // Only a private client pipe was written. No reservation yet.
+                s.phase = Phase::Quiet;
+                s.batch.clear();
+            }
+            s
+        }
+        [
+            "--bound",
+            path,
+            "--if-on",
+            binding,
+            "--max-attempts",
+            count,
+            "--minutes",
+            minutes,
+            rest @ ..,
+        ] => {
+            let number = |n: &str, max: u32| {
+                n.parse::<u32>()
+                    .ok()
+                    .filter(|i| (1..=max).contains(i) && i.to_string() == n)
+                    .ok_or(GAP)
+            };
+            let limit = number(count, 100)?;
+            let duration = number(minutes, 1440)?;
+            if !matches!(rest, [] | ["--client"])
+                || home.canonicalize().map_err(|e| e.to_string())? != Path::new(path)
+                || epoch(home)?.as_deref() != Some(*binding)
+            {
+                return Err(GAP.into());
+            }
+            let pending = delivery::load(home)?.1.pending;
+            if let Some(old) = &prior
+                && (old.valid(e)?
+                    || pending
+                        .as_ref()
+                        .is_some_and(|p| p.id == old.batch && old.phase != Phase::Offered))
+            {
+                return Err("Previous wake run needs reconciliation or revocation".into());
+            }
+            let began_ms = crate::asleep::sample().ok_or(GAP)?.total;
+            Run {
+                version: 1,
+                run: id()?,
+                owner: who,
+                epoch: binding.to_string(),
+                generation: 1,
+                client: !rest.is_empty(),
+                revoked: false,
+                remaining: limit,
+                limit,
+                expires: now() + i64::from(duration) * 60,
+                checked: now(),
+                began_ms,
+                deadline_ms: began_ms + u64::from(duration) * 60_000,
+                phase: Phase::Quiet,
+                batch: String::new(),
+                notice: String::new(),
+                covered: vec![],
+                token: String::new(),
+                sent: 0,
+                turn: String::new(),
+                confirmed: String::new(),
+                records: prior
+                    .map(|mut old| {
+                        old.records
+                            .retain(|_, items| items.iter().any(|i| i == "pending"));
+                        old.records
+                    })
+                    .unwrap_or_default(),
+            }
+        }
+        _ => return Err("Check monitor watch options".into()),
+    };
+    let guard = flock::reader(&home.join(LIVE), true).map_err(|e| e.to_string())?;
+    state.save(e)?;
+    Ok((
+        u128::from_str_radix(&state.run, 16).map_err(|_| GAP)?,
+        guard,
+    ))
+}
+
+pub fn check(e: &Engine, run: u128) -> Result<(), String> {
+    let s = current(e)?;
+    s.check(e, &format!("{run:032x}"))?;
+    if s.remaining == 0 && s.phase == Phase::Quiet {
+        return Err("Wake attempt limit reached".into());
+    }
+    Ok(())
+}
+
+/// Called with the exclusive listener lock and without the queue lock.
+pub fn offer(
+    e: &Engine,
+    run: u128,
+    batch: &str,
+    keys: &[String],
+) -> Result<Option<String>, String> {
+    let _lock = e.lock()?;
+    let mut s = current(e)?;
+    s.check(e, &format!("{run:032x}"))?;
+    let d = delivery::load(&e.settings.home)?.1;
+    if d.pending.as_ref().is_none_or(|p| p.id != batch) {
+        return Ok(None);
+    }
+    if s.batch != batch && s.phase != Phase::Quiet {
+        return Err(GAP.into());
+    }
+    let new_work = s.batch != batch || keys.iter().any(|key| !s.covered.contains(key));
+    let decision = Wake {
+        valid: true,
+        remaining: s.remaining,
+        phase: s.phase,
+        new_work,
+    }
+    .decide();
+    match decision {
+        WakeDecision::Stop => return Err(GAP.into()),
+        WakeDecision::Wait => {
+            if s.sent != 0 && now() - s.sent >= 600 {
+                return Err("Wake receipt overdue".into());
+            }
+            return Ok(None);
+        }
+        WakeDecision::Offer => {}
+    }
+    s.batch = batch.into();
+    s.notice = id()?;
+    s.token.clear();
+    s.covered.extend(
+        keys.iter()
+            .filter(|key| !s.covered.contains(key))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    s.sent = now();
+    if s.client {
+        s.phase = Phase::Offered
+    } else {
+        s.phase = Phase::Sent;
+        s.remaining -= 1;
+    }
+    s.save(e)?;
+    Ok(Some(format!("pefleet wake {} {}\n", s.run, s.notice)))
+}
+
+pub fn inspect(e: &Engine) -> Result<Value, String> {
+    let _lock = e.lock()?;
+    let s = current(e)?;
+    let live = s.live(e);
+    let valid = s.valid(e).unwrap_or(false);
+    let pending = delivery::load(&e.settings.home)?
+        .1
+        .pending
+        .map(|p| json!({"id":p.id,"count":p.events.len()}));
+    Ok(
+        json!({"run":s.run,"generation":s.generation,"live":live,"valid":valid,"phase":s.phase,
+        "pending":pending,"records":s.records,
+        "remaining":s.remaining,"expires":s.expires,"notice":s.notice,"batch":s.batch,"confirmed":s.confirmed,
+        "gap":(!live||!valid||s.phase==Phase::Uncertain).then_some(GAP)}),
+    )
+}
+
+pub fn revoke(e: &Engine, run: &str) -> Result<(), String> {
+    let _lock = e.lock()?;
+    let mut s = current(e)?;
+    if s.run != run {
+        return Err(GAP.into());
+    }
+    s.revoked = true;
+    s.save(e)
+}
+
+pub fn dispatch(
+    e: &Engine,
+    run: &str,
+    notice: &str,
+    action: &str,
+    turn: &str,
+) -> Result<(), String> {
+    let _lock = e.lock()?;
+    let mut s = current(e)?;
+    s.require_offer(e, run, notice)?;
+    if !s.client {
+        return Err(GAP.into());
+    }
+    match (s.phase, action) {
+        (Phase::Offered, "reserve") if s.remaining > 0 => {
+            s.phase = Phase::Reserved;
+            s.remaining -= 1;
+            s.sent = now();
+        }
+        (Phase::Reserved, "accepted") if !turn.is_empty() => {
+            s.phase = Phase::Accepted;
+            s.turn = digest(turn);
+        }
+        (Phase::Offered, "active") if !turn.is_empty() => {
+            s.phase = Phase::Accepted;
+            s.turn = digest(turn);
+        }
+        (Phase::Reserved | Phase::Accepted | Phase::Reading, "uncertain") => {
+            s.phase = Phase::Uncertain
+        }
+        _ => return Err(GAP.into()),
+    }
+    s.save(e)
+}
+
+pub fn collect(e: &Engine, run: &str, notice: &str, batch: &str) -> Result<Value, String> {
+    let _lock = e.lock()?;
+    let mut s = current(e)?;
+    let p = s.require_offer(e, run, notice)?;
+    if p.id != batch || !matches!(s.phase, Phase::Accepted | Phase::Sent | Phase::Reading) {
+        return Err(GAP.into());
+    }
+    s.token = id()?;
+    s.phase = Phase::Reading;
+    s.save(e)?;
+    Ok(json!({"batch":p.id,"events":p.events,"count":p.events.len(),"token":s.token}))
+}
+
+pub fn finish(
+    e: &Engine,
+    run: &str,
+    notice: &str,
+    token: &str,
+    outcomes: &[&str],
+) -> Result<&'static str, String> {
+    let _lock = e.lock()?;
+    let mut s = current(e)?;
+    let p = s.require_offer(e, run, notice)?;
+    if s.phase != Phase::Reading
+        || s.token.is_empty()
+        || s.token != token
+        || p.events.len() != outcomes.len()
+        || outcomes
+            .iter()
+            .any(|o| !matches!(*o, "pending" | "handled" | "obsolete"))
+    {
+        return Err(GAP.into());
+    }
+    s.records.insert(
+        p.id.clone(),
+        outcomes.iter().map(|o| o.to_string()).collect(),
+    );
+    s.save(e)?;
+    let result = delivery::ack_locked(e, &p.id, Some(&s.epoch))?;
+    s.confirmed = p.id;
+    s.phase = Phase::Quiet;
+    s.covered.clear();
+    s.token.clear();
+    s.save(e)?;
+    Ok(result)
+}

@@ -1566,3 +1566,131 @@ fn claude_history_needs_a_new_copy_of_the_same_nudge() {
         });
     }
 }
+
+fn bound_watch(s: &mut Scene, attempts: usize) -> (String, String) {
+    s.set("CLAUDE_CODE_SESSION_ID", "original");
+    s.run("monitor on");
+    let state = s.home().canonicalize().unwrap();
+    let binding: Value =
+        serde_json::from_str(&s.run(&format!("monitor binding '{}'", state.display()))).unwrap();
+    let epoch = binding["epoch"].as_str().unwrap();
+    (
+        format!(
+            "monitor watch --bound '{}' --if-on {epoch} --max-attempts {attempts} --minutes 5",
+            state.display()
+        ),
+        epoch.into(),
+    )
+}
+
+fn bound_line(s: &Scene, path: &std::path::Path, index: usize) -> String {
+    s.wait_until("bound notice", || read(path).lines().count() > index);
+    let line = read(path);
+    let ids = line
+        .lines()
+        .nth(index)
+        .unwrap()
+        .strip_prefix("pefleet wake ")
+        .unwrap();
+    assert_eq!(ids.len(), 65);
+    ids.into()
+}
+
+#[test]
+fn bound_native_monitor_collects_two_replies_and_revokes() {
+    play_on_one_terminal(|s| {
+        let (watch, _) = bound_watch(s, 2);
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        crate::inbox::answer_in_the_file(s);
+        let (mut listener, path) = s.in_background_to(&watch, "bound");
+        let mut last = String::new();
+        for index in 0..2 {
+            let ids = bound_line(s, &path, index);
+            let collect = format!("monitor collect {ids}");
+            s.set("CLAUDE_CODE_SESSION_ID", "other");
+            s.refused(&collect);
+            s.set("CLAUDE_CODE_SESSION_ID", "original");
+            let batch: Value = serde_json::from_str(&s.run(&collect)).unwrap();
+            assert_eq!(batch["events"][0]["event"], "answer");
+            assert!(!batch.to_string().contains("Why?"));
+            let id = batch["batch"].as_str().unwrap();
+            assert_ne!(last, id);
+            last = id.into();
+            let token = batch["token"].as_str().unwrap();
+            s.refused(&format!("monitor finish {ids} {token}"));
+            assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+            let taken = s.run("card --take release");
+            assert!(taken.contains(if index == 0 { "Why?" } else { "Which step?" }));
+            let finish = format!("monitor finish {ids} {token} handled");
+            assert_eq!(s.run(&finish).trim(), "Collected");
+            s.refused(&finish);
+            assert!(
+                s.run("monitor status")
+                    .contains(&format!("Last collected: {id}"))
+            );
+            if index == 0 {
+                let (file, mut card) = crate::inbox::the_card(s);
+                card["answers"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"answer":"text","text":"Which step?","at":now()+1,"via":"inbox"}));
+                write(&file, &card.to_string());
+            }
+        }
+        listener.ends();
+        assert_eq!(read(&path).lines().count(), 2);
+        s.run("monitor off");
+    });
+}
+
+#[test]
+fn bound_old_offer_exposes_new_work_and_survives_competing_renewals() {
+    play_on_one_terminal(|s| {
+        let (watch, epoch) = bound_watch(s, 4);
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        crate::inbox::answer_in_the_file(s);
+        let old = poll(s);
+        let (first, path) = s.in_background_to(&watch, "bound");
+        let ids = bound_line(s, &path, 0);
+        let run = ids.split_whitespace().next().unwrap();
+        write(
+            &s.home().join("pefleet.log"),
+            "2026-12-13 10:00:00 PARK z: why\n",
+        );
+        let newer = bound_line(s, &path, 1);
+        let seen: Value =
+            serde_json::from_str(&s.run(&format!("monitor collect {newer}"))).unwrap();
+        assert_eq!(seen["batch"], old["batch"]);
+        assert_eq!(seen["later"][0]["goal"], "z");
+        assert_eq!(seen["events"], old["events"]);
+        let resume = format!("monitor watch --continue {run} 1 --if-on {epoch}");
+        s.refused(&resume);
+        drop(first);
+        let (mut a, _) = s.in_background_to(&resume, "left");
+        let (mut b, _) = s.in_background_to(&resume, "right");
+        s.wait_until("one replacement", || a.is_running() != b.is_running());
+        s.wait_until("new generation", || {
+            s.run("monitor inspect").contains("\"generation\":2")
+        });
+        s.refused(&format!(
+            "monitor finish {newer} {} pending",
+            seen["token"].as_str().unwrap()
+        ));
+        let replay: Value =
+            serde_json::from_str(&s.run(&format!("monitor collect {newer}"))).unwrap();
+        s.run(&format!(
+            "monitor finish {newer} {} pending",
+            replay["token"].as_str().unwrap()
+        ));
+        s.wait_until("later offer", || {
+            s.run("monitor inspect").contains("\"remaining\":1")
+        });
+        s.run(&format!("monitor revoke {run}"));
+        a.ends();
+        b.ends();
+        assert_eq!(poll(s)["events"][0]["goal"], "z");
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+    });
+}

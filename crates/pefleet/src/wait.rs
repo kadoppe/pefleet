@@ -71,11 +71,12 @@ pub enum Mode {
     Json,
     Follow,
     Watch,
+    Bound(u128),
 }
 
 impl Mode {
     fn follows(self) -> bool {
-        matches!(self, Self::Follow | Self::Watch)
+        matches!(self, Self::Follow | Self::Watch | Self::Bound(_))
     }
 }
 
@@ -85,7 +86,26 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, mode: Mode) -> Result<(), 
     let home = &engine.settings.home;
     let _waiting =
         flock::reader(&home.join(WAITING), follow).map_err(|e| format!("cannot listen: {e}"))?;
+    listen(engine, limit, mode)
+}
+
+pub fn bound(engine: &Engine, args: &[&str]) -> Result<(), Failure> {
+    let _waiting = flock::reader(&engine.settings.home.join(WAITING), true)
+        .map_err(|e| format!("cannot listen: {e}"))?;
+    let (run, _guard) = monitor::wake::begin(engine, args)?;
+    if args.last() == Some(&"--client") {
+        writeln!(std::io::stdout(), "pefleet ready {run:032x}").map_err(|e| e.to_string())?;
+    }
+    listen(engine, None, Mode::Bound(run))
+}
+
+fn listen(engine: &Engine, limit: Option<Duration>, mode: Mode) -> Result<(), Failure> {
+    let home = &engine.settings.home;
+    let follow = mode.follows();
     loop {
+        if let Mode::Bound(run) = mode {
+            monitor::wake::check(engine, run)?;
+        }
         let (known, delivery) = delivery::load(home)?;
         if delivery.pending.is_some() && !follow {
             return Err("Uncollected batch. Check monitor status and recover with wait --follow --json --timeout-min 0".to_string().into());
@@ -139,7 +159,13 @@ fn scan(
     let cards = Cards::of(engine.settings.given.as_ref()).ok();
     let place = Place::of(&engine.settings).ok();
     let answers = |position: &mut Position| match (&cards, &place) {
-        (Some(cards), Some(place)) => position.answers(engine, cards, place, author.as_deref()),
+        (Some(cards), Some(place)) => position.answers(
+            engine,
+            cards,
+            place,
+            author.as_deref(),
+            matches!(mode, Mode::Bound(_)),
+        ),
         _ => Vec::new(),
     };
     if is_first {
@@ -170,7 +196,7 @@ fn scan(
         // If this process is stopped before anything happens, the next one goes on from here.
         position.version = Some(OURS.into());
         if follow {
-            subscription::checkpoint(engine, &position, &mut delivery)?;
+            subscription::checkpoint(engine, &position, &mut delivery, mode)?;
             committed = position.clone();
             scanned = delivery.scan;
         } else {
@@ -184,6 +210,9 @@ fn scan(
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         if follow {
+            if let Mode::Bound(run) = mode {
+                monitor::wake::check(engine, run)?;
+            }
             if monitor::read(home)? == State::Off {
                 return Ok(());
             }
@@ -241,7 +270,7 @@ fn scan(
             let text = nothing_new(&queue, config, daemon, now(), &deferred, &operator);
             let timeout = Event::new("timeout", None, now(), text);
             if follow {
-                subscription::checkpoint(engine, &position, &mut delivery)?;
+                subscription::checkpoint(engine, &position, &mut delivery, mode)?;
                 return Ok(subscription::timeout(engine, &timeout)?);
             }
             events.push(timeout);
@@ -273,7 +302,7 @@ fn scan(
         if follow
             && (changed || scanned.is_none_or(|at| !(at..at.saturating_add(15)).contains(&now())))
         {
-            subscription::checkpoint(engine, &position, &mut delivery)?;
+            subscription::checkpoint(engine, &position, &mut delivery, mode)?;
             committed = position.clone();
             scanned = delivery.scan;
         }
@@ -282,6 +311,65 @@ fn scan(
 }
 
 /// An answer can be long, so the event says how to read it.
+/// Look beyond an immutable offer without advancing either position.
+fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
+    let mut cursor = p.next.clone();
+    let entries = entries(&cursor.lines(&engine.settings.log)?);
+    let (mut news, _) = cursor.news(&entries, None);
+    let queue = engine.store.read()?;
+    queue.check_usable()?;
+    let mut keys = Vec::new();
+    if !news.is_empty() {
+        keys.push(monitor::wake::digest(format!(
+            "{} {}",
+            cursor.before, cursor.last
+        )));
+    }
+    let mut unresolved = vec![];
+    let cards = Cards::of(engine.settings.given.as_ref())?;
+    let place = Place::of(&engine.settings)?;
+    let me = engine.asker();
+    for card in cards
+        .all()
+        .into_iter()
+        .filter(|c| place.has(c) && cards::unresolved(c, Some(&queue)))
+    {
+        unresolved.push(json!({"name":card.name,"goal":card.goal,"answers":card.answers.len(),"taken":card.waiting_answer().is_none()}));
+    }
+    news.extend(cursor.answers(engine, &cards, &place, me.as_deref(), true));
+    keys.extend(
+        cursor
+            .answers
+            .keys()
+            .filter(|k| !p.next.answers.contains_key(*k))
+            .map(monitor::wake::digest),
+    );
+    if cursor.planned != p.next.planned {
+        keys.push(monitor::wake::digest(json!(cursor.planned).to_string()));
+    }
+    let before = news.len();
+    cursor.conditions(engine, &queue, &mut news, false);
+    if news.len() > before {
+        keys.push(monitor::wake::digest(json!(cursor.conditions).to_string()));
+    }
+    Ok((
+        json!({"later":news.iter().map(Event::json).collect::<Vec<_>>(),"unresolved":unresolved}),
+        keys,
+    ))
+}
+
+pub fn collect(engine: &Engine, run: &str, notice: &str) -> Result<Value, String> {
+    let p = delivery::load(&engine.settings.home)?
+        .1
+        .pending
+        .ok_or("No pending offer")?;
+    let (preview, _) = preview(engine, &p)?;
+    let mut result = monitor::wake::collect(engine, run, notice, &p.id)?;
+    result["later"] = preview["later"].clone();
+    result["unresolved"] = preview["unresolved"].clone();
+    Ok(result)
+}
+
 fn with_answer(engine: &Engine, mut event: Event) -> Event {
     if let ("reply", Some(goal)) = (event.event, &event.goal) {
         let read = engine.settings.command(&format!("ask {goal}"));
@@ -618,6 +706,7 @@ impl Position {
         cards: &Cards,
         place: &Place,
         me: Option<&str>,
+        bound: bool,
     ) -> Vec<Event> {
         let now = now();
         let mut open = cards.all();
@@ -655,12 +744,26 @@ impl Position {
             let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some())
                 || (card.worker.is_some() && card.worker == card.goal);
             let before = |key: &String| self.answers.get(key).copied();
+            // Keep ordinary cursor keys for older readers. During a bound
+            // subscription a correction in the same second still counts,
+            // but elapsed time alone must not buy another turn.
+            let revision = format!("{key} revision {} {}", card.asked_at, card.answers.len());
             let is_due = match before(if is_mine { &own_key } else { &key }) {
+                Some(_) if bound => {
+                    before(&revision).is_none()
+                        && self
+                            .answers
+                            .keys()
+                            .any(|k| k.starts_with(&format!("{key} revision ")))
+                }
                 Some(before) => passed(before, TELL_AGAIN),
                 None => is_mine || is_left || passed(answer.at, FOR_AUTHOR),
             };
             if is_due {
                 events.extend(answered(engine, card));
+            }
+            if bound && (is_due || before(&revision).is_some()) {
+                told.insert(revision, now);
             }
             for (key, is_told) in [(key, is_due), (own_key, is_due && is_mine)] {
                 if let Some(at) = is_told.then_some(now).or(before(&key)) {

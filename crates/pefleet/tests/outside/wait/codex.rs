@@ -234,14 +234,9 @@ fn reply_in_gap_waits_for_idle_and_checks_correction_and_changed_work() {
         host.hear("stopped");
         assert_eq!(s.step("search"), "2/3 look");
         // A person sends the work back while the old offer is still pending.
-        let mut again = Host::start(s, "manual");
-        again.hear("idle");
-        let stale = again.hear("wake");
+        let stale = poll(s);
         s.run("reject search 'Again'");
-        again.say("answer");
-        again.hear("moved");
-        again.hear("stopped");
-        assert_eq!(poll(s)["batch"], stale);
+        assert_eq!(poll(s), stale);
     });
 }
 
@@ -250,28 +245,30 @@ fn lost_attachment_and_opt_out_leave_the_offer_for_the_owner() {
     play_on_one_terminal(|s| {
         gate(s);
         crate::inbox::answer_in_the_file(s);
-        let failed = Host::start(s, "ambiguous");
-        failed.hear("idle");
-        let offered = failed.hear("uncertain");
-        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
         let mut host = Host::start(s, "manual");
         host.hear("idle");
         let batch = host.hear("wake");
-        assert_eq!(batch, offered);
         host.say("disconnect");
         host.hear("stopped");
+        let offered = poll(s);
+        assert_eq!(offered["batch"], batch);
+        ack(s, &offered);
+        correct(s, "Which step?");
         let mut second = Host::start(s, "manual");
         second.hear("idle");
-        assert_eq!(second.hear("wake"), batch);
+        let batch = second.hear("wake");
         s.run("monitor off");
         second.say("off");
         second.hear("stopped");
         assert!(s.run("monitor status").contains("Untaken card replies: 1"));
-        assert_eq!(poll(s)["batch"], batch);
+        let offered = poll(s);
+        assert_eq!(offered["batch"], batch);
         s.run("monitor on");
+        ack(s, &offered);
+        correct(s, "Why?");
         let mut reader = Host::start(s, "manual");
         reader.hear("idle");
-        assert_eq!(reader.hear("wake"), batch);
+        let batch = reader.hear("wake");
         reader.say("answer");
         assert_eq!(reader.hear("chat"), format!("{OWNER} search waits at look"));
         reader.say("disconnect");
@@ -280,11 +277,9 @@ fn lost_attachment_and_opt_out_leave_the_offer_for_the_owner() {
             s.run("monitor status")
                 .contains("Unresolved operator replies: 1")
         );
-        let replay = Host::start(s, "auto");
-        replay.hear("idle");
-        assert_eq!(replay.hear("wake"), batch);
-        assert_eq!(replay.hear("confirmed"), batch);
-        replay.hear("stopped");
+        // Foreground reconciliation after a lost finish must not buy another turn.
+        assert_eq!(poll(s)["batch"], batch);
+        assert!(s.home().join(format!("codex-hint-{batch}")).exists());
     });
 }
 
@@ -910,5 +905,54 @@ fn continuing_hints_require_explicit_decimal_limits_and_separate_consent() {
                 .unwrap();
             assert_eq!(result.status.code(), Some(2), "{options}");
         }
+    });
+}
+
+#[test]
+fn bound_client_defers_for_input_then_handles_early_start_and_stale_idle() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::inbox::answer_in_the_file(s);
+        {
+            let active = Host::start(s, "active");
+            let id = active.hear("active");
+            assert!(
+                s.run("monitor status")
+                    .contains(&format!("Last collected: {id}"))
+            );
+            assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+        }
+        s.run("monitor off");
+        s.run("monitor on");
+        correct(s, "Why?");
+        let mut host = Host::start(s, "bound");
+        host.hear("pending-input");
+        host.say("clear");
+        let first = host.hear("wake");
+        assert_eq!(host.hear("chat"), format!("{OWNER} search waits at look"));
+        assert_eq!(host.hear("confirmed"), first);
+        correct(s, "Which step?");
+        let second = host.hear("wake");
+        assert_ne!(first, second);
+        assert_eq!(host.hear("chat"), format!("{OWNER} look is step 2"));
+        assert_eq!(host.hear("confirmed"), second);
+        host.hear("stopped");
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("Last collected: {second}"))
+        );
+    });
+}
+
+#[test]
+fn bound_client_never_retries_an_ambiguous_start_on_reconnect() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::inbox::answer_in_the_file(s);
+        let host = Host::start(s, "lost");
+        let batch = host.hear("uncertain");
+        host.hear("blocked");
+        assert_eq!(poll(s)["batch"], batch);
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
     });
 }

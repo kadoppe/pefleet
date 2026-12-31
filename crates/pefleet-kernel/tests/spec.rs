@@ -1515,3 +1515,14 @@ fn issue_proposals() {
         );
     }
 }
+
+#[test]
+fn bound_wake_data() {
+    use pefleet_kernel::monitor::{Wake, WakeDecision};
+    let text = std::fs::read_to_string(format!("{SPEC}/wake.json")).unwrap();
+    let cases: Vec<(Wake, WakeDecision)> = serde_json::from_str(&text).unwrap();
+    assert!(!cases.is_empty());
+    for (wake, expected) in cases {
+        assert_eq!(wake.decide(), expected, "{wake:?}");
+    }
+}

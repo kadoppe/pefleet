@@ -172,6 +172,18 @@ Usage: pefleet <command> [arguments]
   monitor status --json STATE
                            check local access and report queue evidence for the original host
   monitor watch            wake the host with one short line per batch until monitoring stops
+  monitor watch --bound STATE --if-on EPOCH --max-attempts N --minutes M [--client]
+                           start one authorized watch in the original local conversation
+  monitor watch --continue RUN GENERATION --if-on EPOCH
+                           replace a lost listener within the same grant
+  monitor inspect          show this operator's run, limits and collection evidence
+  monitor collect RUN NOTICE
+                           read the offer, later work and a token for this read
+  monitor finish RUN NOTICE TOKEN OUTCOME...
+                           confirm with one pending, handled or obsolete per event
+  monitor revoke RUN       stop this run and leave pending work alone
+  monitor dispatch RUN NOTICE ACTION [TURN]
+                           record a client reservation or turn state
   monitor pending ID       read the matching pending batch as JSON without confirming it
   monitor binding STATE    verify the canonical queue directory and show its monitoring epoch while on
   monitor ack ID [--if-on EPOCH]

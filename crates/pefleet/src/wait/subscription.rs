@@ -11,12 +11,16 @@ pub(super) fn checkpoint(
     engine: &Engine,
     position: &Position,
     d: &mut Delivery,
+    mode: Mode,
 ) -> Result<(), String> {
     let reader = d
         .pending
         .as_ref()
         .map(|_| delivery::Reader::observe(&engine.settings.home));
     let _lock = engine.lock()?;
+    if let Mode::Bound(run) = mode {
+        monitor::wake::check(engine, run)?;
+    }
     if monitor::read(&engine.settings.home)? == State::Off {
         return Err("monitoring stopped".into());
     }
@@ -45,7 +49,7 @@ pub(super) fn offer(
         next,
         events: events.iter().map(Event::json).collect(),
     });
-    checkpoint(engine, committed, &mut d)?;
+    checkpoint(engine, committed, &mut d, mode)?;
     send(
         engine,
         d.pending.as_ref().expect("just offered"),
@@ -62,6 +66,26 @@ pub(super) fn send(
 ) -> Result<(), String> {
     // A host may truncate a long notification. Keep queue text out of
     // the wakeup and let the operator fetch the complete offer separately.
+    if let Mode::Bound(run) = mode {
+        loop {
+            connected(engine)?;
+            let (_, keys) = super::preview(engine, offer)?;
+            if let Some(line) = monitor::wake::offer(engine, run, &offer.id, &keys)? {
+                monitor::wake::check(engine, run)?;
+                write_line(engine, &line, true, Some(&offer.id))?;
+            }
+            let d = delivery::load(&engine.settings.home)?.1;
+            if d.pending.is_none() {
+                if d.collected.is_some_and(|r| r.id == offer.id)
+                    && monitor::wake::inspect(engine)?["confirmed"] == offer.id
+                {
+                    return Ok(());
+                }
+                return Err("Receipt outside the bound conversation".into());
+            }
+            sleep(PAUSE);
+        }
+    }
     let line = if mode == Mode::Watch {
         format!("pefleet batch {}\n", offer.id)
     } else {

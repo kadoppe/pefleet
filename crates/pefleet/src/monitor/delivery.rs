@@ -264,6 +264,14 @@ pub(crate) fn save_checked(
 
 pub fn ack(engine: &Engine, id: &str, binding: Option<&str>) -> Result<&'static str, String> {
     let _lock = engine.lock()?;
+    ack_locked(engine, id, binding)
+}
+
+pub(super) fn ack_locked(
+    engine: &Engine,
+    id: &str,
+    binding: Option<&str>,
+) -> Result<&'static str, String> {
     if binding.is_some() && super::epoch(&engine.settings.home)?.as_deref() != binding {
         return Err("Monitoring binding changed".into());
     }

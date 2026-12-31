@@ -162,3 +162,52 @@ pub fn observe(
 pub fn fresh(queue: &Queue, at: Time, now: Time) -> bool {
     at <= now && queue.sleeps().awake(at, now) <= 45
 }
+
+/// A client can serialize input before sending. A native source can only
+/// report that it emitted a line. Neither fact is a receipt.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Quiet,
+    Offered,
+    Reserved,
+    Accepted,
+    Sent,
+    Reading,
+    Uncertain,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Wake {
+    pub valid: bool,
+    pub remaining: u32,
+    pub phase: Phase,
+    pub new_work: bool,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WakeDecision {
+    Stop,
+    Offer,
+    Wait,
+}
+
+impl Wake {
+    pub fn decide(&self) -> WakeDecision {
+        use WakeDecision::*;
+        if !self.valid
+            || self.phase == Phase::Uncertain
+            || (self.remaining == 0 && self.phase == Phase::Quiet)
+        {
+            Stop
+        } else if self.remaining > 0
+            && self.new_work
+            && matches!(self.phase, Phase::Quiet | Phase::Sent)
+        {
+            Offer
+        } else {
+            Wait
+        }
+    }
+}

@@ -58,6 +58,8 @@ This is what keeps it free of input and output:
 
 [`spec/`](../spec/README.md) has the rules as data, without any Rust.
 
+The kernel's monitor module decides whether new work can trigger another notice. The orchestrator in `monitor/wake.rs` binds grant, owner, reservation and receipt under the queue lock. The command in `wait.rs` previews later work on a copy of the cursor. Only the owning host knows whether a conversation received a tool result. The shipped operate skill and its client adapter handle that evidence.
+
 ## The orchestrator
 
 | Module | Subject |

@@ -23,6 +23,8 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
 
 ## Changing the skills
 
+The shared operate skill describes bounded collection through native Monitor or the owning client. Keep the latter's callback contract in sync with `operate/scripts/codex_wake.py`, `tests/fake-codex-host` and the operating guide. Never install an automatic watcher on skill installation.
+
 - Use only what the latest release of pefleet has, because people get the skills from `main` and pefleet from a release. For anything newer, write "if `pefleet help` lists it", or for a setting, "if it is among the settings in the documentation of their version".
 - Whatever an agent should use needs its name in a skill, with when to use it. A test, `crates/pefleet/tests/parts/skills.rs`, finds each command, option, event of `wait` and setting that no skill names. If agents need not know it, put it into the list there, with the reason. The events belong into "Wait without polling" in `operate`.
 - `operate` has to stay short. After Claude Code has compacted a conversation, only the first 5,000 tokens of a skill are left, and an agent that looks after a queue works for hours. A test in `skills.rs` fails if its `SKILL.md` has more than 14,000 bytes. So this is what goes where:

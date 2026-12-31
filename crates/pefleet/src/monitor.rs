@@ -2,6 +2,7 @@
 //! The record is independent of the position from which wait reads the log.
 
 pub mod delivery;
+pub mod wake;
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -236,8 +237,17 @@ fn replace(
         let _ = fs::remove_file(&temp);
         return Err(why);
     }
+    let durable = name == wake::FILE;
     written
+        .and_then(|()| if durable { file.sync_all() } else { Ok(()) })
         .and_then(|()| fs::rename(&temp, path.as_path()))
+        .and_then(|()| {
+            if durable {
+                fs::File::open(home)?.sync_all()
+            } else {
+                Ok(())
+            }
+        })
         .map_err(|error| {
             let _ = fs::remove_file(&temp);
             failed(error)
