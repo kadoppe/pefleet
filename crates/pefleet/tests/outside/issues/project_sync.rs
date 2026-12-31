@@ -690,3 +690,60 @@ fn project_done_reconciles_a_lost_close_and_respects_reopening() {
         assert_eq!(read(&s.home().join("calls")).matches("mutation").count(), 1);
     });
 }
+
+#[test]
+fn user_outcome_examples_keep_missing_receipts_visible_after_landing() {
+    // Exercise the contributor examples as scripted worker reports. Only the
+    // owner chooses the scope. The command does not interpret the prose.
+    let guide = read(&crate::common::root().join("CONTRIBUTING.md"));
+    for (case, evidence) in [
+        ("No host check", "stand-in passed"),
+        ("Readiness lost", "no matching receipt"),
+    ] {
+        let report = guide
+            .lines()
+            .find(|line| line.starts_with(&format!("- **{case}.**")))
+            .expect("missing worked example");
+        assert!(
+            report.contains(evidence) && report.contains("pending"),
+            "{report}"
+        );
+        play_on_one_terminal(|s| {
+            setup(s, false, false);
+            s.steps(
+                &json!([{"name":"impl","prompt_file":"impl.md"},{"name":"review","type":"gate"}]),
+            );
+            add(s, "fix", "--steps-file steps.json");
+            s.behave("fix", "commit:fix");
+            s.run("tick");
+            assert!(s.last_request("fix").contains("observable result"));
+            let notes = s.goal_dir("fix").join("notes.md");
+            write(&notes, report);
+            s.run("tick");
+            let card = json!({
+                "title":"Land this change only?", "about":report, "progress":"Implemented",
+                "purpose":"Keep collecting in the original conversation",
+                "decide":"Approve this slice only.", "recommend":"Yes, for this slice.",
+                "obstacle":"Missing receipt", "reason":"Local checks passed",
+                "waits":"Host access", "unsure":"The operator must check the next delivery."
+            });
+            write(&s.dir().join("card.json"), &card.to_string());
+            s.run(&format!(
+                "card --goal fix --commit {} card.json",
+                s.tip("pefleet/fix").trim()
+            ));
+            let inbox = s.run("inbox --here");
+            assert!(
+                inbox.contains(evidence) && inbox.contains("pending"),
+                "{inbox}"
+            );
+            s.run("approve fix");
+            s.git("merge -q pefleet/fix");
+            s.run("tick");
+            s.run("tick");
+            assert!(s.has_left("fix"));
+            assert!(read(&notes).contains(report));
+            assert!(s.run("issues --project-sync").contains("Building"));
+        });
+    }
+}

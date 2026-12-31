@@ -1,3 +1,5 @@
+Read the brief and available `{{state}}/notes.md`. In the final report, review card and any proposal to skip a PR, compare the requested result with observations in the target environment. Cite the revision and distinguish branch, landing, local checks, simulations and CI from target checks (passed, failed or pending). Say when local proof suffices. A waiver leaves skipped checks unverified. Give the next action, owner and blocker for gaps. Append the evidence to the notes and include only safe details in any PR description.
+
 If the ground rules offer `--no-pr` and the goal needs no pull request of its own, follow those instructions first. After submitting that proposal, declare completion and stop here.
 
 Open draft pull requests. If the ground rules name the pull request of this goal, open none: push its branch, and follow them.

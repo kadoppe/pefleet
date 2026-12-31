@@ -41,7 +41,7 @@ On return use `pefleet recap --since TIME [--until TIME]` if listed in `pefleet 
 | [release.md](release.md) | Preparing a release after selected goals land |
 | [gate.md](gate.md) | Before inspecting, discussing or acting on a gate, judging a design or requesting another review |
 | [parked.md](parked.md) | Before handling a parked goal, including local logins and `ready` |
-| [cards.md](cards.md) | Before decisions, on replies, follow-ups, takeover or compaction |
+| [cards.md](cards.md) | Before decisions, completion reports and issue review, on replies, follow-ups, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |

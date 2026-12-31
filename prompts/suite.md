@@ -1,5 +1,7 @@
 Run all tests on the finished work.
 
+Read the brief and `{{state}}/notes.md` if present. In the final report and review card, compare each requested result with what was observed in the target environment. Cite the revision and evidence in about and more. Separate implementation, local tests, stand-ins and CI from target checks (passed, failed or pending). Say when local evidence suffices. Missing, stale or contradicted proof cannot establish success. Give the next check, owner and blocker in unsure and preserve them in the notes. Limit decide to the supported scope. Approval cannot verify a result. Keep the suite record about required checks only.
+
 1. Find the required checks in the repository's instructions for contributors and agents, CI workflows and build files. Include required builds, linters and formatters. Commit all changes.
 2. Clear `{{state}}/tested` before starting the full run. Capture the clean goal branch's commit with `git rev-parse HEAD`. Run every applicable check. Save each output to a file and read it there instead of repeating a run to see more.
 3. Look at all failures first. Fix them, repeat what failed, commit and start again at 2. Never skip or weaken a test. If a required check is blocked or a failure is outside this goal, report it in `{{state}}/suite.md` and ask for a human decision.

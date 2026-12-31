@@ -1,5 +1,9 @@
 Implement the goal.
 
+Before coding, identify the observable result for the original user in the target environment, including repeat use if requested. Use the brief when there is no design. Decide which observation would distinguish success from failure. Use a local check when it settles the request. Check existing evidence first. Never assume permission for a live trial or expense.
+
+In review, challenge any claim based only on a substitute for that observation. In the final report and any review card, separate the commit and landing status, local tests, stand-ins and CI from target checks (passed, failed or pending). Give the expected and actual result, revision, environment and safe evidence. Missing or stale proof leaves a required check pending. Limit approval to the demonstrated scope. Append this comparison and any next step, owner and blocker to `{{state}}/notes.md` for later steps.
+
 1. If `{{state}}/design.md` exists, follow it. If you have to deviate, update it and say why.
 2. If `{{state}}/segments.json` exists, the work was divided into branches before, and has come back to you. Work on `{{branch}}` only, and leave that file and the other branches in it as they are. The step `split` brings your commits there. First look at `git diff {{branch}} <last branch> --`: if the last branch has fixes that `{{branch}}` lacks, merge it into `{{branch}}`.
 3. Add tests. While you work, run the tests that your change can affect, not everything.

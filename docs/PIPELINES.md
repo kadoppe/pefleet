@@ -158,6 +158,8 @@ Before parking for a [local login](OPERATING.md#checking-a-local-login-page), th
 
 For the final review of a linked issue, the worker's request asks for evidence by requirement, earlier slices and child results, any remaining work and the next check. A replacement card should give the same comparison. Keep the evidence in the goal notes before cleanup. The worker can recommend a scope. Only the owner can [confirm the whole issue](ISSUES.md#what-counts-as-finished).
 
+Even on a quick pipeline, name the result the person expects and where. In the report and card, separate changes on a branch, landing, simulated checks and what actually happened there. Give the revision and evidence for each result. If a required observation failed or is pending, preserve who can check next, how and what blocks them. A local observation can settle a local request. If you replace shipped prompts, carry these instructions into your own.
+
 If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the [ground rules](#what-a-worker-reads), so your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
 
 Before a [gate for questions](GATES.md#gates-for-questions), the worker writes a card only if it asks you something. Otherwise it says that nothing is open.

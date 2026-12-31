@@ -957,3 +957,35 @@ fn filing_and_starting_work_are_separate_decisions_across_a_handoff() {
     let setup = read(&root().join("claude-plugin/skills/setup/SKILL.md"));
     assert!(setup.contains("only to the change named in that question"));
 }
+
+#[test]
+fn user_outcome_survives_handoff_and_limits_issue_review() {
+    let skills = root().join("claude-plugin/skills");
+    for (file, checks) in [
+        (
+            "add-goals/SKILL.md",
+            ["observable result", "target environment", "local check"],
+        ),
+        (
+            "add-goals/planned.md",
+            ["target evidence", "investigate", "covered"],
+        ),
+        (
+            "operate/SKILL.md",
+            ["completion reports", "cards.md", "takeover"],
+        ),
+        (
+            "operate/cards.md",
+            ["target environment", "notes.md", "blocker"],
+        ),
+        (
+            "operate/gate.md",
+            ["required observation", "pending", "--whole-issue"],
+        ),
+    ] {
+        let text = read(&skills.join(file));
+        for check in checks {
+            assert!(text.contains(check), "{file} lacks {check}");
+        }
+    }
+}

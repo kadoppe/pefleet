@@ -552,3 +552,38 @@ fn testing_duties_at_land_do_not_include_other_goals_notes() {
         assert!(!separate.contains("<!--"));
     });
 }
+
+#[test]
+fn user_outcome_reaches_review_even_without_a_design_or_manual_trial() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        for pipeline in ["quick-trunk", "full-trunk", "quick-pr", "full-pr"] {
+            let preview =
+                |step: &str| s.run(&format!("preview --pipeline {pipeline} --step {step}"));
+            if pipeline.starts_with("full") {
+                for step in ["requirements", "design", "verify"] {
+                    has(&preview(step), "target environment");
+                }
+            }
+            has(&preview("impl"), "observable result");
+            let review = match pipeline {
+                "full-pr" => "verify",
+                "quick-pr" => "pr",
+                _ => "suite",
+            };
+            let request = preview(review);
+            for clause in ["review card", "target environment", "pending", "notes.md"] {
+                has(&request, clause);
+            }
+            if pipeline.ends_with("pr") {
+                let pr = preview("pr");
+                has(
+                    pr.split("If the ground rules offer").next().unwrap(),
+                    "pending",
+                );
+            } else {
+                has(&preview("land"), "ready to land");
+            }
+        }
+    });
+}

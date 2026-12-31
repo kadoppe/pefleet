@@ -149,6 +149,20 @@ A sandbox does not replace the terminal. To start workers, name a stand-in from 
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
 
+### What the user can observe
+
+Start with the person, action and expected result in the intended environment. Agree on what would disprove it, including a later failure if continued operation matters. At review and after landing, report what changed where, what local tests, stand-ins and CI exercised, and what someone observed on the target. Give the revision, time or relevant window and a safe reference. Preserve failed and pending checks with a next step, owner and blocker in the goal notes. Approval cannot supply an observation.
+
+For #212 and #251 the original idle conversation had to collect events from its own queue without a person returning. Use these examples to review the evidence.
+
+- **No host check.** The stand-in passed. Real delivery is pending. A listener was present, but the scheduled check could not reach the queue. The operator needs access to the original host to check the next eligible delivery.
+- **Readiness lost.** One genuine receipt proved one delivery. The next reservation for a stale event had no matching receipt. Continued delivery is pending. The operator should return to the original conversation and reconcile outstanding work before relying on another wake.
+- **Positive check.** In a simulation, match the idle conversation, host, queue and batch to its receipt, then observe another distinct delivery after rearming. Report only the interval exercised. The same observations on the intended host would support that limited claim there. Receipt alone cannot show reading or action.
+
+Use existing observations first. A different thread, changed binding, timeout or inaccessible state cannot verify delivery. Record a missed required deadline as a failure. Preserve pending events. Respect opt-out. Never acknowledge events as probes or inject input. Get separate consent before any paid trial. If the request ends at a local change, inspecting the result at the requested revision can settle it without a live trial.
+
+### Review checklist
+
 When you review the change, look for these:
 
 - a person or a second process that acts on the same goal at the same moment

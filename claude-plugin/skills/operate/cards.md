@@ -10,6 +10,14 @@ If inbox warns about collection, follow [the recovery instructions](events.md) i
 
 ## Before asking
 
+### Completion reports
+
+For done, kept, takeover, replacement cards and issue review, read the original brief and retained goal `notes.md`. Verify landing on the requested target independently. Compare each requested result with observations in the target environment. In the report and card give the revision, when, expected and actual behavior and safe sources. Separate landing and release from local checks, stand-ins, CI and user verification. A local check may settle the request. Otherwise report passed only within the observed scope, failed for a demonstrated violation and pending for missing or stale proof. Keep earlier successes but withdraw a current claim after conflicting evidence.
+
+Before handing off, preserve each gap in private operator notes keyed by goal, issue if any and target. Record the blocker, owner, next safe action, when to retry and what would confirm success. Check that the record survived and revisit it on takeover. Disclose missing records. Reuse open follow-ups. Only ask for a decision when needed. Get separate permission for a live probe or expense. Leave unresolved issues open even after cleanup or a move to Done. Do not attest complete coverage for closure or release. If evidence arrives after review, follow the manual reconciliation in ISSUES.md. Never infer permission to publish.
+
+### Asking for a decision
+
 If `pefleet help` lists `--login-page`, a running worker can use it with `pefleet card` on a park request for a safe [local login](parked.md). Check the current page status in inbox before asking. Never infer readiness from a URL in the text.
 
 If help lists `add --from-card`, leave private mention cards and answers to the listener. A person reads them in interactive inbox. To diagnose gaps suggest `extensions/slack/mentions status` in the owner's trusted installation. Check scan times and retry deadlines. Even a complete scan can miss nearby messages and replies. Never collect the private drafts or forward Slack content.

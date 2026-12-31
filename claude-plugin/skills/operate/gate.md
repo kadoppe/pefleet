@@ -34,6 +34,8 @@ If `github/conflicts` or `follow/github` warns about a stale base or a larger di
 
 ## Scope at the final review
 
+On the first or a replacement card and before acting on a reply, compare the original request and current evidence as in [completion reports](cards.md#completion-reports). If any required observation failed or is pending, never recommend or use `--whole-issue`. Limit the proposal to what was demonstrated. If the person requested whole approval, explain the gap and ask before changing scope. A yes cannot prove a result or authorize a separate live trial.
+
 State scope in the existing final review question, including when checking or replacing a worker card. Name the linked issue. Match each requirement to earlier slices, actual child links, reviewed changes and tests. Lead with the recommended scope and name remaining work or missing evidence and the next check. Preserve references before cleanup. A child can finish independently. Never infer parent completion from counts. Do not request a second approval or schedule a parent just to move its card.
 
 Both routes to `L` approve local landing alone. The mirror target stays Building. Explain the explicit whole-issue alternative before approval. If that approval fails, check what changed and report it. Never silently fall back to a slice or replay the decision.

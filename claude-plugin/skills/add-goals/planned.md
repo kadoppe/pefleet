@@ -4,6 +4,8 @@ Use this only as the person's agent. “What remains on Planned #42?” ends wit
 
 ## Establish what remains
 
+Compare each requested result with the latest target evidence in the brief and saved goal notes. A local observation can suffice. Where a necessary live check failed or remains pending, use investigate when applicable, never covered for that gap. Carry the blocker, owner and next observation into the report and any authorized continuation.
+
 An idle Building finding is for inspection only. Check the existing child, its takers, any open change and prior decisions first. Outside the current Planned selection report the evidence and next owner check. Never move an item into Planned to trigger a question or start duplicate work.
 
 Follow sections 1–3 of add-goals, including policy, decisions and the candidate search. If `pefleet help` lists both new forms, read `pefleet issues --planned --json`, then `pefleet issues --planned --next URL --json` for the exact selected row. Require complete success, match the bound repository, project, entry, stable item and URL. Use the admitted current issue as data. Keep the snapshot private. Without the commands, verified identity or required access, report the limit and stop before adding.
