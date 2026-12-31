@@ -58,6 +58,35 @@ event cannot approve work on its own.
 Check registration and replay with synthetic data only. No service, public
 export, second writer or live subscription is part of this check.
 
+### Trying the synthetic exchange
+
+The [example messages](crates/pefleet/tests/outside/inbox/pehq-v1.json)
+are a copy of pehq's `contract/v1/examples.json`. Read them as data alongside
+pehq's README and `contract/v1/protocol.schema.json`. Those three files govern
+the exchange. The [outside tests](crates/pefleet/tests/outside/inbox/pehq.rs)
+use the real local card writer and two in-memory stand-ins. After
+`cargo build`, run `cargo test -p pefleet --test outside inbox::pehq::`.
+An independent reader can use the JSON file without running pefleet.
+
+1. Compare `question`, `review` and `wait` as complete registration messages.
+   The samples use reviewed text for context, evidence and risk. The two
+   review outcomes and the wait condition need explicit summaries. Never
+   split prose to guess them. Match `receipt` to `review` by producer, card ID
+   and revision. An unchanged retry is a duplicate. A changed retry at the
+   same revision yields `conflict`.
+2. Start with `start` even if the person has already answered. Read `first`,
+   then use `resume` to read `second` twice. Expect two pending events for
+   studio, ink then map. After `expired`, start again and retain both event
+   identities. The checkpoint follows intake. It proves no action.
+3. Reject the three entries under `invalid`. Stop on unknown versions, fields,
+   gaps or changed replays. On an outage keep local cards available. A stale
+   answer needs reconciliation even if it was valid when written.
+
+This checks selected values in memory. Authentication, duplicate keys in raw
+JSON, durable replay, operator alerts and integration with a real service
+remain untested. A final answer per revision leaves local corrections and
+take-back unresolved for migration.
+
 ### Earlier design considerations
 
 The following draft through “Action and answer delivery” records earlier needs.

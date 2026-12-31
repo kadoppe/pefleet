@@ -1,0 +1,90 @@
+{
+  "review": {
+    "v": 1, "type": "register", "producer": "studio",
+    "card": {
+      "id": "proof", "revision": 1,
+      "title": "Accept the blue cover for the sample booklet?",
+      "context": "The next internal proof needs one cover color.",
+      "evidence": ["The blue sample passed the contrast check."],
+      "risk": "Print color may differ from the preview.",
+      "intent": {
+        "kind": "review", "response": "decision",
+        "approve": "Use blue for one internal proof only.",
+        "decline": "Keep the gray cover for this proof.",
+        "recommendation": "Choose blue for the tested contrast."
+      }
+    }
+  },
+  "question": {
+    "v": 1, "type": "register", "producer": "studio",
+    "card": {
+      "id": "label", "revision": 1,
+      "title": "What caption should appear below the sample map?",
+      "context": "The draft has room for one short line.",
+      "evidence": ["The preview fits 24 letters."],
+      "risk": "Long captions wrap.",
+      "intent": {
+        "kind": "question", "response": "text",
+        "effect": "The editor will use the reply in the draft.",
+        "recommendation": "Use North Trail to match the legend."
+      }
+    }
+  },
+  "wait": {
+    "v": 1, "type": "register", "producer": "studio",
+    "card": {
+      "id": "paper", "revision": 1,
+      "title": "Printing awaits sample paper",
+      "context": "The proof requires matte stock.",
+      "evidence": ["The stock count is zero."],
+      "risk": "The proof may miss this print run.",
+      "intent": {"kind": "wait", "response": "none", "condition": "Matte stock count exceeds zero."}
+    }
+  },
+  "receipt": {
+    "v": 1, "type": "registered", "producer": "studio",
+    "cardId": "proof", "revision": 1, "status": "accepted"
+  },
+  "start": {"v": 1, "type": "subscribe", "producer": "studio", "after": null},
+  "first": {
+    "v": 1, "type": "batch", "producer": "studio", "next": "page_a",
+    "events": [
+      {
+        "v": 1, "type": "answered", "producer": "studio", "eventId": "ink",
+        "sequence": 1, "cardId": "proof", "revision": 1, "answer": {"decision": "approve"}
+      }
+    ]
+  },
+  "resume": {"v": 1, "type": "subscribe", "producer": "studio", "after": "page_a"},
+  "second": {
+    "v": 1, "type": "batch", "producer": "studio", "next": "page_b",
+    "events": [
+      {
+        "v": 1, "type": "answered", "producer": "studio", "eventId": "map",
+        "sequence": 2, "cardId": "label", "revision": 1, "answer": {"text": "North Trail"}
+      }
+    ]
+  },
+  "expired": {"v": 1, "type": "error", "code": "cursor_expired", "detail": "Replay from the beginning."},
+  "conflict": {"v": 1, "type": "error", "code": "revision_conflict", "detail": "Current revision is 1."},
+  "invalid": {
+    "missingEvidence": {
+      "v": 1, "type": "register", "producer": "studio",
+      "card": {
+        "id": "paper", "revision": 1, "title": "Printing paused",
+        "context": "Paper needed.", "risk": "Delay.",
+        "intent": {"kind": "wait", "response": "none", "condition": "Stock arrives."}
+      }
+    },
+    "badCursor": {"v": 1, "type": "subscribe", "producer": "studio", "after": -1},
+    "badAnswer": {
+      "v": 1, "type": "batch", "producer": "studio", "next": "page_a",
+      "events": [
+        {
+          "v": 1, "type": "answered", "producer": "studio", "eventId": "ink",
+          "sequence": 1, "cardId": "proof", "revision": 1, "answer": {"decision": "maybe"}
+        }
+      ]
+    }
+  }
+}
