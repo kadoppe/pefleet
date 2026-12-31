@@ -4,6 +4,13 @@
 set -euo pipefail
 
 # What is on a branch of people would be lost
+if [ $# -eq 3 ] && [ "$1" = release/next ] && [ "$2" = --delete ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; then
+  cd "$(dirname "$0")/.."
+  # An older rerun must not remove a newer candidate.
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push \
+    --force-with-lease="refs/heads/$1:$3" "https://github.com/${GITHUB_REPOSITORY:?}.git" ":refs/heads/$1"
+  exit 0
+fi
 [ $# -ge 1 ] && [ $# -le 2 ] && [[ "$1" =~ ^release/[a-z]+$ ]] && [[ "${2-0}" =~ ^[0-9a-f]+$ ]] \
   || { echo "usage: packaging/branch.sh <branch that begins with release/> [commit]" >&2; exit 2; }
 branch="$1" commit="${2:-}"

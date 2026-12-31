@@ -434,6 +434,7 @@ impl Scene {
         command.arg(self.terminal).args(options);
         command
             .env("PEFLEET_UNDER_TEST", under_test())
+            .env("REAL_RUN_FAST", "1")
             .env("HERDR_ENV", "1")
             .env("HOME", &*self.stage.dir);
         command
@@ -500,7 +501,20 @@ impl Scene {
             false => ("-D_GNU_SOURCE", "LD_PRELOAD"),
         };
         let options = [kind, "-shared", "-fPIC"];
-        self.compile(&root().join("tests/fake-clock.c"), &library, &options);
+        // Same source and flags for the whole test binary. The clocks and the
+        // loaded file still belong to just this scene.
+        static CLOCK: std::sync::OnceLock<(Vec<u8>, fs::Permissions)> = std::sync::OnceLock::new();
+        let (bytes, mode) = CLOCK.get_or_init(|| {
+            self.compile(&root().join("tests/fake-clock.c"), &library, &options);
+            (
+                fs::read(&library).unwrap(),
+                fs::metadata(&library).unwrap().permissions(),
+            )
+        });
+        if !library.exists() {
+            fs::write(&library, bytes).unwrap();
+            fs::set_permissions(&library, mode.clone()).unwrap();
+        }
         self.set(variable, library.to_str().unwrap());
     }
 

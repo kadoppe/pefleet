@@ -25,7 +25,9 @@ set -euo pipefail
 g() { git -C "$STUB/github" "$@"; }
 fails() { echo "{\"message\": \"$2\"}"; echo "gh: $2 (HTTP $1)" >&2; exit 1; }
 method=GET filter=. fields="" path=""
-if [ "$1" = release ]; then
+if [ "$1" = simulate-push ]; then
+  call="LEASE main"
+elif [ "$1" = release ]; then
   call="$*"
 else
   path="${2#repos/ada/tool/}"; shift 2
@@ -59,7 +61,7 @@ esac
 # The token of a workflow may not do it if the workflows of the commit are not those of main
 may_release() { [ "$(g rev-parse "$1:.github/workflows")" = "$(g rev-parse main:.github/workflows)" ] || fails 403 "Resource not accessible by integration"; }
 next_runs() {
-  jq '.[0]' "$STUB/runs.json"
+  jq --arg base "$BASE" '.[0] | map({head_sha:$base, head_branch:"main", repository:{full_name:"ada/tool"}, head_repository:{full_name:"ada/tool"}} + .)' "$STUB/runs.json"
   jq 'if length > 1 then .[1:] else . end' "$STUB/runs.json" > "$STUB/new.json"; mv "$STUB/new.json" "$STUB/runs.json"
 }
 change() { jq "$@" "$STUB/releases.json" > "$STUB/new.json" && mv "$STUB/new.json" "$STUB/releases.json"; }
@@ -80,8 +82,10 @@ case "$call" in
     esac
     answer="{\"status\": \"$status\"}" ;;
   "GET actions/workflows/ci.yml/runs?head_sha="*)
-    answer=$(next_runs | jq '{workflow_runs: .}') ;;
+    answer=$(next_runs | jq '{total_count:length,workflow_runs: .}') ;;
   "GET actions/workflows/daily.yml/runs?"*) answer=$(jq '{workflow_runs: .}' "$STUB/daily.json") ;;
+  "GET actions/runs/"*"/jobs?filter=latest&per_page=100")
+    answer=$(cat "$STUB/latest.json") ;;
   "GET actions/runs/"*"/attempts/"*"/jobs?per_page=100")
     attempt="${path#*/attempts/}"
     answer=$(jq --arg n "${attempt%%/*}" '.[$n] | {total_count: length, jobs: .}' "$STUB/jobs.json") ;;
@@ -91,15 +95,15 @@ case "$call" in
     answer=$(jq --argjson id "${job%%/*}" '[.[][] | select(.id == $id)][0].annotations' "$STUB/jobs.json") ;;
   "POST actions/"*) answer="" ;;
   "POST git/refs "*) answer="{}"; g update-ref "$(field ref)" "$(field sha)" "" || fails 422 "Reference already exists" ;;
+  "LEASE main")
+    shift
+    PATH="${PATH#*:}" git "$@" || exit 1
+    answer="" ;;
   "PATCH git/refs/"*)
     answer="{}"; ref="refs/${path#git/refs/}"
     [ "$(field force)" = true ] || g merge-base --is-ancestor "$ref" "$(field sha)" || fails 422 "Update is not a fast forward"
     g update-ref "$ref" "$(field sha)" ;;
   "DELETE git/refs/"*) answer=""; g update-ref -d "refs/${path#git/refs/}" ;;
-  "POST merges "*)
-    answer="{}"; base=$(field base) head=$(field head)
-    tree=$(g merge-tree --write-tree "$base" "$head") || fails 409 "Merge conflict"
-    g update-ref "refs/heads/$base" "$(g commit-tree -p "$base" -p "$head" -m "${fields##*commit_message=}" "$tree")" ;;
   "GET graphql")
     input() { jq -r ".variables.input$1" "$STUB/request.json"; }
     ref="refs/heads/$(input .branch.branchName)"; base=$(input .expectedHeadOid)
@@ -126,14 +130,20 @@ case "$call" in
     notes=$(cat "$2"); shift 2
     ls "$@" > /dev/null
     files=$(for file in "$@"; do echo "${file##*/}"; done | jq -R . | jq -s .)
-    change --arg tag "$tag" --arg target "$target" --arg notes "$notes" --argjson files "$files" \
-      '. + [{id: (map(.id) | max + 1), tag_name: $tag, draft: true, published_at: null, $target, $notes, $files}]' ;;
-  "release edit "*" --repo ada/tool --draft=false --latest")
-    answer=""
-    may_release "$(jq -r --arg tag "$3" '.[] | select(.tag_name == $tag) | .target' "$STUB/releases.json")"
-    change --arg tag "$3" 'map(if .tag_name == $tag then .draft = false | .published_at = (now | todate) else . end)'
-    target=$(jq -r --arg tag "$3" '.[] | select(.tag_name == $tag) | .target' "$STUB/releases.json")
-    g rev-parse -q --verify "refs/tags/$3" > /dev/null || g update-ref "refs/tags/$3" "$target" ;;
+    assets=$(for file in "$@"; do
+      sum=$(shasum -a 256 "$file")
+      jq -n --arg name "${file##*/}" --arg digest "sha256:${sum%% *}" '{$name,$digest,state:"uploaded"}'
+    done | jq -s .)
+    change --arg tag "$tag" --arg target "$target" --arg notes "$notes" --argjson files "$files" --argjson assets "$assets" \
+      '. + [{id: (map(.id) | max + 1), tag_name: $tag, draft: true, published_at: null, target_commitish:$target, $assets, $target, $notes, $files}]' ;;
+  "PATCH releases/"*" draft=false make_latest=true")
+    answer="{}"
+    id=${path#releases/}
+    tag=$(jq -r --argjson id "$id" '.[]|select(.id==$id)|.tag_name' "$STUB/releases.json")
+    target=$(jq -r --argjson id "$id" '.[]|select(.id==$id)|.target' "$STUB/releases.json")
+    may_release "$target"
+    change --argjson id "$id" 'map(if .id == $id then .draft = false | .published_at = (now | todate) else . end)'
+    g rev-parse -q --verify "refs/tags/$tag" > /dev/null || g update-ref "refs/tags/$tag" "$target" ;;
   *) echo "fake gh: $call" >&2; exit 2 ;;
 esac
 [ "$how" != lose ] || { echo "error connecting to github.invalid" >&2; exit 1; }
@@ -192,12 +202,38 @@ impl Scene {
         run_git(&dir, &["clone", "-q", "--bare", "mine", "github"]);
         fs::create_dir(dir.join("bin")).unwrap();
         common::script(&dir.join("bin/gh"), GH);
+        run_git(
+            &mine,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", dir.join("github").display()),
+                "https://github.com/ada/tool.git",
+            ],
+        );
+        common::script(
+            &dir.join("bin/git"),
+            r#"#!/bin/bash
+case " $* " in
+  *" push "*) exec gh simulate-push "$@" ;;
+esac
+PATH="${PATH#*:}" exec git "$@"
+"#,
+        );
         let scene = Scene { dir, base };
         scene.json("releases", json!([release(1, "v0.1.0", 72)]));
         scene.json("statuses", json!([]));
-        scene.json("runs", json!([[]]));
+        scene.json("runs", json!([[green(1)]]));
         scene.json("jobs", json!({}));
         scene.json("daily", json!([]));
+        let names = [
+            "Rust (macos-latest)",
+            "Rust (ubuntu-latest)",
+            "Outside, release build (macos-latest)",
+            "Outside, release build (ubuntu-latest)",
+            "Update from newest",
+            "Update from v0.10.0",
+        ];
+        scene.json("latest",json!({"total_count":6,"jobs":names.map(|name|json!({"name":name,"head_sha":scene.base,"run_id":5,"status":"completed","conclusion":"success"}))}));
         scene
     }
 
@@ -225,7 +261,11 @@ impl Scene {
             .env("HOME", &*self.dir)
             .env("TMPDIR", &*self.dir)
             .env("STUB", &*self.dir)
+            .env("BASE", &self.base)
+            .env("CI_RUN", "5")
+            .env("CI_ATTEMPT", "1")
             .env("GH_HOST", "github.invalid")
+            .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GH_TOKEN", "none")
             .env("GITHUB_REPOSITORY", "ada/tool")
             .env("GITHUB_ACTIONS", "true")
@@ -536,7 +576,7 @@ fn job(id: u32, conclusion: &str, steps: usize, says: &[(&str, &str)]) -> Value 
         .map(|(level, message)| json!({"annotation_level": level, "message": message}))
         .collect();
     json!({"id": id, "name": format!("Job {id} (macos, x)"), "conclusion": conclusion,
-        "steps": vec![json!({}); steps], "annotations": annotations})
+        "steps": vec![json!({"name":"Test the workspace","conclusion":conclusion}); steps], "annotations": annotations})
 }
 
 const BUSY: (&str, &str) = (
@@ -558,7 +598,6 @@ fn failed(id: u32) -> Value {
 }
 
 const REPEAT_JOBS: &str = "POST actions/runs/5/rerun-failed-jobs";
-const REPEAT_ALL: &str = "POST actions/runs/5/rerun";
 
 #[test]
 fn ci_is_started_if_it_has_not_run_and_repeated_once_after_a_failure() {
@@ -596,14 +635,14 @@ fn ci_is_started_if_it_has_not_run_and_repeated_once_after_a_failure() {
         (
             json!([[red(1)], [red(1)], [red(1)], [runs(2)], [green(2)]]),
             json!({"1": bad()}),
-            &[REPEAT_ALL],
+            &[REPEAT_JOBS],
             true,
             "look whether a test is flaky",
         ),
         (
-            json!([[red(1)], [red(1)], [runs(2)], [red(2)]]),
+            json!([[red(1)], [red(1)], [red(1)], [runs(2)], [red(2)]]),
             json!({"1": bad(), "2": bad()}),
-            &[REPEAT_ALL],
+            &[REPEAT_JOBS],
             false,
             "CI is not green, also after a repetition (failure): https://run/5",
         ),
@@ -617,16 +656,16 @@ fn ci_is_started_if_it_has_not_run_and_repeated_once_after_a_failure() {
         ),
         // A missing machine does not use up the repetition after a failure, and the other way round
         (
-            json!([[red(1)], [red(1)], [red(1)], [red(2)], [green(3)]]),
+            json!([[red(1)], [red(1)], [red(1)], [red(2)], [red(2)], [green(3)]]),
             json!({"1": none(), "2": bad()}),
-            &[REPEAT_JOBS, REPEAT_ALL],
+            &[REPEAT_JOBS, REPEAT_JOBS],
             true,
             "",
         ),
         (
-            json!([[red(1)], [red(1)], [red(2)], [red(2)], [red(3)]]),
+            json!([[red(1)], [red(1)], [red(1)], [red(2)], [red(2)], [red(3)]]),
             json!({"1": bad(), "2": none(), "3": bad()}),
-            &[REPEAT_ALL, REPEAT_JOBS],
+            &[REPEAT_JOBS, REPEAT_JOBS],
             false,
             "also after a repetition",
         ),
@@ -653,38 +692,78 @@ fn ci_is_started_if_it_has_not_run_and_repeated_once_after_a_failure() {
     }
 }
 
-/// `REPEAT_LIMIT=0` is how it was before: any reason is one to repeat the whole run, once.
 #[test]
-fn without_repetitions_for_machines_ci_is_still_repeated_once() {
+fn only_a_confirmed_failure_gets_a_retry_even_when_machine_retries_are_off() {
     let here = Scene::new("");
-    here.json("jobs", json!({"1": [waited(3)], "2": [waited(3)]}));
-    here.json("runs", json!([[red(1)], [red(1)], [red(2)]]));
-    let off = [("REPEAT_LIMIT", "0")];
-    let said = here.run("wait-for-ci.sh", &[&here.base], &off);
-    here.stops(&said, "CI is not green, also after a repetition");
-    assert_eq!(here.changes(), [REPEAT_ALL]);
+    for jobs in [
+        json!([waited(1)]),
+        json!([failed(1), waited(2)]),
+        json!([{"name":"checkout","conclusion":"failure","steps":[{"name":"Checkout","conclusion":"failure"}]}]),
+        json!([{"name":"unknown","conclusion":"failure","steps":[{}]}]),
+        json!([]),
+        json!([job(1, "cancelled", 1, &[])]),
+    ] {
+        here.json("jobs", json!({"1": jobs}));
+        here.json("runs", json!([[red(1)]]));
+        let said = here.run("wait-for-ci.sh", &[&here.base], &[("REPEAT_LIMIT", "0")]);
+        assert_ne!(said.code, 0);
+        assert!(here.changes().is_empty());
+    }
+    here.json("jobs", json!({"1":[failed(1)]}));
+    here.json("runs", json!([[red(1)], [red(1)], [red(1)], [green(2)]]));
+    here.trouble(&["POST actions\tlose"]);
+    let said = here.run("wait-for-ci.sh", &[&here.base], &[("REPEAT_LIMIT", "0")]);
+    assert_eq!(said.code, 0, "{}", said.err);
+    assert_eq!(here.changes(), [REPEAT_JOBS]);
 }
 
-/// So a question that is new does not cost a release that the old repetition would have saved.
 #[test]
-fn ci_is_also_repeated_once_if_github_does_not_say_why_it_failed() {
+fn a_final_check_rejects_other_commits_attempts_and_incomplete_results() {
     let here = Scene::new("");
-    here.json("jobs", json!({"1": [waited(3)], "2": [waited(3)]}));
-    let refused = ["GET check-runs\trefuse"; 30];
-    let mut answers = vec![json!([red(1)]); 11];
-    answers.push(json!([red(2)]));
-    here.json("runs", json!(answers));
-    here.trouble(&refused);
-    let said = here.run("wait-for-ci.sh", &[&here.base], &[]);
-    here.stops(&said, "CI is not green, also after a repetition");
-    assert_eq!(here.changes(), [REPEAT_ALL]);
+    let check = || here.run("wait-for-ci.sh", &[&here.base, "5", "1"], &[]);
+    here.json("runs", json!([[green(1)]]));
+    assert_eq!(check().code, 0);
+    for bad in [
+        json!({"event":"pull_request"}),
+        json!({"path":"other"}),
+        json!({"head_sha":NO_COMMIT}),
+        json!({"head_repository":{"full_name":"fork/tool"}}),
+        json!({"head_branch":"other"}),
+        json!({"id":6}),
+        json!({"run_attempt":2}),
+        json!({"conclusion":"cancelled"}),
+        json!({"status":"queued"}),
+    ] {
+        let mut run = green(1);
+        run.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        here.json("runs", json!([[run]]));
+        assert_ne!(check().code, 0, "{bad}");
+        assert!(here.changes().is_empty());
+    }
+    here.json("runs", json!([[green(1)]]));
+    let mut latest: Value = serde_json::from_str(&read(&here.dir.join("latest.json"))).unwrap();
+    latest["jobs"][0]["conclusion"] = "skipped".into();
+    here.json("latest", latest);
+    assert_ne!(check().code, 0);
+    assert!(here.changes().is_empty());
+}
 
-    here.json("runs", json!([[red(1)], [red(1)], [green(2)]]));
-    here.trouble(&refused);
-    let off = [("REPEAT_LIMIT", "0")];
-    let said = here.run("wait-for-ci.sh", &[&here.base], &off);
-    assert_eq!(said.code, 0, "{}", said.err);
-    assert_eq!(here.changes(), [REPEAT_ALL]);
+#[test]
+fn cancelled_ci_and_missing_annotations_never_trigger_a_blind_retry() {
+    let here = Scene::new("");
+    for run in [ci(5, 1, "completed", Some("cancelled")), red(1)] {
+        here.json("jobs", json!({"1": [waited(3)]}));
+        here.json("runs", json!([[run]]));
+        here.trouble(&["GET check-runs\trefuse"; 30]);
+        assert_ne!(
+            here.run("wait-for-ci.sh", &[&here.base], &[("CI_WAIT", "2")])
+                .code,
+            0
+        );
+        assert!(here.changes().is_empty());
+    }
 }
 
 #[test]
@@ -1034,14 +1113,7 @@ fn a_version_lands_and_is_published() {
         .iter()
         .map(|step| step.split(' ').take(2).collect::<Vec<_>>().join(" "))
         .collect();
-    assert_eq!(
-        steps,
-        [
-            "release create",
-            "PATCH git/refs/heads/main",
-            "release edit"
-        ]
-    );
+    assert_eq!(steps, ["release create", "LEASE main", "PATCH releases/2"]);
 
     // Once more changes nothing
     let said = here.land(&commit);
@@ -1050,7 +1122,7 @@ fn a_version_lands_and_is_published() {
 }
 
 #[test]
-fn what_has_come_to_main_meanwhile_is_merged() {
+fn a_changed_main_refuses_even_a_clean_merge() {
     for at_the_last_moment in [false, true] {
         let here = Scene::new(ADDED);
         let commit = here.prepared();
@@ -1058,16 +1130,15 @@ fn what_has_come_to_main_meanwhile_is_merged() {
         if at_the_last_moment {
             // main moves between the question and the landing
             here.github(&["update-ref", "refs/heads/main", &here.base]);
-            here.trouble(&[&format!("PATCH git\tg update-ref refs/heads/main {theirs}")]);
+            here.trouble(&[&format!(
+                "LEASE main\tg update-ref refs/heads/main {theirs}"
+            )]);
         }
         let said = here.land(&commit);
-        assert_eq!(said.code, 0, "{}", said.err);
-        here.is_out(&commit);
-        let parents = here.github(&["log", "-1", "--format=%P %s", "main"]);
-        assert_eq!(
-            parents,
-            format!("{theirs} {commit} Merge the release of 0.2.0")
-        );
+        here.stops(&said, "main has changed");
+        assert_eq!(here.github(&["rev-parse", "main"]), theirs);
+        assert_eq!(here.github(&["tag"]), "");
+        assert_eq!(here.releases().len(), 1);
     }
 }
 
@@ -1076,10 +1147,7 @@ fn a_conflict_leaves_main_as_it_was_and_no_draft() {
     let here = Scene::new(ADDED);
     let commit = here.prepared();
     let theirs = here.push("Cargo.toml", "something else");
-    here.stops(
-        &here.land(&commit),
-        "has a conflict with the release of 0.2.0",
-    );
+    here.stops(&here.land(&commit), "main has changed");
     assert_eq!(here.github(&["rev-parse", "main"]), theirs);
     assert_eq!(here.releases().len(), 1);
     assert_eq!(here.github(&["tag"]), "");
@@ -1111,14 +1179,14 @@ fn other_workflows_in_main_end_the_release_before_it_lands() {
 fn a_complete_draft_is_kept() {
     let here = Scene::new(ADDED);
     let commit = here.prepared();
-    here.trouble(&["release edit\trefuse"; 3]);
+    here.trouble(&["PATCH releases/2\trefuse"; 3]);
     here.stops(
         &here.land(&commit),
         "gh release edit v0.2.0 --draft=false --latest",
     );
     here.push_merged(&commit);
     let draft = here.releases().pop();
-    here.stops(&here.land(&commit), "it is not published");
+    here.stops(&here.land(&commit), "main has advanced");
     assert_eq!(here.releases().pop(), draft);
 }
 
@@ -1126,7 +1194,7 @@ fn a_complete_draft_is_kept() {
 fn a_release_that_a_person_has_published_still_gets_into_main() {
     let here = Scene::new(ADDED);
     let commit = here.prepared();
-    here.trouble(&["PATCH git\trefuse"; 3]);
+    here.trouble(&["LEASE main\trefuse"; 3]);
     here.stops(&here.land(&commit), "could not be brought into main");
     let mut releases = here.releases();
     releases[1]["draft"] = false.into();
@@ -1139,7 +1207,7 @@ fn a_release_that_a_person_has_published_still_gets_into_main() {
     let theirs = here.push_over("Cargo.toml", "something else");
     here.stops(
         &here.land(&commit),
-        "v0.2.0 is published, but it has a conflict with main",
+        "v0.2.0 is published, but main has changed",
     );
     assert_eq!(here.github(&["rev-parse", "main"]), theirs);
 }
@@ -1156,7 +1224,7 @@ fn a_hold_that_was_set_during_the_build_stops_the_landing_but_not_the_publishing
         "RELEASE_HOLD is set: wait",
     );
     assert!(here.changes().is_empty());
-    here.trouble(&["release edit\trefuse"; 3]);
+    here.trouble(&["PATCH releases/2\trefuse"; 3]);
     here.stops(&here.land(&commit), "it is not published");
     assert_eq!(here.run("land.sh", &words, &hold).code, 0);
     here.is_out(&commit);
@@ -1194,25 +1262,25 @@ fn a_landing_that_was_interrupted_is_finished_by_the_next_run() {
             "The draft of v0.2.0 could not be made",
         ),
         (&["GET compare\trefuse"], "GitHub has not answered"),
-        (&["PATCH git\trefuse"], ""),
-        (&["PATCH git\trefuse"; 3], "could not be brought into main"),
-        (&["PATCH git\tlose"], ""),
+        (&["LEASE main\trefuse"], ""),
+        (&["LEASE main\trefuse"; 3], "could not be brought into main"),
+        (&["LEASE main\tlose"], ""),
         (
-            &["PATCH git\tlose", "GET compare\trefuse"],
+            &["LEASE main\tlose", "GET compare\trefuse"],
             "GitHub has not answered",
         ),
-        (&["release edit\trefuse"], ""),
-        (&["release edit\tlose"], ""),
+        (&["PATCH releases/2\trefuse"], ""),
+        (&["PATCH releases/2\tlose"], ""),
         (
-            &["release edit\trefuse"; 3],
+            &["PATCH releases/2\trefuse"; 3],
             "main has the version 0.2.0, but it is not published",
         ),
         (
-            &["release edit\tlose", "GET releases\trefuse"],
+            &["PATCH releases/2\tlose", "GET releases\trefuse"],
             "maybe it is not published yet",
         ),
         (
-            &["release edit\tlose", "GET git\trefuse"],
+            &["PATCH releases/2\tlose", "GET git\trefuse"],
             "GitHub has not answered",
         ),
     ] {
@@ -1235,14 +1303,11 @@ fn a_landing_that_was_interrupted_is_finished_by_the_next_run() {
 }
 
 #[test]
-fn a_merge_whose_answer_was_lost_is_not_made_twice() {
+fn only_a_direct_child_of_the_checked_base_can_land() {
     let here = Scene::new(ADDED);
-    let commit = here.prepared();
-    let theirs = here.push("new.txt", "new");
-    here.trouble(&["POST merges\tlose"]);
-    assert_eq!(here.land(&commit).code, 0);
-    assert_eq!(here.github(&["rev-parse", "main^1"]), theirs);
-    here.is_out(&commit);
+    let _candidate = here.prepared();
+    here.stops(&here.land(&here.base), "parent");
+    assert!(here.changes().is_empty());
 }
 
 /// An earlier run is repeated after a later one has released the same version, or somebody has set the tag.
@@ -1455,4 +1520,103 @@ fn missing_machines_is_about_the_workflows_that_are_there() {
     for text in [text, workflow("daily.yml")] {
         assert!(text.contains("REPEAT_LIMIT: ${{ vars.REPEAT_LIMIT }}"));
     }
+}
+
+#[test]
+fn rehearsal_and_publication_both_need_the_two_verifications() {
+    let daily = workflow("daily.yml");
+    assert!(daily.contains("  base_ci:"));
+    for name in ["rehearsed", "land"] {
+        let block = daily.split_once(&format!("\n  {name}:\n")).unwrap().1;
+        let block = block.split("\n\n").next().unwrap();
+        assert!(block.contains("needs: [decide, base_ci, prepare, build]"));
+        assert!(!block.contains("always()"));
+        assert!(block.contains("verify-release.sh") || block.contains("*verify-release"));
+    }
+    assert!(
+        !daily
+            .split("  prepare:")
+            .nth(1)
+            .unwrap()
+            .split("  build:")
+            .next()
+            .unwrap()
+            .contains("base_ci")
+    );
+    assert_eq!(daily.matches("packaging/land.sh").count(), 1);
+    assert!(
+        !daily
+            .split("  rehearsed:")
+            .last()
+            .unwrap()
+            .contains("land.sh")
+    );
+    assert!(workflow("release.yml").contains("inputs.commit }}-"));
+    assert!(daily.contains("if: inputs.rehearse"));
+    assert!(daily.contains("if: ${{ !inputs.rehearse }}"));
+    assert!(daily.contains("commit: ${{ needs.prepare.outputs.commit }}"));
+    assert!(daily.contains("pattern: ${{ needs.prepare.outputs.commit }}-*"));
+    assert!(daily.contains("      - *check-ci"));
+    assert!(daily.contains("      - *verify-release"));
+    assert_eq!(
+        daily
+            .matches("packaging/branch.sh release/next --delete")
+            .count(),
+        2
+    );
+
+    // Replay the rehearsal with a competing owner of release/next.
+    let here = Scene::new(ADDED);
+    assert_eq!(here.decide(&[]).code, 0);
+    let candidate = here.prepared();
+    here.json("runs", json!([[green(1)]]));
+    assert_eq!(
+        here.run("wait-for-ci.sh", &[&here.base, "5", "1"], &[])
+            .code,
+        0
+    );
+    let cleanup = || here.run("branch.sh", &["release/next", "--delete", &candidate], &[]);
+    here.github(&["update-ref", "refs/heads/release/next", &here.base]);
+    assert_ne!(cleanup().code, 0);
+    assert_eq!(here.github(&["rev-parse", "release/next"]), here.base);
+    here.github(&["update-ref", "refs/heads/release/next", &candidate]);
+    let said = cleanup();
+    assert_eq!(said.code, 0, "{}", said.err);
+    assert_eq!(here.github(&["branch", "--list", "release/next"]), "");
+    assert_eq!(here.github(&["rev-parse", "main"]), here.base);
+    assert_eq!(here.releases().len(), 1);
+    assert_eq!(here.github(&["tag"]), "");
+}
+
+#[test]
+fn an_interrupted_upload_or_a_changed_draft_never_publishes() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.trouble(&["PATCH releases/2\trefuse"; 3]);
+    assert_ne!(here.land(&commit).code, 0);
+    let original = here.releases();
+    for field in ["assets", "target_commitish"] {
+        let mut releases = original.clone();
+        releases[1][field] = if field == "assets" {
+            json!([])
+        } else {
+            json!(here.base)
+        };
+        here.json("releases", json!(releases));
+        assert_ne!(here.land(&commit).code, 0, "{field}");
+        assert!(here.changes().is_empty());
+        assert_eq!(here.github(&["tag"]), "");
+    }
+}
+
+#[test]
+fn an_attempt_started_during_upload_blocks_landing() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.json("runs", json!([[green(1)]]));
+    here.json("newer", json!([[runs(2)]]));
+    here.trouble(&["release create\tcp \"$STUB/newer.json\" \"$STUB/runs.json\""]);
+    assert_ne!(here.land(&commit).code, 0);
+    assert_eq!(here.github(&["rev-parse", "main"]), here.base);
+    assert_eq!(here.github(&["tag"]), "");
 }

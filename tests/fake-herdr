@@ -64,7 +64,11 @@
 set -u
 STUB="${STUB:?STUB is not set}"
 # A test may have created some of them
-for d in agents out cwd behavior panes pane screen open kind coming-up rollout; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
+missing=()
+for dir in agents out cwd behavior panes pane screen open kind coming-up rollout; do
+  [ -d "$STUB/$dir" ] || missing+=("$STUB/$dir")
+done
+if [ "${#missing[@]}" -gt 0 ]; then mkdir -p "${missing[@]}" || exit 1; fi
 call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
 [ ! -f "$STUB/unreachable" ] || err server_unavailable

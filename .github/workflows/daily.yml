@@ -46,9 +46,8 @@ jobs:
   decide:
     name: Is it time?
     runs-on: ubuntu-latest
-    timeout-minutes: 350   # wait-for-ci.sh waits up to 90 minutes for each attempt. A job and its token live for 6 hours
+    timeout-minutes: 10
     permissions:
-      actions: write   # to start CI and to repeat it
       contents: read
       statuses: read
     outputs:
@@ -57,6 +56,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Only main may start a daily release
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -70,14 +71,36 @@ jobs:
           RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
         run: |
           base=$(git rev-parse HEAD)
+          # A queued run can use a newer base, but must run its workflows.
+          test "$(git rev-parse "$GITHUB_SHA:.github/workflows")" = "$(git rev-parse "$base:.github/workflows")"
           code=0
           version=$(packaging/decide.sh "$base") || code=$?
           [ "$code" -eq 0 ] || [ "$code" -eq 10 ] || exit "$code"
+          if [ "$code" = 10 ]; then version=; else [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; fi
           printf 'base=%s\nversion=%s\n' "$base" "$version" | tee -a "$GITHUB_OUTPUT"
+
+  base_ci:
+    name: CI on the base
+    needs: decide
+    if: needs.decide.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
+      attempt: ${{ steps.ci.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.base }}
+          persist-credentials: false
       - name: Wait until CI is green
-        if: steps.decide.outputs.version != ''
+        id: ci
         env:
-          BASE: ${{ steps.decide.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.decide.outputs.base }}
           REPEAT_LIMIT: ${{ vars.REPEAT_LIMIT }}
         run: packaging/wait-for-ci.sh "$BASE"
 
@@ -132,13 +155,16 @@ jobs:
   land:
     name: Land and publish
     if: ${{ !inputs.rehearse }}
-    needs: [decide, prepare, build]
+    needs: [decide, base_ci, prepare, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ needs.decide.outputs.base }}
+      VERSION: ${{ needs.decide.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
     steps:
       - &checkout-base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,32 +174,46 @@ jobs:
       - &get-files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: dist
-          merge-multiple: true
-      - &check-files
-        run: sha256sum --check SHA256SUMS
-        working-directory: dist
+          path: artifacts
+          pattern: ${{ needs.prepare.outputs.commit }}-*
+      - &verify-release
+        run: packaging/verify-release.sh "$VERSION" "$COMMIT"
+      - &check-ci
+        run: packaging/wait-for-ci.sh "$BASE" "$RUN" "$ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ needs.base_ci.outputs.run }}
+          ATTEMPT: ${{ needs.base_ci.outputs.attempt }}
       - run: packaging/land.sh "$VERSION" "$COMMIT" dist
         env:
-          VERSION: ${{ needs.decide.outputs.version }}
-          COMMIT: ${{ needs.prepare.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ needs.base_ci.outputs.run }}
+          CI_ATTEMPT: ${{ needs.base_ci.outputs.attempt }}
           RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}   # somebody may have set it during the build
-      - run: packaging/branch.sh release/next
+      - run: packaging/branch.sh release/next --delete "$COMMIT"
+        env:
+          GH_TOKEN: ${{ github.token }}
         continue-on-error: true   # the version is out, and the next release begins this branch anew
 
   # Shows that the files arrive here, and leaves nothing behind
   rehearsed:
     name: End the rehearsal
     if: inputs.rehearse
-    needs: [decide, prepare, build]
+    needs: [decide, base_ci, prepare, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ needs.decide.outputs.base }}
+      VERSION: ${{ needs.decide.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
     steps:
       - *checkout-base
       - *get-files
-      - *check-files
-      - run: packaging/branch.sh release/next
+      - *verify-release
+      - *check-ci
+      - run: packaging/branch.sh release/next --delete "$COMMIT"
+        env:
+          GH_TOKEN: ${{ github.token }}

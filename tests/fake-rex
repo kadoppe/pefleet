@@ -14,9 +14,13 @@
 #   no-tab-rename    if this file exists, window rename fails
 set -u
 STUB="${STUB:?STUB is not set}"
-HERDR="$(dirname "$0")/fake-herdr"
-mkdir -p "$STUB/blocks" "$STUB/labels" "$STUB/typed" "$STUB/panes" "$STUB/agents"
-echo "$*" | head -1 >> "$STUB/rex-calls.log"
+HERDR="${0%/*}/fake-herdr"
+missing=()
+for dir in blocks labels typed panes agents; do
+  [ -d "$STUB/$dir" ] || missing+=("$STUB/$dir")
+done
+if [ "${#missing[@]}" -gt 0 ]; then mkdir -p "${missing[@]}" || exit 1; fi
+call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/rex-calls.log"
 fail() { echo "rex: $1" >&2; exit 1; }
 [ ! -f "$STUB/unreachable" ] || fail "the server does not answer"
 
@@ -34,7 +38,7 @@ while [ "$i" -lt "${#all[@]}" ]; do
   esac
   i=$((i + 1))
 done
-name=""; [ -z "$block" ] || name=$(cat "$STUB/blocks/$block" 2>/dev/null) \
+name=""; [ -z "$block" ] || { name=$(< "$STUB/blocks/$block"); } 2>/dev/null \
   || { echo "Error: block target \"$block\" not found: session scope: no open block has ID \"$block\"" >&2; exit 3; }
 
 case "${words[*]:0:1}" in
@@ -44,7 +48,7 @@ case "${words[*]:0:1}" in
     [ ! -f "$STUB/down" ] || { echo "rex: no server is running" >&2; exit 4; }
     sessions=""
     for f in "$STUB"/blocks/*; do
-      [ ! -f "$f" ] || sessions="$sessions,{\"session_id\":\"session:${f##*:}\",\"label\":\"$(cat "$STUB/labels/${f##*/}")\"}"
+      [ ! -f "$f" ] || sessions="$sessions,{\"session_id\":\"session:${f##*:}\",\"label\":\"$(< "$STUB/labels/${f##*/}")\"}"
     done
     echo "{\"sessions\":[${sessions#,}]}" ;;
   new)
@@ -66,7 +70,7 @@ case "${words[*]:0:1}" in
         echo "{\"blocks\":[{\"block_id\":\"block:${session#session:}\",\"creator_name\":\"com.superlogical.terminal\"}]}" ;;
       "call process")
         if [ -f "$STUB/agents/$name" ]; then
-          echo "{\"last_exit\":null,\"child\":{\"pid\":100,\"cwd\":\"$(cat "$STUB/panes/$block")\"},\"foreground\":$(pid=$(cat "$STUB/procinfo/$block" 2>/dev/null) && echo "{\"pid\":$pid}" || echo null)}"
+          echo "{\"last_exit\":null,\"child\":{\"pid\":100,\"cwd\":\"$(< "$STUB/panes/$block")\"},\"foreground\":$(pid=$(cat "$STUB/procinfo/$block" 2>/dev/null) && echo "{\"pid\":$pid}" || echo null)}"
         else echo '{"last_exit":{"exit_code":1}}'; fi ;;
       "call program_status")
         if [ -f "$STUB/agents/$name" ] && [ ! -f "$STUB/mute/$name" ]; then
@@ -83,7 +87,7 @@ case "${words[*]:0:1}" in
   send) cat >> "$STUB/typed/$block" ;;
   send-key)
     [ "${words[1]}" = "enter" ] || fail "unsupported key: ${words[1]}"
-    "$HERDR" agent prompt "$name" "$(cat "$STUB/typed/$block")"; rm -f "$STUB/typed/$block" ;;
+    "$HERDR" agent prompt "$name" "$(< "$STUB/typed/$block")"; rm -f "$STUB/typed/$block" ;;
   capture) cat "$STUB/out/$name" 2>/dev/null ;;
   *) fail "unsupported call: $*" ;;
 esac

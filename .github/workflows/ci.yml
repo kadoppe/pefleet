@@ -37,7 +37,8 @@ jobs:
       - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
       # The release tests a static program on Linux, which cannot have the fake clock. So the tests with it have to run here
-      - run: cargo test --workspace --locked --no-fail-fast
+      - name: Test the workspace
+        run: cargo test --workspace --locked --no-fail-fast
         env:
           FAKE_CLOCK: required
       # Not a part of the tests, because it asks GitHub for the newest release
@@ -59,10 +60,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo build --release --locked
+      - name: Build the release executables
+        run: cargo build --release --locked
       - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
-      - run: cargo test -p pefleet --test outside --locked
+      - name: Test the release build
+        run: cargo test -p pefleet --test outside --locked
         env:
           PEFLEET_UNDER_TEST: ${{ github.workspace }}/target/release/pefleet
           FAKE_CLOCK: required

@@ -27,8 +27,12 @@
 #   typed-into-a-shell    what was typed while no agent was in front. The real Orca does that without a word
 set -u
 STUB="${STUB:?STUB is not set}"
-HERE="$(dirname "$0")"
-for dir in orca orca-closed panes agents out; do [ -d "$STUB/$dir" ] || mkdir -p "$STUB/$dir"; done
+HERE="${0%/*}"
+missing=()
+for dir in orca orca-closed panes agents out; do
+  [ -d "$STUB/$dir" ] || missing+=("$STUB/$dir")
+done
+if [ "${#missing[@]}" -gt 0 ]; then mkdir -p "${missing[@]}" || exit 1; fi
 call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/orca-calls.log"
 [ -z "${ORCA_TERMINAL_HANDLE:-}${ORCA_ENVIRONMENT:-}" ] || { echo "this call seems to come from a worker of Orca" >&2; exit 2; }
 

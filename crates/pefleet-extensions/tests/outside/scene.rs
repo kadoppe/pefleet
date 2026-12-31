@@ -68,6 +68,10 @@ pub fn command(program: impl AsRef<Path>) -> Command {
         }
     }
     command
+        .env(
+            "PATH",
+            fixture::path(|| std::env::var_os("PATH").unwrap_or_default()),
+        )
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "pefleet-test")
@@ -242,7 +246,10 @@ impl Goal {
     #[track_caller]
     pub fn git_in(&self, worktree: &str, words: &[&str]) -> String {
         let mut git = command("git");
-        git.args(words).current_dir(self.dir.join(worktree));
+        // No background maintenance in a throwaway setup repository.
+        git.args(["-c", "maintenance.auto=false"])
+            .args(words)
+            .current_dir(self.dir.join(worktree));
         let said = Said::of(&mut git);
         assert_eq!(said.code, Some(0), "git {words:?}: {}", said.err);
         said.out.trim_end().into()

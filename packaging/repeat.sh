@@ -6,8 +6,8 @@
 # Exit codes: 0 green, 10 the run has failed by itself or the schedule has started a newer one, 1 machines were
 # missing to the end or there is no answer, 2 wrong words.
 # REPEAT_LIMIT: if machines were missing in an attempt up to this one, there is another. 3 if it is empty, and 0 is never.
-# WHOLE_ONCE=true: if the run has failed by itself, repeat all of it, once. Without a green run, the exit code is then 1.
-# If REPEAT_LIMIT is 0, or GitHub does not say why it has failed, any reason is one for that.
+# CI_BASE: Daily release may retry confirmed failed CI jobs once for this commit.
+# On success print the attempt for the caller to verify.
 # LOOK=true: only say what is wrong with the newest attempt.
 # REPEAT_PAUSE, CI_LOOK_EVERY and CI_WAIT are seconds: before a repetition, between two looks, and for each attempt.
 # Usage: GITHUB_REPOSITORY=owner/name packaging/repeat.sh <ID of the run>
@@ -25,19 +25,36 @@ every="${CI_LOOK_EVERY:-30}" wait="${CI_WAIT:-5400}" pause="${REPEAT_PAUSE:-600}
 
 # The state of the run: "attempt status conclusion path address name"
 look() {
+  if [ -n "${CI_BASE:-}" ]; then
+    ci_run "$id" "$CI_BASE" | jq -r '"\(.run_attempt) \(.status) \(.conclusion) \(.path) \(.html_url) \(.name)"'
+    return
+  fi
   gh api "$run" --jq '"\(.run_attempt) \(.status) \(.conclusion) \(.path) \(.html_url) \(.name)"'
 }
 
 # Why is attempt $1 not green? 0: only machines were missing, 1: it has failed by itself, 2: GitHub does not say.
 # $names gets the jobs. A job that somebody has cancelled before it began looks the same, except for the annotation.
 # GitHub does not document that text. If it changes, nothing is repeated any more.
-names=""
+names="" confirmed=""
 judge() {
   local jobs ids job said
+  confirmed=""
   jobs=$(gh api "$run/attempts/$1/jobs?per_page=100" --jq '{total_count,
+    complete: (.total_count == (.jobs|length)),
+    skipped: any(.jobs[]; .conclusion == "skipped"),
     bad: [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | {id, name, conclusion, steps}]}') || return 2
   names=$(jq -r '[.bad[].name] | join("; ")' <<< "$jobs") || return 2
-  jq -e '.total_count <= 100 and (.bad | length > 0 and all(.conclusion == "cancelled" and .steps == []))' \
+  if jq -e '.complete and (.skipped|not) and .total_count <= 100 and (.bad | length > 0 and
+      all(.conclusion == "failure" and (.steps | type == "array" and
+        any(.conclusion == "failure") and
+        all(.[] | select(.conclusion != "success" and .conclusion != "skipped");
+          .conclusion == "failure" and (.name == "Test the workspace" or
+            .name == "Build the release executables" or .name == "Test the release build" or
+            .name == "Update from it")))))' <<< "$jobs" >/dev/null; then
+    confirmed=true
+    return 1
+  fi
+  jq -e '.complete and .total_count <= 100 and (.bad | length > 0 and all(.conclusion == "cancelled" and .steps == []))' \
     <<< "$jobs" > /dev/null || return 1
   ids=$(jq -r '.bad[].id' <<< "$jobs") || return 2
   for job in $ids; do
@@ -47,7 +64,7 @@ judge() {
   done
 }
 
-# Has an attempt before $1 failed by itself? Then the whole run was repeated for that already. The codes are those of "judge".
+# Has an attempt before $1 failed by itself? Then the daily retry was spent. The codes are those of "judge".
 failed_before() {
   local n code
   for ((n = 1; n < $1; n++)); do
@@ -84,10 +101,7 @@ repeat() {
   fi
 }
 
-# With $blind, nobody asks why it has failed
-blind=""
-[ "$limit" -gt 0 ] || blind="${WHOLE_ONCE:-}"
-attempt="" repeated=0 refused=0 silent=0 url="run $id"
+retried="" attempt="" repeated=0 refused=0 silent=0 url="run $id"
 while :; do
   before="$attempt" verdict=""
   if state=$(look) && [ -n "$state" ]; then
@@ -97,10 +111,10 @@ while :; do
       [ "${LOOK:-}" != true ] || { note "Attempt $attempt has not ended yet: $url"; exit 0; }
       verdict=running # or GitHub still shows the attempt before
     elif [ "$conclusion" = success ]; then
+      [ -z "$retried" ] || note "$retried"
       [ "$attempt" -eq 1 ] || note "$name was green only in attempt $attempt. If no machine was missing before, look whether a test is flaky: $url"
+      if [ -n "${CI_BASE:-}" ]; then echo "$attempt"; fi
       exit 0
-    elif [ "$blind" = true ]; then
-      verdict=itself
     else
       code=0
       judge "$attempt" || code=$?
@@ -121,14 +135,24 @@ while :; do
   fi
 
   if [ "$verdict" = itself ]; then
-    if [ "${WHOLE_ONCE:-}" != true ]; then
+    if [ -z "${CI_BASE:-}" ]; then
       note "$name has failed by itself ($conclusion), so this repeats nothing: ${jobs:-no job}. $url"
       exit 10
     fi
+    [ "$conclusion" = failure ] && [ "$confirmed" = true ] ||
+      stop "$name has no confirmed retryable failure ($conclusion): $url"
     code=0
-    if [ "$blind" != true ]; then failed_before "$attempt" || code=$?; elif [ "$attempt" -gt 1 ]; then code=1; fi
+    failed_before "$attempt" || code=$?
     case "$code" in
-      0) repeat rerun ;;
+      0)
+        if state=$(look) && [[ "$state" = "$attempt completed failure "* ]]; then
+          retried="Attempt $attempt failed: $jobs. Retrying failed jobs once: $url"
+          echo "$retried" >&2
+          # A lost reply may mean the POST succeeded. Never send it twice.
+          repeated="$attempt"
+          gh api "$run/rerun-failed-jobs" --method POST >/dev/null ||
+            echo "No confirmation of the retry. Waiting for another attempt: $url" >&2
+        fi ;;
       1) stop "$name is not green, also after a repetition ($conclusion): $url" "${jobs:-}" ;;
       *) verdict="" ;;
     esac
@@ -142,7 +166,7 @@ while :; do
     sleep "$pause"
     end=$((SECONDS + wait))
     # Somebody may have repeated it meanwhile
-    if state=$(look) && [[ "$state" = "$attempt completed "* ]] && leave_to_a_newer_one; then
+    if state=$(look) && [[ "$state" = "$attempt completed failure "* ]] && leave_to_a_newer_one; then
       repeat rerun-failed-jobs
     fi
   fi
@@ -151,7 +175,6 @@ while :; do
     silent=0
   else
     silent=$((silent + 1))
-    [ "$silent" -lt 9 ] || blind="${WHOLE_ONCE:-}"
     [ "$silent" -lt 10 ] || stop "GitHub has not said for a while how this run has ended, or why: $url"
   fi
   [ "$SECONDS" -lt "${end:-$((SECONDS + 1))}" ] || stop "${name:-The run} has not ended within $((wait / 60)) minutes: $url"
