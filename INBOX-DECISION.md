@@ -37,9 +37,11 @@ cannot authenticate a caller.
 ## What crosses the boundary
 
 **Ownership.** pehq defines and versions the canonical card schema and the
-registration API for all producers. It specifies the request, required fields,
-validation, errors, idempotency and compatibility. pefleet is a client. It maps
-its own cards to that API and keeps queue state and execution authority local.
+APIs for card registration and subscription to answer events for all producers.
+Use `pehq-card-contract` as the source for both interfaces, including required
+fields, validation, errors, idempotency and compatibility. As a client, pefleet
+will register its cards and subscribe to answers. It keeps verification, queue
+state and execution authority local.
 Other producers need no pefleet goals, stops or commits. pehq has no dependency
 on pefleet.
 
@@ -89,6 +91,11 @@ delivery protocol. The local interfaces are [still subject to change](docs/STABI
    returns and edits without logging prose. Elapsed time cannot prove understanding.
 
 ### Action and answer delivery
+
+Check that a subscriber can recover answers saved before it subscribed and
+replay missed events after a disconnect. pefleet must recognize duplicates
+across restarts and refuse to act on a superseded revision. The recovery ideas
+below are subject to `pehq-card-contract`.
 
 The reviewed `REPLIES` display depends on live keys, review state and the reader.
 pefleet must supply machine-readable actions with their recipient, meaning,
@@ -151,7 +158,7 @@ These are source walkthroughs and proposed recovery checks.
 
 At v0.27.0 (`0b196f28`), the kernel card definitions, card command and inbox
 entries match the reviewed #270 revision. Before implementing the mapping,
-obtain pehq's versioned registration contract and conformance fixtures.
+obtain a version of `pehq-card-contract` with both interfaces and their fixtures.
 Use synthetic data only and treat any local stand-in as provisional. Check the
 standalone question, park and review cases in [inbox tests](crates/pefleet/tests/outside/inbox.rs),
 the reviewed park in [review tool tests](crates/pefleet/tests/outside/review_tools.rs)
