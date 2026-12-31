@@ -17,8 +17,8 @@ answer arrives. A shared viewer is useful only if each can submit a question
 and recover its answer without having to run the same agent runner.
 
 pefleet already handles more than workers. An operator can ask a named question,
-use `pefleet wait --card NAME` and [collect the answer](OPERATING.md#reading-an-answer).
-A [program](EXTENSIONS.md#asking-a-person) such as the watcher that asks reviewers
+use `pefleet wait --card NAME` and [collect the answer](docs/OPERATING.md#reading-an-answer).
+A [program](docs/EXTENSIONS.md#asking-a-person) such as the watcher that asks reviewers
 again checks its own answers. Ordinary wait does not deliver them. These paths
 need access to local pefleet state. A returning session needs a way to take over
 safely. A scheduled client needs a stable identity and polling across runs.
@@ -39,11 +39,11 @@ cannot authenticate a caller.
 The following is a draft. The baseline is pefleet at `4353e7ef` and the reviewed
 #270 changes at `27d771724868eb629a334b98a5a67b5459e73c38`. #270 owns the field
 definitions and local presentation. See its “Writing a card” in
-[Operating](OPERATING.md#writing-a-card), `Text::author` and `Card::may_answer`
-in [kernel cards](../crates/pefleet-kernel/src/cards.rs), and `reply_forms` in
-[inbox entries](../crates/pefleet/src/inbox_view/inbox/entries.rs) at that revision.
+[Operating](docs/OPERATING.md#writing-a-card), `Text::author` and `Card::may_answer`
+in [kernel cards](crates/pefleet-kernel/src/cards.rs), and `reply_forms` in
+[inbox entries](crates/pefleet/src/inbox_view/inbox/entries.rs) at that revision.
 The links follow the reader's checkout. The reviewed changes do not define a
-delivery protocol. The local interfaces are [still subject to change](STABILITY.md#not-yet).
+delivery protocol. The local interfaces are [still subject to change](docs/STABILITY.md#not-yet).
 
 | Reviewed #270 behavior | pefleet supplies or checks | pehq checks or shows |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ delivery protocol. The local interfaces are [still subject to change](STABILITY.
    inspect the work or replace required review of a commit. Keep routine
    questions and pure waits on deterministic checks. Offer independent reading
    for consequential proposals only by opt-in. Prefer a local checker.
-   The existing [text checker](OPERATING.md#a-checker-for-the-text-of-cards)
+   The existing [text checker](docs/OPERATING.md#a-checker-for-the-text-of-cards)
    can be bypassed and failure can let a card through. Show an unavailable
    optional review as unknown. Never claim it passed.
 4. Each model pass adds latency and input and output token costs. Require
@@ -128,12 +128,12 @@ These are source walkthroughs and proposed recovery checks.
    A gate verdict goes to pefleet. Questions-gate text returns to the worker.
    On a reviewed park, `y` can accept work while numbers select options.
    Replacing the proposal with a condition-only card invalidates acceptance.
-4. **Replay.** Local [card identity](../crates/pefleet/src/cards.rs) excludes
+4. **Replay.** Local [card identity](crates/pefleet/src/cards.rs) excludes
    answers and reports. A taken reference depends on local stop evidence.
    Neither identifies a delivery across tools. Replay the recorded outcome
    after a lost acknowledgement, even if the goal has since moved. Never repeat
    the transition or silently undo it on a later correction.
-5. **Lost delivery.** Local [take](../crates/pefleet/src/card.rs) flushes output
+5. **Lost delivery.** Local [take](crates/pefleet/src/card.rs) flushes output
    before marking collection. Ignore output from an unsuccessful take. Across
    tools, poll after missed notifications and resume outstanding local receipts
    after a crash. Bound retries of safe operations. If application is uncertain,
@@ -143,9 +143,9 @@ These are source walkthroughs and proposed recovery checks.
 
 Before freezing the contract, compare the actual landed #270 revision with
 the reviewed one, including its schema, docs and saved results. Recheck the
-standalone question, park and review cases in [inbox tests](../crates/pefleet/tests/outside/inbox.rs),
-the reviewed park in [review tool tests](../crates/pefleet/tests/outside/review_tools.rs)
-and the condition cases in [the card spec](../spec/cards.json).
+standalone question, park and review cases in [inbox tests](crates/pefleet/tests/outside/inbox.rs),
+the reviewed park in [review tool tests](crates/pefleet/tests/outside/review_tools.rs)
+and the condition cases in [the card spec](spec/cards.json).
 
 Separate approval is needed to build pehq and the first pefleet producer.
 Define the supported version window, private storage, deletion, backups and
