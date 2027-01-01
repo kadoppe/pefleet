@@ -36,7 +36,7 @@ jobs:
       - name: Check staged agent instructions
         if: runner.os == 'Linux'
         timeout-minutes: 2
-        run: mise exec --locked github:agent-sh/agnix -- tests/instructions.sh
+        run: mise exec --locked github:agent-sh/agnix -- tests/lint-agent-instructions.sh
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

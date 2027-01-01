@@ -124,7 +124,7 @@ For a repeatable check of operator decisions and inbox cards, see
 
 ### Checking instructions
 
-Run `tests/instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put the exact agnix version in [mise.toml](mise.toml) on PATH from a verified archive for your platform, or use mise as below. The check needs Bash, Git, Perl (30-second timeout per agnix call) and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
+Run `tests/lint-agent-instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put the exact agnix version in [mise.toml](mise.toml) on PATH from a verified archive for your platform, or use mise as below. The check needs Bash, Git, Perl (30-second timeout per agnix call) and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
 
 The check needs mise on PATH to read the staged version with `mise config get --file`, even when you supply agnix yourself. Use the release in [the shared setup](.github/actions/mise-tool/action.yml). The script refuses a different version of agnix, including one selected by unstaged changes to `mise.toml`.
 

@@ -3,7 +3,7 @@ amends "hk:/Config.pkl"
 min_hk_version = "2.19.0"
 
 steps {
-  ["instructions"] { check = "tests/instructions.sh" }
+  ["lint-agent-instructions"] { check = "tests/lint-agent-instructions.sh" }
 }
 
 hooks {

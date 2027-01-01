@@ -377,7 +377,7 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         path.push(":");
         path.push(crate::common::path());
         let check = |version: &str, count: &str, warnings: &str| {
-            let result = Command::new(root().join("tests/instructions.sh"))
+            let result = Command::new(root().join("tests/lint-agent-instructions.sh"))
                 .current_dir(&dir)
                 .env("PATH", &path)
                 .env("PIN", version.replace("\\u0000", "\\0000"))
