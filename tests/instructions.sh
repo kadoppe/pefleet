@@ -22,17 +22,6 @@ if [[ ${1:-} == --agnix-version ]]; then
   exit 0
 fi
 
-# Bound both calls on macOS and Linux, including the version probe.
-export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
-lint() {
-  perl -e 'alarm 30; exec "agnix", @ARGV or die $!' -- "$@"
-}
-
-if ! version=$(lint --version) || [[ $version != "agnix $pin" ]]; then
-  echo "Put agnix $pin on PATH. See CONTRIBUTING.md." >&2
-  exit 1
-fi
-
 mkdir -p target/scratch
 snapshot=$(mktemp -d "$PWD/target/scratch/instructions.XXXXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
@@ -55,6 +44,18 @@ ln -s CLAUDE.md "$snapshot/AGENTS.md"
 cd "$snapshot"
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
 git init -q --template=
+# A mise shim selects the tool by directory. Probe it where we lint.
+# Bound both calls on macOS and Linux, including the version probe.
+export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
+lint() {
+  perl -e 'alarm 30; exec "agnix", @ARGV or die $!' -- "$@"
+}
+
+if ! version=$(lint --version) || [[ $version != "agnix $pin" ]]; then
+  echo "Put agnix $pin on PATH. See CONTRIBUTING.md." >&2
+  exit 1
+fi
+
 status=0
 lint --format json CLAUDE.md AGENTS.md claude-plugin/skills > report.json || status=$?
 jq -r '.diagnostics[] | select(.level != "info") |

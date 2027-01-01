@@ -355,8 +355,8 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
         script(
             &bin,
             r#"#!/bin/bash
-if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
 [[ $(cat claude-plugin/skills/demo/SKILL.md) == '$Id$' ]] || exit 2
+if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
 echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
 "#,
         );
