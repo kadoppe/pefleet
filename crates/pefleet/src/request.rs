@@ -101,6 +101,16 @@ impl Requests<'_> {
 
     /// The same text in parts, each with the layer that it belongs to. This writes nothing.
     pub fn parts(&self, goal: &Goal, what: What, text: &str) -> Result<Vec<Part>, String> {
+        self.parts_with(goal, what, text, None)
+    }
+
+    pub(crate) fn parts_with(
+        &self,
+        goal: &Goal,
+        what: What,
+        text: &str,
+        preview: Option<&mut overlap::Preview>,
+    ) -> Result<Vec<Part>, String> {
         // Only here do a person's own words come in. They are the last thing before the ground rules, and the exception
         // for pushing points there, because any other text can have a heading like theirs.
         let told = match what {
@@ -130,7 +140,7 @@ impl Requests<'_> {
                 parts.extend(self.errand_parts(goal, &watcher, text, new_worker)?);
             }
             What::Step | What::ResumedStep => {
-                parts.extend(self.step_parts(goal)?);
+                parts.extend(self.step_parts(goal, preview)?);
                 if told {
                     parts.push(Part::frame("\n\n"));
                     parts.extend(instructions());
@@ -170,7 +180,11 @@ impl Requests<'_> {
 
     /// A goal with steps puts its own prompt before that of the step, so that a replaced worker has the full
     /// context at any step.
-    fn step_parts(&self, goal: &Goal) -> Result<Vec<Part>, String> {
+    fn step_parts(
+        &self,
+        goal: &Goal,
+        mut preview: Option<&mut overlap::Preview>,
+    ) -> Result<Vec<Part>, String> {
         let step = goal.cur_step();
         let of_step = |key| step.as_ref().map_or(&Value::Null, |step| step.get(key));
         let of_goal = if goal.has_steps() {
@@ -187,13 +201,13 @@ impl Requests<'_> {
                 let file = raw(file);
                 let path = files::find(self.settings, "prompts", &file)
                     .ok_or_else(|| format!("the prompt file does not exist: {file}"))?;
-                parts.push(self.file_part(goal, Layer::Step, path)?);
+                parts.push(self.file_part(goal, Layer::Step, path, preview.as_deref_mut())?);
             } else {
                 let text = raw(of_step("prompt")) + "\n";
                 parts.push(Part::new(Layer::Step, text));
             }
         }
-        parts.extend(self.rules(goal, of_step("name"))?);
+        parts.extend(self.rules(goal, of_step("name"), preview)?);
         let question = goal.next_question();
         let question = question.filter(|gate| goal.stops_for_questions(gate));
         let asked_at = question.map(|gate| gate.name());
@@ -282,7 +296,7 @@ impl Requests<'_> {
         parts.extend(self.context(goal, new_worker, "change anything")?);
         parts.push(Part::frame(format!("\n--- What {watcher} found ---\n")));
         parts.push(Part::new(Layer::Found, quoted(text)));
-        parts.extend(self.rules(goal, &duty.name)?);
+        parts.extend(self.rules(goal, &duty.name, None)?);
         trim_end(&mut parts);
         Ok(parts)
     }
@@ -325,7 +339,7 @@ impl Requests<'_> {
             "\n--- The card ---\n{decision} Write the card from which the person decides. {} If the command refuses the card, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.\n",
             self.card_form(goal, goal.text("token").filter(|_| parked))
         )));
-        parts.extend(self.rules(goal, &goal.duty().name)?);
+        parts.extend(self.rules(goal, &goal.duty().name, None)?);
         trim_end(&mut parts);
         Ok(parts)
     }
@@ -346,7 +360,7 @@ impl Requests<'_> {
             self.card_command(goal),
             goal.id()
         )));
-        parts.extend(self.rules(goal, &goal.duty().name)?);
+        parts.extend(self.rules(goal, &goal.duty().name, None)?);
         trim_end(&mut parts);
         Ok(parts)
     }
@@ -389,7 +403,12 @@ impl Requests<'_> {
     }
 
     /// The rules that apply to a step: those for all steps, and its own. First come those of the project.
-    fn rules(&self, goal: &Goal, step: &Value) -> Result<Vec<Part>, String> {
+    fn rules(
+        &self,
+        goal: &Goal,
+        step: &Value,
+        mut preview: Option<&mut overlap::Preview>,
+    ) -> Result<Vec<Part>, String> {
         let [project, own] = files::rules(self.settings, &raw(step))?;
         let mut parts = Vec::new();
         if project.is_empty() && own.is_empty() {
@@ -398,7 +417,7 @@ impl Requests<'_> {
         parts.push(Part::frame("\n--- Rules ---\n"));
         let both = !project.is_empty() && !own.is_empty();
         for path in project {
-            parts.push(self.file_part(goal, Layer::Rules, path)?);
+            parts.push(self.file_part(goal, Layer::Rules, path, preview.as_deref_mut())?);
         }
         if both {
             parts.push(Part::frame(
@@ -406,14 +425,20 @@ impl Requests<'_> {
             ));
         }
         for path in own {
-            parts.push(self.file_part(goal, Layer::Rules, path)?);
+            parts.push(self.file_part(goal, Layer::Rules, path, preview.as_deref_mut())?);
         }
         Ok(parts)
     }
 
     /// The text of a prompt file or a rule
-    fn file_part(&self, goal: &Goal, layer: Layer, path: PathBuf) -> Result<Part, String> {
-        let text = self.fill_in(goal, layer, &path)? + "\n";
+    fn file_part(
+        &self,
+        goal: &Goal,
+        layer: Layer,
+        path: PathBuf,
+        preview: Option<&mut overlap::Preview>,
+    ) -> Result<Part, String> {
+        let text = self.fill_in(goal, layer, &path, preview)? + "\n";
         Ok(Part {
             layer,
             file: Some(path),
@@ -464,34 +489,43 @@ impl Requests<'_> {
         repo.target_from(goal.text("base").unwrap_or(&self.settings.base))
     }
 
-    fn shipped_step(&self, goal: &Goal, path: &Path, text: String) -> String {
+    fn selection(&self, goal: &Goal, path: &Path) -> Option<&'static str> {
         let shipped = self.settings.dir.join("prompts");
-        let Ok(name) = path.strip_prefix(&shipped) else {
-            return text;
-        };
-        let selected = alternative(self.settings, name, || {
+        let name = path.strip_prefix(&shipped).ok()?;
+        alternative(self.settings, name, || {
             testing_item(goal, goal.step_idx(), |file| {
                 let path = files::find(self.settings, "prompts", file)?;
                 Some(path.strip_prefix(&shipped).ok()?.to_owned())
             })
-        });
-        let Some(selected) = selected else {
-            return text;
-        };
-        text.lines()
-            .filter_map(|line| selected_line(line, Some(selected)))
-            .collect::<Vec<_>>()
-            .join("\n")
+        })
     }
 
     /// Replace the placeholders in a prompt file or a rule. Text in the queue is never changed. The kernel does the same
     /// for the note of a gate, in `Goal::fill_in`, so a new one belongs there too.
-    fn fill_in(&self, goal: &Goal, layer: Layer, path: &Path) -> Result<String, String> {
+    fn fill_in(
+        &self,
+        goal: &Goal,
+        layer: Layer,
+        path: &Path,
+        preview: Option<&mut overlap::Preview>,
+    ) -> Result<String, String> {
         let shown = path.display();
         let bytes = fs::read(path).map_err(|_| format!("cannot read {shown}"))?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
-        if layer == Layer::Step {
-            text = self.shipped_step(goal, path, text);
+        let selected = if layer == Layer::Step {
+            self.selection(goal, path)
+        } else {
+            None
+        };
+        if let Some(preview) = preview {
+            preview.note(self.settings, layer, path, &bytes, selected);
+        }
+        if selected.is_some() {
+            text = text
+                .lines()
+                .filter_map(|line| selected_line(line, selected))
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         // A command with a gap in it, such as "git diff ..HEAD", would mislead the worker.
         let value = |name: &str, value: Option<String>| match value {

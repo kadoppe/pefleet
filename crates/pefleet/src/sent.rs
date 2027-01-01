@@ -100,7 +100,8 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         // As the kernel puts them together
         _ => goal.pending_instructions().join("\n\n"),
     };
-    let parts = requests.parts(&goal, what, &text);
+    let mut preview = crate::request::overlap::Preview::default();
+    let parts = requests.parts_with(&goal, what, &text, Some(&mut preview));
     stopped()?;
     let is_silent = git.was_silent();
     let silence = "git did not answer in time, so the real request can be different.";
@@ -122,7 +123,8 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     ]);
     lines.append(&mut notes);
     if what == What::Step {
-        lines.extend(crate::request::overlap::preview(settings, &goal, &parts));
+        lines.extend(preview.lines(settings, &parts));
+        stopped()?;
     }
     let is_empty = what == What::Step && !parts.iter().any(|part| part.layer == Layer::Step);
     if let Some(path) = files::find(settings, "prompts", &file).filter(|_| is_empty) {

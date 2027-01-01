@@ -51,9 +51,14 @@ pub(super) fn open(root: &Path, kind: &str, name: &str) -> io::Result<Option<Fil
     }
 }
 
-pub(super) fn text(mut file: File) -> io::Result<String> {
+pub(super) fn text(file: File) -> io::Result<String> {
+    // Do not chase a writer appending to a file. Reject a short read too.
+    let bytes = file.metadata()?.len();
     let mut text = String::new();
-    file.read_to_string(&mut text)?;
+    file.take(bytes).read_to_string(&mut text)?;
+    if text.len() as u64 != bytes {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(text)
 }
 
@@ -71,10 +76,25 @@ pub(super) fn pipelines(root: &Path, names: &mut BTreeSet<String>) -> io::Result
         drop(unsafe { File::from_raw_fd(fd) });
         return Err(error);
     }
+    let mut result = Ok(());
     loop {
+        // SAFETY: On the supported systems errno is writable thread-local storage.
+        #[cfg(target_os = "macos")]
+        unsafe {
+            *libc::__error() = 0;
+        }
+        #[cfg(target_os = "linux")]
+        // SAFETY: Clear this thread's errno to distinguish end-of-stream from failure.
+        unsafe {
+            *libc::__errno_location() = 0;
+        }
         // SAFETY: This thread alone uses the stream, until closed below.
         let entry = unsafe { libc::readdir(stream) };
         if entry.is_null() {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(0) {
+                result = Err(error);
+            }
             break;
         }
         // SAFETY: d_name is terminated and valid until the next read of this stream.
@@ -88,5 +108,5 @@ pub(super) fn pipelines(root: &Path, names: &mut BTreeSet<String>) -> io::Result
     }
     // SAFETY: The stream is still open and is not used again.
     unsafe { libc::closedir(stream) };
-    Ok(())
+    result
 }

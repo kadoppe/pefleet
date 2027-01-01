@@ -16,6 +16,7 @@ use super::{FIXED, Layer, Part, alternative, selected_line, testing_item};
 use crate::{files, settings::Settings, store};
 
 type Index = BTreeMap<usize, Vec<String>>;
+type Layers = Vec<(String, Rc<Index>, bool)>;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Scope {
@@ -78,7 +79,11 @@ struct Comparison {
     words: HashMap<String, usize>,
     rules: HashMap<PathBuf, Rc<Index>>,
     prompts: HashMap<(String, Option<&'static str>), Rc<Index>>,
-    found: BTreeMap<(Vec<String>, usize), BTreeSet<Scope>>,
+    // Cached indexes live as long as this table. Their addresses identify a set
+    // of inputs within this run only. They never determine display order.
+    layouts: HashMap<Vec<(String, *const Index)>, usize>,
+    scopes: Vec<BTreeSet<Scope>>,
+    found: BTreeMap<(Vec<String>, usize), Vec<usize>>,
     incomplete: bool,
 }
 
@@ -93,6 +98,7 @@ fn item(line: &str) -> Option<&str> {
 
 // Keep continuations with their conditions. Do not compare fragments of an instruction.
 fn index(
+    s: &Settings,
     words: &mut HashMap<String, usize>,
     text: &str,
     selection: Option<&str>,
@@ -101,17 +107,22 @@ fn index(
     let mut result = Index::new();
     let mut paragraph = String::new();
     let (mut start, mut end) = (0, 0);
-    let mut fence = None;
+    let mut fence: Option<(char, usize)> = None;
     let mut comment = false;
     for (i, raw) in text.lines().chain([""]).enumerate() {
+        if s.stopped() {
+            return Index::new();
+        }
         let Some(line) = selected_line(raw, selection) else {
             continue;
         };
         let line = line.trim();
         let marker = line
-            .starts_with("```")
-            .then_some("```")
-            .or_else(|| line.starts_with("~~~").then_some("~~~"));
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '`' | '~'))
+            .map(|ch| (ch, line.len() - line.trim_start_matches(ch).len()))
+            .filter(|(_, n)| *n >= 3);
         let skip = fence.is_some()
             || marker.is_some()
             || comment
@@ -119,8 +130,8 @@ fn index(
             || line.starts_with(['#', '>'])
             || line.is_empty()
             || line == "---";
-        if let Some(mark) = fence {
-            if line.starts_with(mark) {
+        if let Some((ch, n)) = fence {
+            if line.len() >= n && line.trim_matches(ch).is_empty() {
                 fence = None;
             }
         } else if comment || line.starts_with("<!--") {
@@ -221,7 +232,7 @@ fn public_step(step: &str) -> bool {
 }
 
 impl Comparison {
-    fn rule(&mut self, root: &Path, name: &str) -> io::Result<Rc<Index>> {
+    fn rule(&mut self, s: &Settings, root: &Path, name: &str) -> io::Result<Rc<Index>> {
         if name.contains('/') {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -230,7 +241,7 @@ impl Comparison {
             return Ok(index.clone());
         }
         let entries = match input::open(root, "rules", name)? {
-            Some(file) => index(&mut self.words, &input::text(file)?, None, 0),
+            Some(file) => index(s, &mut self.words, &input::text(file)?, None, 0),
             None => Index::new(),
         };
         let entries = Rc::new(entries);
@@ -269,7 +280,7 @@ impl Comparison {
         if let Some(index) = self.prompts.get(&key) {
             return Ok(Some(index.clone()));
         }
-        let entries = Rc::new(index(&mut self.words, &input::text(file)?, selected, 0));
+        let entries = Rc::new(index(s, &mut self.words, &input::text(file)?, selected, 0));
         self.prompts.insert(key, entries.clone());
         Ok(Some(entries))
     }
@@ -286,10 +297,7 @@ impl Comparison {
         ] {
             let Some(root) = root else { continue };
             for (kind, file) in ["common", "step"].into_iter().zip(files::rule_names(&name)) {
-                if kind == "step" && name == "all" {
-                    continue;
-                }
-                match self.rule(root, &file) {
+                match self.rule(s, root, &file) {
                     Ok(index) if !index.is_empty() => {
                         layers.push((format!("{owner} {kind}"), index, true))
                     }
@@ -304,20 +312,36 @@ impl Comparison {
         if let Some(prompt) = step.get("prompt_file").as_str().filter(|p| !p.is_empty()) {
             match self.prompt(s, g, at, prompt) {
                 Ok(Some(index)) => {
-                    let label = if prompt.strip_suffix(".md").is_some_and(public_step) {
-                        prompt
-                    } else {
-                        "prompt"
-                    };
-                    layers.push((format!("shipped {label}"), index, false));
+                    layers.push((prompt_label(prompt), index, false));
                 }
                 Err(_) => self.incomplete = true,
                 _ => (),
             }
         }
+        self.compare_layers(s, scope, layers);
+    }
+
+    fn compare_layers(&mut self, s: &Settings, scope: Scope, mut layers: Layers) {
+        if !layers
+            .iter()
+            .any(|(_, entry, rule)| *rule && !entry.is_empty())
+        {
+            return;
+        }
+        let key = layers
+            .iter()
+            .map(|(name, entry, _)| (name.clone(), Rc::as_ptr(entry)))
+            .collect();
+        let group = self.scopes.len();
+        if let Some(&existing) = self.layouts.get(&key) {
+            self.scopes[existing].insert(scope);
+            return;
+        }
+        self.layouts.insert(key, group);
+        self.scopes.push([scope].into());
         layers.push((
             "ground rules".into(),
-            Rc::new(index(&mut self.words, &FIXED.join("\n"), None, 4)),
+            Rc::new(index(s, &mut self.words, &FIXED.join("\n"), None, 4)),
             false,
         ));
         // Look up the smaller sets in the larger ones, even for a very large common rule.
@@ -328,6 +352,9 @@ impl Comparison {
                 break;
             }
             for id in entries.keys() {
+                if s.stopped() {
+                    return;
+                }
                 if layers[i + 1..]
                     .iter()
                     .any(|(_, other, rule)| (*rule || *is_rule) && other.contains_key(id))
@@ -337,6 +364,9 @@ impl Comparison {
             }
         }
         for id in matched {
+            if s.stopped() {
+                return;
+            }
             let mut origins = layers
                 .iter()
                 .filter_map(|(label, entries, _)| {
@@ -345,20 +375,32 @@ impl Comparison {
                 })
                 .collect::<Vec<_>>();
             origins.sort();
-            self.found
-                .entry((origins, id))
-                .or_default()
-                .insert(scope.clone());
+            self.found.entry((origins, id)).or_default().push(group);
         }
     }
 
-    fn lines(self) -> Vec<String> {
+    fn lines(self, s: &Settings) -> Vec<String> {
         let mut lines = Vec::new();
-        for ((sources, _), scopes) in self.found {
-            let scopes = describe(scopes);
+        // Print each list of consumers once, even for a whole copied file.
+        let mut by_scope = BTreeMap::<_, Vec<_>>::new();
+        for ((sources, _), groups) in self.found {
+            if s.stopped() {
+                return Vec::new();
+            }
+            by_scope
+                .entry(groups)
+                .or_default()
+                .push(sources.join(" and "));
+        }
+        for (groups, sources) in by_scope {
+            let scopes = groups
+                .into_iter()
+                .flat_map(|group| self.scopes[group].iter().cloned())
+                .collect();
             lines.push(format!(
-                "Repeated instruction in {} ({scopes}).",
-                sources.join(" and ")
+                "Repeated instruction in {} ({}).",
+                sources.join(" / "),
+                describe(scopes)
             ));
         }
         if !lines.is_empty() {
@@ -386,7 +428,7 @@ pub(crate) fn doctor(s: &Settings, goals: &[&Goal]) -> Vec<String> {
         }
     }
     if !any {
-        return check.lines();
+        return check.lines(s);
     }
     let mut names = BTreeSet::new();
     for root in roots(s) {
@@ -395,6 +437,9 @@ pub(crate) fn doctor(s: &Settings, goals: &[&Goal]) -> Vec<String> {
         }
     }
     for (number, name) in names.into_iter().enumerate() {
+        if s.stopped() {
+            return Vec::new();
+        }
         let Some(queue) = pipeline(s, &name) else {
             check.incomplete = true;
             continue;
@@ -403,6 +448,9 @@ pub(crate) fn doctor(s: &Settings, goals: &[&Goal]) -> Vec<String> {
             continue;
         };
         for at in 0..goal.step_count() {
+            if s.stopped() {
+                return Vec::new();
+            }
             let Some(step) = goal.step(at) else {
                 continue;
             };
@@ -421,27 +469,104 @@ pub(crate) fn doctor(s: &Settings, goals: &[&Goal]) -> Vec<String> {
     }
     for (i, goal) in goals.iter().enumerate() {
         for at in 0..goal.step_count() {
+            if s.stopped() {
+                return Vec::new();
+            }
             check.compare(s, goal, at, Scope::Saved(i + 1, at + 1, goal.has_steps()));
         }
     }
-    check.lines()
+    check.lines(s)
 }
 
-pub(crate) fn preview(s: &Settings, g: &Goal, parts: &[Part]) -> Vec<String> {
-    let mut check = Comparison::default();
-    check.compare(s, g, g.step_idx(), Scope::Preview);
-    let found = !check.found.is_empty();
-    let mut notes = check.lines();
-    if found {
-        let sizes = parts
-            .iter()
-            .filter(|p| p.layer == Layer::Rules)
-            .map(|p| p.text.len().to_string())
-            .collect::<Vec<_>>();
-        notes.push(format!(
-            "Local rule bytes in request order: {}.",
-            sizes.join(", ")
-        ));
+fn prompt_label(name: &str) -> String {
+    let label = if name.strip_suffix(".md").is_some_and(public_step) {
+        name
+    } else {
+        "prompt"
+    };
+    format!("shipped {label}")
+}
+
+/// Use exactly the source and selection already read for the displayed request.
+#[derive(Default)]
+pub(crate) struct Preview {
+    check: Comparison,
+    layers: Layers,
+}
+
+impl Preview {
+    pub(super) fn note(
+        &mut self,
+        s: &Settings,
+        layer: Layer,
+        path: &Path,
+        bytes: &[u8],
+        selected: Option<&str>,
+    ) {
+        let Some(parent) = path.parent() else { return };
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        let rule = layer == Layer::Rules;
+        let label = if rule {
+            let owner = if parent == s.home.join("rules") {
+                "personal"
+            } else if s
+                .project
+                .dir
+                .as_ref()
+                .is_some_and(|dir| parent == dir.join("rules"))
+            {
+                "project"
+            } else {
+                self.check.incomplete = true;
+                return;
+            };
+            let kind = if name == "all.md"
+                && !self
+                    .layers
+                    .iter()
+                    .any(|(label, _, _)| label == &format!("{owner} common"))
+            {
+                "common"
+            } else {
+                "step"
+            };
+            format!("{owner} {kind}")
+        } else if parent == s.dir.join("prompts") {
+            prompt_label(name)
+        } else {
+            return;
+        };
+        if parent.parent().is_some_and(Path::is_symlink) || parent.is_symlink() || path.is_symlink()
+        {
+            self.check.incomplete = true;
+            return;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            self.check.incomplete = true;
+            return;
+        };
+        let entries = index(s, &mut self.check.words, text, selected, 0);
+        self.layers.push((label, Rc::new(entries), rule));
     }
-    notes
+
+    pub(crate) fn lines(self, s: &Settings, parts: &[Part]) -> Vec<String> {
+        let mut check = self.check;
+        check.compare_layers(s, Scope::Preview, self.layers);
+        let found = !check.found.is_empty();
+        let mut notes = check.lines(s);
+        if found {
+            let sizes = parts
+                .iter()
+                .filter(|p| p.layer == Layer::Rules)
+                .map(|p| p.text.len().to_string())
+                .collect::<Vec<_>>();
+            notes.push(format!(
+                "Local rule bytes in request order: {}.",
+                sizes.join(", ")
+            ));
+        }
+        notes
+    }
 }

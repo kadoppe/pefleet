@@ -664,6 +664,17 @@ fn repeated_rules_only_in_the_same_request() {
         assert!(!report.contains("Repeated instruction"));
         has(&report, "Rule comparison incomplete");
         fs::remove_file(rules.join("suite.md")).unwrap();
+        // A special file in a future step must not make diagnosis wait for a writer.
+        let pipe = rules.join("suite.md");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(s.run("doctor").contains("Rule comparison incomplete"));
+        fs::remove_file(pipe).unwrap();
         let saved = s.home().join("saved-rules");
         fs::rename(&rules, &saved).unwrap();
         std::os::unix::fs::symlink(&saved, &rules).unwrap();
@@ -700,5 +711,46 @@ fn repeated_rules_only_in_the_same_request() {
         has(&trunk, "shipped impl.md line");
         let pr = s.run("preview --pipeline quick-pr --step impl");
         assert!(!pr.contains("shipped impl.md line"));
+
+        // The saved steps have no named pipeline. Their private names stay out of advice.
+        s.steps(&json!([{"name":"private-stage","prompt_file":"impl.md"},
+            {"name":"later","prompt_file":"suite.md"}]));
+        s.run("add saved Work --steps-file steps.json");
+        write(&rules.join("private-stage.md"), suite);
+        let report = s.run("doctor");
+        let saved = report
+            .lines()
+            .find(|line| line.contains("unfinished goal 1 step 1"))
+            .unwrap();
+        assert!(saved.contains("shipped impl.md line"));
+        assert!(saved.contains("pefleet preview ID --step STEP"));
+        assert!(!saved.contains("private-stage"));
+        assert!(!saved.contains(s.home().to_str().unwrap()));
+
+        // A step called all really receives the same file twice.
+        s.steps(&json!([{"name":"all","prompt":"Read the plan."}]));
+        s.run("add twice Work --steps-file steps.json");
+        let items = (0..1000)
+            .map(|i| format!("- Follow instruction {i}.\n"))
+            .collect::<String>();
+        write(&rules.join("all.md"), &items);
+        let preview = s.run("preview twice");
+        assert_eq!(preview.matches("Repeated instruction").count(), 1);
+        assert_eq!(preview.matches("Follow instruction 999.").count(), 2);
+        assert!(preview.contains("personal step line 1000"));
+        let report = s.run("doctor");
+        assert_eq!(report.matches("unfinished goal 2 step 1").count(), 1);
+        assert!(!report.contains("Follow instruction"));
+        write(
+            &rules.join("all.md"),
+            "````md\n```\n- An example only.\n```\n````\n- A real instruction.",
+        );
+        write(
+            &rules.join("impl.md"),
+            "- An example only.\n- A real instruction.",
+        );
+        let preview = s.run("preview --pipeline quick-pr --step impl");
+        assert!(!preview.contains("personal common line 3"));
+        assert!(preview.contains("personal common line 6"));
     });
 }
