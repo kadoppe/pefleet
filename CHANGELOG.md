@@ -4,6 +4,16 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.30.0 - 2027-01-01
+
+### Added
+
+- Contributors can check staged instructions with the same agnix version as CI and opt into a local hk pre-commit check.
+
+### Changed
+
+- Workers get shorter requests. Only card writers fetch extra writing advice with `pefleet card --guidance worker`. No skill installation is required. The shared skills also have shorter instructions.
+
 ## 0.29.0 - 2027-01-01
 
 ### Added

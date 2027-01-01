@@ -1,6 +1,6 @@
 # At a gate
 
-If help lists `--purpose`, check REPLIES, review requirements and approval scope. Written answers return to workers at questions gates and leave ordinary gates shut.
+If help lists `--purpose`, check REPLIES, review requirements and approval scope. At questions gates written answers return to workers.
 
 If `pefleet help` lists `--no-pr` for `pefleet card` and the gate is `finish-without-pr`, show the person the reason, result links and work they would waive, including manual verification. Leave both answers to them in `pefleet inbox`. Never substitute `approve` or `done`. See “Finishing without a pull request” in GATES.md.
 
@@ -13,12 +13,12 @@ If `github/conflicts` or `follow/github` warns about a stale base or a larger di
 1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it. If `look` is not `null`, the goal has been here before, and a check of a later step wants a person to look again: show them what it names. Approving then also approves what the worker has added since. If `fits` is not `null`, it says why the goal was added. If `STATE/policy.md` says something else by now, tell the person.
 2. **Look at the result yourself,** against the purpose and not only against the list of conditions. What the worker says about its work is a claim, not a finding.
 3. **Check in proportion.** Do not repeat what a step or CI has done. Look at its record. Then try the one thing that would hurt most if it were wrong.
-4. Ask one short question about this gate and its scope. A yes or no should suffice for a binary decision. For a [gate for questions](#a-gate-for-questions) keep the individual choices.
+4. If still undecided, ask one short question about this gate and its scope. A yes or no should suffice for a binary decision. For a [gate for questions](#a-gate-for-questions) keep the individual choices.
    - Give the current impact in a sentence. Pair each reference with the exact check, section or changed symbol and what it shows.
    - Explain what approval, rejection with feedback and waiting each mean here. Identify any local branch that would move and what still needs permission.
    - Recommend one choice based on your own review. Separate local results, CI, unresolved comments and untested behavior.
 
-   If your version has [cards](cards.md), put these points in the card. If the person has already given [written consent to land locally](#written-consent-to-land-locally), report your findings without repeating the question.
+   If your version has [cards](cards.md), put these points in the card. For [written decisions at ordinary gates](#written-decisions-at-ordinary-gates), report your findings without repeating a settled question.
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.
 6. **"Yes, but ..." is one of two things.** If the person wants to see the change before the goal goes on, use `reject`. If the worker can do it in its next step, use `pefleet approve ID --tell "the text"`: the gate opens at once, and the next step that has a worker gets the text. Look at which step that is. If it lands the work, as `land` in the shipped pipelines does, a change of the code belongs into `reject --to impl`: with `--tell`, the check `trunk/land` parks the goal for another look, and no other goal lands meanwhile. If it publishes the work in another way, perhaps nobody looks in between. Say so, and ask which of the two they mean. Pass on what the person said and add no wishes of your own. The command refuses a text if no step with a worker follows, and then approves nothing. If `pefleet help` does not list `--tell`, your version does not have it: ask whether to approve without the text or to `reject` with it.
 7. **A remark is a question or an order.** Find out which, and ask the person if it is not clear. Do not guess.
@@ -40,7 +40,24 @@ State scope in the existing final review question, including when checking or re
 
 Both routes to `L` approve local landing alone. The mirror target stays Building. Explain the explicit whole-issue alternative before approval. If that approval fails, check what changed and report it. Never silently fall back to a slice or replay the decision.
 
-If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the final review when the owner explicitly confirms that the work covers the entire linked issue. Explain both consequences in that review. An inbox `y` directly approves the goal alone, even on a whole-scope card. Building can persist after cleanup. The owner can use the command instead for Done after normal completion. Neither closes the issue. A clear scoped decision in chat or an authorized written reply suffices after the usual checks. Apply it once without asking again. Check for pending or applied verdicts first. Use ordinary approval for a generic yes or a slice. Never combine it with a review bypass. Use `pefleet issues --project-sync` to explain a skip or troubleshoot the project-sync inbox notice. See “Mirror progress to a Project” in ISSUES.md.
+If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the final review when the owner explicitly confirms that the work covers the entire linked issue. Explain both consequences in that review. The inbox `y` verdict directly approves the goal alone, even on a whole-scope card. Building can persist after cleanup. The owner can use the command instead for Done after normal completion. Neither closes the issue. A clear scoped decision in chat or an authorized written reply suffices after the usual checks. Apply it once without asking again. Check for pending or applied verdicts first. Use ordinary approval for a generic yes or a slice. Never combine it with a review bypass. Use `pefleet issues --project-sync` to explain a skip or troubleshoot the project-sync inbox notice. See “Mirror progress to a Project” in ISSUES.md.
+
+## Written decisions at ordinary gates
+
+Read `answer` and `text` from a successful `pefleet card --take` against the exact question and `card.decide`. On a binary card, even a worker's, honor a clear current decision once without asking again in chat. Written `y` and `n` mean yes and no in context. A recommendation grants nothing.
+
+For “Finish the review without merging?” at a final gate:
+
+- `y` or `Please finish` → Approve once without merging or posting.
+- `n` or `Not yet` → Leave the gate shut. A refusal alone orders no rework.
+- `Recheck the index` → Return with that feedback using `reject`.
+- `Are we finishing?` → Answer the question. Neither approve nor reject.
+
+Follow the stated effect of “no”. If the card says either conclusion finishes an evaluation, a clear “no” to pursuing the idea can authorize `approve` to finish it. If the reply or the defined “no” calls for rework, use `reject` with the person’s specific feedback. Never invent feedback. If missing, ask only what to change. Clarify ambiguous scope. Verify conditions first and follow point 6 for changes.
+
+Do points 1–3 yourself. Before acting require `fit` = `now`. Match the latest card revision and reply, and compare `goal`, `gate`, `since` and `commit` in `pefleet gates` with the record from before the take. Check the actual branch tip, files, target and following steps, including any [local landing](#written-consent-to-land-locally). Changed work needs fresh review and consent. Check REVIEW in inbox and follow [the review rules](#a-review-in-a-tool-of-the-person). Wait for open reviews, pending comments and errands to clear. A required review must finish before `approve`. It need not start before `reject`.
+
+Check queue, inbox and chat for later corrections and decisions already pending or applied. On replay or interruption verify earlier effects. Never repeat an action or act on uncertainty. Use [the answer reference](cards.md#writing-a-card) with `--from-answer` when supported. Stop if missing or refused.
 
 ## Written consent to land locally
 
@@ -48,13 +65,7 @@ If `PEFLEET_INBOX_TEST` is among the settings in the documentation of their vers
 
 If inbox offers local landing after the person types `y` in a reply, only the person may confirm it with `L`. Enter there sends text. A collected `y` is a written reply. Never replay it as an inbox action.
 
-Suppose the worker's card asks whether to land this change locally. Read the person's `answer` and `text` from a successful `pefleet card --take NAME` against `card.decide`. “Go ahead” or “Adelante” (Spanish for “Go ahead”) can settle that question. Judge the meaning in context. The worker's recommendation never grants permission.
-
-- “Can this land?” asks a question. Answer it. “No” rules out approval and by itself orders no rework. For “Yes, if …” verify the condition first and follow point 6 for requested changes. Ask only for what is missing. If “that one” could mean either of two goals, ask which one.
-- Do points 1–3 yourself. Check that `fit` is `now` and the goal, target branch and actual steps after approval match the question. Local consent covers no push, publication, deletion or extra permission.
-- Just before acting, compare `goal`, `gate`, `since` and `commit` in `pefleet gates` with your notes from before `--take`. Never carry a yes to another stop. Recheck the actual branch tip and files too. If the commit or files changed, review the new work and get fresh consent. Check REVIEW in `pefleet inbox` and follow [the review rules](#a-review-in-a-tool-of-the-person). Wait for required reviews, open reviews, pending comments or an errand to be resolved. If you cannot verify a fact, wait.
-- When acting on a taken reply, follow the [answer reference rule](cards.md#writing-a-card) if `pefleet help` lists `--from-answer`. Keep the approval limits below.
-- Check the queue, inbox and chat for a later correction (“Wait” cancels “Go ahead”) or a decision already pending or applied. Never repeat it. If the person clearly agreed and all checks pass, follow [scope at the final review](#scope-at-the-final-review) and approve once. Use `pefleet approve ID --whole-issue` for explicit confirmation of the entire linked issue at that review, or `pefleet approve ID` for local landing alone. Neither the wording nor the worker's authorship calls for another card or a yes in chat.
+“Go ahead” or “Adelante” can settle a local landing question under the [ordinary gate checks](#written-decisions-at-ordinary-gates). Follow [scope at the final review](#scope-at-the-final-review). Local consent covers no push, publication, deletion or extra permission.
 
 ## A gate for questions
 

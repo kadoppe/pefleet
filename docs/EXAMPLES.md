@@ -548,7 +548,7 @@ pr-123  gate    2/2 pick  -      -           waiting for review for 2s: read /ho
   ```
 
   For this, the agent writes the address of the pull request into `reviewing.json` in the state of the goal. Older copies of the example do not, so copy `get`, `review-pr.md` and `review-pr.json` again. A goal that is at its gate already gets the file only when its agent runs `get` again, after a `reject`, unless you write it yourself. Without a follower, the goal waits for you all the time.
-- **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. Both files stay, so another review later needs another ID, such as `pr-123-2`. Send before you approve, because the script needs the worktree.
+- **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. On a card asking just that question, a [written yes](OPERATING.md#yes-and-no-at-a-gate) lets the operator finish the review once. Neither route approves or merges anything on GitHub. Both files stay, so another review later needs another ID, such as `pr-123-2`. Send before you approve, because the script needs the worktree.
 
 **What is checked:** that the branch of the goal has no new commits, that git sees no changed files in its worktree, and the form of `comments.json`. pefleet does not notice anything else that the agent does. Your [rules for all steps](PIPELINES.md#prompt-files-and-rules) also reach this goal, so see that none of them asks for a commit or a push.
 

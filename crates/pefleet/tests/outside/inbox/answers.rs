@@ -849,6 +849,93 @@ fn timings(s: &Scene) -> Value {
 }
 
 #[test]
+fn written_review_decisions_are_messages_until_the_operator_acts_once() {
+    let gate =
+        crate::common::read(&crate::common::root().join("claude-plugin/skills/operate/gate.md"));
+    // Check the shipped examples against what the operator actually takes.
+    // The test supplies the verdict, just as the operator must.
+    // Pair synthetic Japanese replies with the English examples in the skill.
+    for (reply, example, outcome) in [
+        ("y", "y", "Approve once without merging"),
+        (
+            "\u{7d42}\u{4e86}\u{3067}\u{304a}\u{9858}\u{3044}\u{3057}\u{307e}\u{3059}",
+            "Please finish",
+            "Approve once without merging",
+        ),
+        ("n", "n", "Leave the gate shut"),
+        (
+            "\u{307e}\u{3060}\u{3067}\u{3059}",
+            "Not yet",
+            "Leave the gate shut",
+        ),
+        (
+            "\u{7d22}\u{5f15}\u{3092}\u{518d}\u{78ba}\u{8a8d}",
+            "Recheck the index",
+            "Return with that feedback",
+        ),
+        (
+            "\u{7d42}\u{4e86}\u{3057}\u{307e}\u{3059}\u{304b}",
+            "Are we finishing?",
+            "Answer the question",
+        ),
+    ] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            let rework = outcome == "Return with that feedback";
+            s.steps(&json!([
+                {"name":"inspect","prompt":"Review"},
+                {"name":"review","type":"gate","needs_review":rework}
+            ]));
+            s.run("add search Review --steps-file steps.json");
+            s.behave("search", "commit:work.txt");
+            s.run("tick");
+            s.run("tick");
+            let base = s.tip("main");
+            let tip = s.tip("pefleet/search");
+            let title = "Finish the review without merging?";
+            write_card(s, title);
+            let path = s.dir().join("card.json");
+            let mut card: Value = serde_json::from_str(&crate::common::read(&path)).unwrap();
+            card["decide"] = json!("Yes ends the review. No leaves it pending.");
+            write(&path, &card.to_string());
+            s.run(&format!(
+                "card --goal search --commit {} card.json",
+                tip.trim()
+            ));
+            let (mut view, _inbox) = s.view("inbox");
+            view.wait_until_it_shows("a write");
+            send(&mut view, "a");
+            view.wait_until_it_shows("To the agent, about");
+            send_later(&mut view, reply);
+            send_later(&mut view, "\r");
+            view.wait_until_it_shows("Not read yet.");
+            let answer: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+            assert_eq!(answer["answer"], "text");
+            assert_eq!(answer["text"], reply);
+            assert_eq!(answer["fit"], "now");
+            assert_eq!(s.step("search"), "2/2 review");
+            assert!(
+                gate.lines()
+                    .any(|line| line.contains(&format!("`{example}`")) && line.contains(outcome)),
+                "{reply}: {outcome}"
+            );
+            let key = answer["answer_ref"].as_str().unwrap();
+            if rework {
+                assert!(s.run("gates").contains(r#""needs_review":true"#));
+                s.run(&format!("reject --from-answer {key} search '{reply}'"));
+                assert_eq!(s.step("search"), "1/2 inspect");
+            } else if outcome == "Approve once without merging" {
+                let approve = format!("approve --from-answer {key} search");
+                s.run(&approve);
+                s.refused(&approve);
+                assert_eq!(s.status("search"), "done");
+            }
+            assert_eq!(s.tip("main"), base);
+        });
+    }
+}
+
+#[test]
 fn answer_timing_separates_take_from_application_and_delivery() {
     crate::scene::play_with_fake_clock(|s| {
         s.repository();
