@@ -225,3 +225,13 @@ fn blind_controls_keep_reversals_ties_and_abstentions() {
     // Reusing a genuine sample count says nothing about Windows.
     assert_eq!(report["missing"]["false"], json!(["uncertainty"]));
 }
+
+#[test]
+fn missing_paths_and_wrong_proposals_fail_closed() {
+    let child = Command::new("python3")
+        .current_dir(crate::common::root())
+        .args(["-IB", "tests/skill-evals/controls.py"])
+        .spawn()
+        .unwrap();
+    assert!(crate::common::Started(child).wait().unwrap().success());
+}

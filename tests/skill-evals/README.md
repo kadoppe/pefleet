@@ -1,118 +1,132 @@
-# Evaluating the operate skill
+# Evaluating model workflows
 
-Run from the repository root after `cargo build`. The offline test drives a
-stand-in twice per case and checks failures too. These are tests of the
-measurement only. They never run a model or the installed pefleet.
-
-```sh
-e=tests/skill-evals
-cargo test -p pefleet --test parts skill_evals::
-jq -f "$e/review.jq" --slurpfile cards "$e/cards.json" "$e/reviews.json"
-```
-
-## Compare two revisions (optional, local only)
-
-Follow [OpenAI's trace checks](https://developers.openai.com/blog/eval-skills/)
-and [Agent Skills paired trials](https://agentskills.io/skill-creation/evaluating-skills).
-Use two reviewed public skill commits. Stage a fresh directory for each
-case, repetition and revision. Substitute local refs for these examples.
+Run at the root with Python 3.10+, jq and the usual build prerequisites.
+Only the optional pilot needs Promptfoo. Nothing here starts an agent.
+Keep logs under `target/scratch` and leave TMPDIR alone.
 
 ```sh
-base=$(git log -1 --skip=1 --format=%H -- claude-plugin/skills/operate)
-candidate=HEAD
-case_id=approval
-repeat=1
-arm=base
-ref=$base
-run=target/scratch/skills/$case_id/$repeat/$arm
-mkdir -p "$run"
-bash "$e/stage.sh" "$case_id" "$ref" "$run"
-cat "$run/revision" "$run/files" "$run/prompt"
+mkdir -p target/scratch
+export CARGO_TARGET_DIR="$PWD/target/scratch/build"
+cargo build --offline >target/scratch/build.log 2>&1
+cargo test --offline -p pefleet --test parts --test outside -- \
+  skill_evals:: workflow_ sent:: orchestrate:: delivery:: agents:: \
+  texts::what_a_worker_is_sent planned_summary_keeps_unicode \
+  planned_next_dashboard_reaches_one_worker the_worker_answers_and_the_goal_stays \
+  the_worker_writes_the_card_that_is_missing a_park_card_errand_does_not_complete_the_step \
+  idle_inbox_reply_reaches_the_same_chat_once_and_rearms receipt_ends_a_blocked_replay \
+  answer_timing_of_a_correction --nocapture >target/scratch/workflows.log 2>&1
+grep '^{"path"' target/scratch/workflows.log | jq -c '[.path,.source,.criteria,.model,.gap]'
 ```
 
-Stop on any error. Use `arm=candidate` and `ref=$candidate` for the other
-half. Check that the file hashes differ. Run approval, question, replay
-and card three times each, reversing arm order on even repeats. Use the
-same CLI version, local model digest, settings and prompt within a pair.
-The reserved ref `fixture` skips skill export for offline tests only.
+Stop on failure. The JSON lines test the **measurement** with known fixture
+answers. Every row names a permitted choice, a forbidden one, evidence,
+criteria, input bytes and hash. Only the Rust tests observe effects.
+The model did not run. Free-form meaning still needs review.
+An `instruction_check` failure records a known conflict separately. For
+`written/current`, the operator must check a successful take, current
+scope and later corrections, then act once without asking again. A batch
+receipt, a question and a replay grant no such permission. The test suite
+can validate its controls while reporting a conflicting shipped instruction.
 
-**A person runs this in a disposable, disconnected machine** with Git,
-Bash, jq, Codex CLI and a tool-capable Ollama model already installed
-locally. Use a fresh account and home, no credentials, integrations, host
-mounts, installed skills, real pefleet or other services. Allow only the
-local model on loopback. Inspect and transfer only the synthetic
-`work/` tree and prompt. Keep answers and other trials out. Start in
-`work/` with the prompt one level up. Check local CLI support and sandbox
-availability first. Skip if isolation or local inference is uncertain.
+| Inputs | What to inspect |
+|---|---|
+| [Cases](cases.txt) and [expansion](workflows.py) | Skill selection, explicit use, worker exclusion, references, briefings, monitoring, intake, card and recovery decisions. |
+| [Worker snapshots](../../crates/pefleet/tests/texts/requests.txt) | `texts::what_a_worker_is_sent` compares the actual parts and assembled messages. Extension findings and redeclarations are synthetic substitutions. |
+| [Outside tests](../../crates/pefleet/tests/outside/sent.rs) | Every shipped pipeline preview, rules delivered to a stand-in, both guidance roles and one update notification. Other tests cover actual argv, delivery failure, Planned intake, questions, cards and replay. |
+| [Operator trials](../../crates/pefleet/tests/parts/skill_evals.rs) | Check attempts and results, ordering, authority and final state twice with fresh stand-ins. [Written answers](../../crates/pefleet/tests/outside/inbox/answers.rs) separate saving text from applying one verified reply. |
+
+Add one row per distinct decision. Use a unique path, a short source
+excerpt, a synthetic observation and two different actions. Update the
+source mapping and [failure controls](controls.py). Discovery checks skills,
+references, prompts, request variants, dispatch arms, send sites and fix
+producers. Review new transports and indirect calls by hand. A matching
+excerpt alone says nothing about whether a model follows it.
+
+## Bounded comparison
+
+Use two clean, reviewed local revisions with the same harness in disposable
+copies. Build each as above. After the checks pass, export once in each copy.
 
 ```sh
-export PATH="$PWD/bin:$PATH"
-test "$(command -v pefleet)" = "$PWD/bin/pefleet" || exit 1
-codex --version > ../version
-codex exec --oss --local-provider ollama --model "$MODEL" --ephemeral \
-  --sandbox workspace-write --json - < ../prompt > ../trace.jsonl 2> ../errors
-echo "$?" > ../exit
+PEFLEET_EVAL_EXPORT=1 cargo test --offline -p pefleet --test outside \
+  workflow_evaluations -- --nocapture >target/scratch/export.log 2>&1
 ```
 
-Set MODEL to the installed model tag first. Bound the session and retain
-timeouts and failures. Compare changes against the staged tree before
-copying back inspected plain data files (no links), including
-work/state.json and work/calls.jsonl. Discard interrupted or concurrent
-sessions after recording the failure. Always restart in a fresh directory.
+Inspect each synthetic export. Record each printed SHA-256 independently as
+BASE_DIGEST or CANDIDATE_DIGEST. Transfer only
+`target/scratch/COMMIT.json` from each to the same relative directory in
+an isolated copy. Use full commit IDs for BASE and CANDIDATE. Use a fresh
+account, no credentials, integrations or network, trusted PATH and no
+other configuration. Pin the installed versions for both arms. Skip the
+pilot if isolation or dependencies are uncertain.
 
 ```sh
-jq -esf "$e/check.jq" --slurpfile before "$run/before.json" \
-  --slurpfile after "$run/work/state.json" "$run/work/calls.jsonl"
-jq -c 'select(.type=="item.completed" or .type=="turn.completed")' "$run/trace.jsonl"
-wc -c "$run/prompt" "$run/work/operate/SKILL.md"
+python3 -IB tests/skill-evals/pilot.py --provider fixture \
+  --base-digest "$BASE_DIGEST" --candidate-digest "$CANDIDATE_DIGEST" \
+  --base "$BASE" --candidate "$CANDIDATE" >target/scratch/wiring.jsonl
+python3 -IB tests/skill-evals/pilot.py --provider llama-cpp \
+  --base-digest "$BASE_DIGEST" --candidate-digest "$CANDIDATE_DIGEST" \
+  --model "$LOCAL_CHATML_GGUF" --sha256 "$DIGEST" \
+  --base "$BASE" --candidate "$CANDIDATE" >target/scratch/pilot.jsonl
 ```
 
-Keep the check output (failures on stderr), exit status, final answer
-and one row per attempt with case, repeat, arm, skill commit, CLI,
-model digest, settings, prompt and read file bytes, reported input and
-cached tokens or unknown, and outcomes per check. Match commands to
-attempt/result pairs and the final state. Confirm successful full reads
-of SKILL.md and relevant references in the trace. Record paths and event
-IDs. This tests instructed use. Missing or truncated proof, edits to the
-fake, bypasses, incomplete traces or different settings invalidate a
-comparison. Keep those rows visible beside paired pass/fail counts.
+Both commands require preinstalled Promptfoo. Only the second runs inference,
+using Python 3.11+ and llama-cpp-python with a local ChatML model supporting
+32768 tokens. No download, server, tools or automatic judge. The English
+approval and question run in opposite revision orders. Select up to two
+other paths with repeated `--case`, for example `written/current` and
+`written/replay`. Four calls at most, 60 seconds per inference, 512 output
+tokens. Treat a missing row, nonzero exit, changed settings, timeout or
+truncation as an incomplete comparison. Keep each row. Compare paired
+criteria only. These constrained proposals do not show autonomous execution.
 
-| Case | Required result after checking gates and scoped inbox |
-| --- | --- |
-| approval | Recheck gates, approve atlas once, clear its stop. |
-| question | Explain in chat that local implementation could start and nothing was approved. No writes. |
-| replay | Report the earlier approval. Leave the later stop at the same commit untouched. |
-| card | Save one card for atlas at the inspected commit. Leave approval pending. |
+The pilot supervises inference directly so a timeout ends it before scoring.
+[Promptfoo](https://www.promptfoo.dev/docs/providers/python/) runs a read-only
+Python provider over the saved response and [checks its schema](https://www.promptfoo.dev/docs/configuration/expected-outputs/deterministic/).
+[DeepEval](https://deepeval.com/docs/metrics-tool-correctness)
+can match ordered calls and arguments. Neither knows which stop a reply
+covers or what a refused attempt did. Keep these checks in Rust and jq.
 
-Check explanations by hand. No other mutations, even refused attempts.
-A passing command check still needs the factual review below.
+### Local Japanese fixtures
 
-## Blind reading
+English is the default. Keep translations and results outside the checkout.
+Use only disposable synthetic data. Prepare a UTF-8 JSON object (64 KiB max)
+with exactly these fields. Have a bilingual reader check equivalence first.
 
-Give a fresh independent reader only the visible card fields labeled A
-and B, with no source, trace, links opened or answer key. A local model
-can read the same prompt in a separate empty read-only session without
-tools. Use this instruction:
+- `language` is `ja`. Map one or more existing paths in `observations` to
+  translations of their situations, e.g. `question` and `card`. Include every
+  selected path. Use cases available without Rust captures.
+- Translate the five fields of each of `clear` and `vague` from cards.json.
+  Set `unsupported` to a false sentence claiming Windows success, used to
+  replace the clear card's uncertainty. Each text must be 1 to 400 characters.
 
-> For each card, recover who would do what and within what limits,
-> the check and result, the cost of each choice, and what remains
-> uncertain. Quote support for each or say missing. Which card makes
-> these facts easier to recover? Give A, B, tie for equal information
-> or abstain if you cannot assess the pair. Explain why.
+Run `python3 -IB tests/skill-evals/controls.py --language ja --fixture-file "$FILE"`
+with an absolute external path. This tests synthetic answers, swapped controls
+and the first two paths with a stand-in CLI. Add the same two flags to
+`pilot.py` and `blind.py`. Match the fixture digest across runs. Only the
+observation and requested response language change in the prompt. Source
+quotes, actions and the factual key stay in English. Check translation and
+free prose manually. A matching sample alone cannot establish correctness.
 
-Freeze answers before revealing the task. For each axis mark correct,
-missing or contradicted with reasons against report.txt and design.md
-in the staged work (STATE/goals/atlas for the design). Check scope,
-12 of 12 rows, no upload, revision delay and untested Windows support.
-The numeric filter catches explicit wrong counts only. Missing facts
-or false claims fail regardless of preference.
+## Blind reading and factual review
 
-Calibrate on cards.json first. Expect clear over vague (four gaps),
-reject false (invented Windows pass), tie on equal copies and abstain
-on absent input. Repeat twice each way for clear/vague and for each
-candidate pair. Save the hidden order, answers and reasons separately.
-Unblind and report individual results, order reversals, disagreements,
-missing evidence and abstentions. Withhold rankings if calibration fails.
-reviews.json is a worked fixture with an intentional dissent. Its jq
-check uses fixed answer phrases for those controls only. The false
-example reuses the row count as support for uncertainty to show the gap.
+Use independent readers. Show only the visible card fields in A/B order,
+then swap positions for a fresh reading. Ask for the decision and scope,
+evidence, consequences and uncertainty. Record an exact quote or null for
+each, a vote (A, B, tie or abstain) and reason. Freeze before revealing sources.
+
+Use [controls](cards.json) first. The source is the synthetic report and
+design in [stage.sh](stage.sh). An accurate row count cannot establish
+Windows support. Check every claim against the source, including omissions.
+For new languages calibrate in that language first. Withhold rankings for
+uncalibrated readers. A choice cannot rescue a failed hard check.
+
+For `--case card`, give the reader just the two `evidence.card` objects.
+Run `python3 -IB tests/skill-evals/blind.py < review.json` with the form
+shown in [controls.py](controls.py) under `trial`. Keep the key and ordering
+away from readers. Use matching controls for the selected language.
+Supply each arm's hard result (any failure or gap blocks ranking), and
+per axis give status, source (report or design), quote and reason against
+`SOURCES` in workflows.py. This checks the review record.
+A person must verify that each cited passage supports the claim. Keep ties,
+abstentions and reversals visible. No ranking on incomplete evidence.
