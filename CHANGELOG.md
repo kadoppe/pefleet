@@ -4,6 +4,18 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.28.0 - 2027-01-01
+
+### Added
+
+- New queues recover inbox replies when the original operator returns. Older queues without a monitoring record ask once. Explicit stops persist.
+- The operator can compare chat and inbox replies and hold conflicting answers. An owning Codex client can deliver separate tool events with paid consent. Stock Codex CLI still needs a return to the chat for reliable collection.
+- `pefleet doctor` points out instructions repeated across worker rules or copied from an applicable shipped instruction. `pefleet preview` shows their sources and rule sizes without changing what the worker gets.
+
+### Fixed
+
+- `pefleet inbox` no longer confirms an answer when a busy machine reads an early Enter late or when Enter comes with other text.
+
 ## 0.27.1 - 2027-01-01
 
 ### Fixed
