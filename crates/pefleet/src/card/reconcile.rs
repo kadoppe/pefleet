@@ -22,12 +22,12 @@ struct Request {
     complete: Option<String>,
 }
 
-fn show(state: &str, snapshot: &str, record: Option<&Record>, reserved: bool) {
-    say(&json!({"state":state,"snapshot":snapshot,
+fn response(state: &str, snapshot: &str, record: Option<&Record>, reserved: bool) -> String {
+    json!({"state":state,"snapshot":snapshot,
         "reservation":record.filter(|_|reserved).map(|r|&r.token),
         "conflict":record.filter(|r|r.state==State::Held).map(|r|&r.token)
     })
-    .to_string());
+    .to_string()
 }
 
 pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
@@ -71,7 +71,7 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
     {
         return told(STALE);
     }
-    let _queue = e.lock()?;
+    let queue_lock = e.lock()?;
     let owner = wake::recovery::recipient(e)?;
     let queue = e.store.read()?;
     queue.check_usable().map_err(|err| err.to_string())?;
@@ -90,6 +90,13 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
         .filter(|card| card == &found)
         .ok_or_else(|| STALE.to_string())?;
     let revision = id(&card);
+    if card
+        .answers
+        .last()
+        .is_some_and(|a| a.taken_at.is_none() || a.taken_by.is_none() || a.taken_by != e.asker())
+    {
+        return told("Take the current reply in the original chat first. Check any prior reader.");
+    }
     let scope = digest(json!([revision, request.scope]).to_string());
     let replies: Vec<_> = card
         .answers
@@ -98,6 +105,8 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
             digest(
                 json!([
                     a.at,
+                    a.taken_at,
+                    a.taken_by,
                     a.via,
                     a.answer,
                     a.text,
@@ -119,7 +128,7 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
         .unwrap_or_default();
     let prior = ledger.get(&scope);
     let Some(token) = request.snapshot else {
-        show(
+        let result = response(
             match prior.map(|r| &r.state) {
                 None => "pending",
                 Some(State::Held) => "held",
@@ -130,6 +139,8 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
             prior,
             false,
         );
+        drop((locked, queue_lock));
+        say(&result);
         return Ok(());
     };
     if token != snapshot {
@@ -139,19 +150,20 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
         let record = ledger
             .get_mut(&scope)
             .filter(|r| {
-                r.state == State::Reserved && r.token == reservation && r.replies == replies
+                r.state == State::Reserved
+                    && r.token == reservation
+                    && r.replies == replies
+                    && r.snapshot == snapshot
             })
             .ok_or_else(|| STALE.to_string())?;
         record.state = State::Applied;
         card.rest.insert(KEY.into(), json!(ledger));
         locked.write(&card)?;
-        show("applied", &snapshot, None, false);
+        drop((locked, queue_lock));
+        say(&response("applied", &snapshot, None, false));
         return Ok(());
     }
     let inbox = if let Some(a) = card.answers.last() {
-        if a.taken_by.is_some() && a.taken_by != e.asker() {
-            return told(STALE);
-        }
         let value = match a.answer {
             Kind::Yes => json!(true),
             Kind::No => json!(false),
@@ -165,6 +177,18 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
     };
     let chat = request.choice.map(|v| digest(v.to_string()));
     let message = request.message.map(digest);
+    // A changed scope cannot make the same submitted decision spendable again.
+    if ledger.iter().any(|(key, record)| {
+        key != &scope
+            && (message
+                .as_ref()
+                .is_some_and(|m| record.messages.contains(m))
+                || replies
+                    .last()
+                    .is_some_and(|r| record.replies.last() == Some(r)))
+    }) {
+        return told("This answer belongs to another scope. Clarify the intended action.");
+    }
     let mut messages = prior.map(|r| r.messages.clone()).unwrap_or_default();
     if request.corrects.is_some()
         && prior.is_none_or(|r| r.state == State::Held)
@@ -186,7 +210,8 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
     );
     let state = match decision {
         Decision::Check | Decision::Applied => {
-            show(
+            drop((locked, queue_lock));
+            say(&response(
                 if matches!(decision, Decision::Applied) {
                     "applied"
                 } else {
@@ -195,7 +220,7 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
                 &snapshot,
                 None,
                 false,
-            );
+            ));
             return Ok(());
         }
         Decision::Hold => State::Held,
@@ -203,6 +228,7 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
     };
     let reserved = state == State::Reserved;
     let record = Record {
+        snapshot: snapshot.clone(),
         state,
         choice: chat.or(inbox).ok_or_else(|| STALE.to_string())?,
         replies,
@@ -212,11 +238,12 @@ pub(super) fn run(e: &Engine, args: &[&str]) -> Done {
     ledger.insert(scope.clone(), record);
     card.rest.insert(KEY.into(), json!(ledger));
     locked.write(&card)?;
-    show(
+    drop((locked, queue_lock));
+    say(&response(
         if reserved { "reserved" } else { "held" },
         &snapshot,
         ledger.get(&scope),
         reserved,
-    );
+    ));
     Ok(())
 }

@@ -66,6 +66,7 @@ class Watch:
         self.continuous = False
         self.advisory = False
         self.event_owner = None
+        self.transport_lost = False
 
     def check(self):
         require(self.host.attached is self.attachment and self.host.thread == self.thread,
@@ -212,6 +213,11 @@ class Watch:
         task = asyncio.create_task(self.host.request(method, params))
         try:
             return await asyncio.wait_for(asyncio.shield(task), 10)
+        except (ConnectionError, asyncio.TimeoutError):
+            if (self.event_owner and method in ("thread/read", "thread/loaded/list")
+                    and self.phase in ("listening", "waiting")):
+                self.transport_lost = True
+            raise
         finally:
             if not task.done():
                 task.cancel()
@@ -525,9 +531,13 @@ class Watch:
         except Exception:
             self.error = "Delivery unknown. Check the original chat and monitor status"
         finally:
-            if self.continuous and self.error:
+            # On a lost read the reconnect callback must still check the
+            # durable phase and spend a retry before starting another reader.
+            if self.continuous and self.error and not self.transport_lost:
                 with suppress(Exception):
                     await self.suspend()
+            elif self.transport_lost:
+                self.error = "Original host disconnected. Check recovery on reconnect."
             await self.stop()
 
     @asynccontextmanager

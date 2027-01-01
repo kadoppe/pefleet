@@ -1294,6 +1294,8 @@ These keys and events [keep their meaning](STABILITY.md), except for [what can s
 
 ### Chat and inbox
 
+Use the ordinary `pefleet card --take` procedure for a pending reply before comparing it with chat. The operator must be the recorded reader. To return to foreground after revocation, reconcile prior effects, stop the old reader and explicitly use `pefleet monitor off` then `pefleet monitor on` before the next attachment. This leaves the retired grant invalid.
+
 Keep using the original chat. On a new queue the updated operate skill attaches at personal operator setup. It checks for saved replies on return and between tasks without a restart command. Merely opening inbox, even in several windows, starts no reader or paid turn. The queue keeps replies through outages. Check the recovery message on the answered card. If access fails, restore the original operator's access to the same local queue. If an older queue has no monitoring record, answer once in the original conversation. Older versions could leave no record of an explicit stop.
 
 **Stock Codex CLI 0.180.0 may still need your next message.** A skill cannot wake an idle conversation. The [App Server](https://developers.openai.com/codex/app-server/) supports tool output, but a separate writer cannot order it with local input, including Japanese conversion and queued corrections. A thread can appear idle during editing. Never run the exclusive hint helper alongside normal typing. If already using hints, revoke them and reconcile any submitted messages before changing modes. Claude Code keeps its native Monitor and its existing consent requirements.

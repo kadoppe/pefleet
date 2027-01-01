@@ -12,6 +12,7 @@ pub enum State {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
+    pub snapshot: String,
     pub state: State,
     pub choice: String,
     pub replies: Vec<String>,
@@ -80,6 +81,7 @@ mod tests {
             Decision::Reserve
         ));
         let held = Record {
+            snapshot: "current".into(),
             state: State::Held,
             choice: "a".into(),
             replies: vec![],

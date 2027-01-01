@@ -1204,6 +1204,7 @@ fn shared_chat_holds_conflicts_and_spends_a_corrected_answer_once() {
         s.set("CODEX_THREAD_ID", OWNER);
         attached(s);
         crate::inbox::answer_in_the_file(s);
+        s.run("card --take --goal search");
         let command = "card --reconcile --goal search decision.json";
         let ask = |args: Value| {
             write(&s.dir().join("decision.json"), &args.to_string());
@@ -1254,5 +1255,46 @@ fn shared_chat_preserves_composition_then_delivers_two_tool_events() {
         }
         s.run("monitor off");
         host.hear("stopped");
+    });
+}
+
+#[test]
+fn shared_chat_explicit_restart_after_revoke_recovers_only_foreground() {
+    play_on_one_terminal(|s| {
+        let (command, old_epoch) = bound_watch(s, 2);
+        let watch = command.replace("--max-attempts 2 --minutes 5", "--continuous");
+        assert_eq!(attached(s)["mode"], "foreground");
+        let (mut child, _) = s.in_background_to(&watch, "native");
+        s.wait_until("live", || s.home().join("monitor-wake.json").exists());
+        let run = inspect(s)["run"].as_str().unwrap().to_string();
+        s.run(&format!("monitor revoke {run}"));
+        child.ends();
+        s.refused(&attach(s));
+        s.run("monitor off");
+        s.run("monitor on");
+        let fresh = attached(s);
+        assert_eq!(fresh["mode"], "foreground");
+        assert_ne!(fresh["epoch"], old_epoch);
+        assert_eq!(attached(s), fresh);
+        assert_eq!(inspect(s)["valid"], false);
+        assert_eq!(poll(s)["batch"], Value::Null);
+    });
+}
+
+#[test]
+fn shared_chat_an_unknown_reader_blocks_the_response() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        attached(s);
+        crate::inbox::answer_in_the_file(s);
+        let command = "card --reconcile --goal search decision.json";
+        let file = s.dir().join("decision.json");
+        write(&file, r#"{"scope":"reply"}"#);
+        s.refused(command);
+        s.forget("CODEX_THREAD_ID");
+        s.run("card --take --goal search");
+        s.set("CODEX_THREAD_ID", OWNER);
+        s.refused(command);
     });
 }

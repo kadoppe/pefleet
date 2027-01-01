@@ -10,9 +10,38 @@ const BLOCKED: &str = "Check recovery in the original chat. Preserve replies and
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 enum Policy {
     Default,
-    Activating { owner: String },
-    Pending { owner: String, generation: String },
-    Attached { owner: String, epoch: String },
+    Restart {
+        retired: String,
+    },
+    Activating {
+        owner: String,
+        retired: Option<String>,
+    },
+    Pending {
+        owner: String,
+        generation: String,
+    },
+    Attached {
+        owner: String,
+        epoch: String,
+        retired: Option<String>,
+    },
+}
+
+impl Policy {
+    fn retired(&self) -> Option<&str> {
+        match self {
+            Self::Restart { retired } => Some(retired),
+            Self::Attached { retired, .. } | Self::Activating { retired, .. } => retired.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+// Only an explicit off/on can mark an older grant as historical.
+fn active(e: &Engine) -> Result<Option<super::Run>, String> {
+    let retired = read(&e.settings.home)?;
+    Ok(previous(e)?.filter(|run| retired.as_ref().and_then(Policy::retired) != Some(&run.run)))
 }
 
 fn read(home: &Path) -> Result<Option<Policy>, String> {
@@ -55,7 +84,8 @@ pub fn attach(e: &Engine, expected: &str, args: &[&str]) -> Result<Value, String
     if !missing && monitor::read(home)? == State::Off {
         return Err("Monitoring is off".into());
     }
-    let prior = previous(e)?;
+    let retired = policy.as_ref().and_then(Policy::retired).map(str::to_owned);
+    let prior = active(e)?;
     if let Some(run) = prior {
         if !args.is_empty() || run.owner != who || run.revoked || !run.valid(e)? {
             return Err(BLOCKED.into());
@@ -94,7 +124,7 @@ pub fn attach(e: &Engine, expected: &str, args: &[&str]) -> Result<Value, String
             }
             _ => return Err(BLOCKED.into()),
         },
-        Some(Policy::Attached { owner, epoch })
+        Some(Policy::Attached { owner, epoch, .. })
             if args.is_empty()
                 && owner == who
                 && !missing
@@ -102,12 +132,19 @@ pub fn attach(e: &Engine, expected: &str, args: &[&str]) -> Result<Value, String
         {
             return Ok(json!({"mode":"foreground","epoch":epoch}));
         }
-        Some(Policy::Activating { owner }) if owner == who && args.is_empty() => {}
+        Some(Policy::Activating { owner, .. }) if owner == who && args.is_empty() => {}
+        Some(Policy::Restart { .. }) if !missing && args.is_empty() => {}
         Some(Policy::Default) | None if args.is_empty() => {}
         _ => return Err(BLOCKED.into()),
     }
     // Keep the owner if activation is interrupted between file replacements.
-    save(e, Policy::Activating { owner: who.clone() })?;
+    save(
+        e,
+        Policy::Activating {
+            owner: who.clone(),
+            retired: retired.clone(),
+        },
+    )?;
     if missing {
         monitor::save(e, State::Ready)?;
     }
@@ -118,6 +155,7 @@ pub fn attach(e: &Engine, expected: &str, args: &[&str]) -> Result<Value, String
         Policy::Attached {
             owner: who,
             epoch: epoch.clone(),
+            retired,
         },
     )?;
     Ok(json!({"mode":"foreground","epoch":epoch}))
@@ -127,7 +165,9 @@ pub fn attach(e: &Engine, expected: &str, args: &[&str]) -> Result<Value, String
 pub fn guard(e: &Engine) -> Result<Option<String>, String> {
     let home = &e.settings.home;
     match read(home)? {
-        Some(Policy::Attached { owner: who, epoch }) => {
+        Some(Policy::Attached {
+            owner: who, epoch, ..
+        }) => {
             safe_directory(home)?;
             if owner(e)? != who || monitor::epoch(home)?.as_ref() != Some(&epoch) {
                 return Err(BLOCKED.into());
@@ -140,12 +180,16 @@ pub fn guard(e: &Engine) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn reset(e: &Engine) -> Result<(), String> {
-    save(e, Policy::Default)
+    let policy = match previous(e)? {
+        Some(run) => Policy::Restart { retired: run.run },
+        None => Policy::Default,
+    };
+    save(e, policy)
 }
 
 pub fn foreground(e: &Engine) -> Result<Option<String>, String> {
     let epoch = guard(e)?;
-    if epoch.is_some() && previous(e)?.is_some() {
+    if epoch.is_some() && active(e)?.is_some() {
         return Err(BLOCKED.into());
     }
     Ok(epoch)
@@ -156,10 +200,22 @@ pub fn description(home: &Path) -> Result<String, String> {
     if load(home, monitor::RECORD)?.is_some() && monitor::read(home)? == State::Off {
         return Ok("Monitoring off. Leave replies saved until explicitly enabled.".into());
     }
-    if let Some(v) = load(home, super::FILE)? {
+    if let Some(v) = load(home, super::FILE)?
+        && (v["run"].as_str().is_none()
+            || v["run"].as_str() != policy.as_ref().and_then(Policy::retired))
+    {
         let run: super::Run = serde_json::from_value(v).map_err(|_| BLOCKED)?;
         if run.revoked {
             return Ok("Wake revoked. Reconcile in the original chat before a new grant.".into());
+        }
+        if monitor::epoch(home)?.as_ref() != Some(&run.epoch) {
+            return Ok("Grant expired. Check the original chat before any new grant.".into());
+        }
+        if run.continuous.is_none() && (run.remaining == 0 || super::now() >= run.expires) {
+            return Ok(
+                "Paid wake limit reached. Reconcile in the original chat. No automatic renewal."
+                    .into(),
+            );
         }
         if let Some(c) = run.continuous {
             if c.suspended.is_some() || run.phase == super::Phase::Uncertain {
@@ -186,7 +242,7 @@ pub fn description(home: &Path) -> Result<String, String> {
     Ok(match policy {
         Some(Policy::Default) => "Recovery on. Set up the operator in the original chat.",
         Some(Policy::Attached{epoch,..}) if monitor::epoch(home)?.as_ref()==Some(&epoch) =>
-            "Automatic on return to original chat. Idle wake needs an input-safe host and separate paid consent.",
+            "Automatic on return to original chat. No paid wake grant. Idle wake requires a host that coordinates typing and separate consent.",
         Some(Policy::Pending{..}) | None if load(home,monitor::RECORD)?.is_none() =>
             "Previous setting unknown. Confirm recovery once in the original chat.",
         _ => "Check operator access in the original chat before collection.",
@@ -195,7 +251,7 @@ pub fn description(home: &Path) -> Result<String, String> {
 
 pub(crate) fn recipient(e: &Engine) -> Result<String, String> {
     let epoch = guard(e)?;
-    if let Some(run) = previous(e)? {
+    if let Some(run) = active(e)? {
         if run.owner != owner(e)?
             || !run.valid(e)?
             || !run.live(e)

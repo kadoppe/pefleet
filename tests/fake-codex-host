@@ -52,6 +52,7 @@ class Host:
         self.replace_receipt = False
         self.event_owner = "b" * 64 if mode == "shared" else None
         self.composing = mode == "shared"
+        self.disconnect = False
 
     def accepts_tool_output(self):
         assert self.dispatch.locked()
@@ -82,6 +83,8 @@ class Host:
             self.reads += 1
             if self.reads > 2 and not self.ready:
                 self.busy.set()
+                if self.disconnect:
+                    raise ConnectionError("lost before submission")
             assert params["includeTurns"] is False
             state = "active" if not self.ready else "idle"
             return {"thread": {"id": self.thread, "cwd": os.getcwd(), "status": {"type": state}}}
@@ -194,6 +197,7 @@ async def main():
     await refused(wrong.arm(**grant))
     watch.bind()
     if mode == "shared":
+        host.disconnect = True
         await watch.arm_events(epoch=grant["epoch"])
     elif mode == "ongoing":
         await watch.arm_continuous(epoch=grant["epoch"])
@@ -240,6 +244,8 @@ async def main():
         await host.busy.wait()
         # An owning client restarts before dispatch. Its private grant survives.
         previous = watch.run
+        await watch.task
+        assert watch.error and not host.starts
         await watch.close()
         host = Host()
         watch = Watch(host, program, home, owner, dict(os.environ))
