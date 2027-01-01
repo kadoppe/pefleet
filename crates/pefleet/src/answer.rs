@@ -787,6 +787,17 @@ fn into_card(
     }
     if matches!(say, Say::Back) {
         if !is_as_shown(&card) {
+            // Reading the displayed answer changes its receipt, not its identity.
+            let mut displayed = shown.answers.clone();
+            if let (Some(last), Some(current)) = (displayed.last_mut(), card.answers.last())
+                && current.taken_at.is_some()
+            {
+                last.taken_at = current.taken_at;
+                last.taken_by.clone_from(&current.taken_by);
+                if displayed == card.answers {
+                    return Err("Too late: somebody has read it already.".into());
+                }
+            }
             return Err("There is another answer now. Look at that first.".into());
         }
         if card.waiting_answer().is_none() {
