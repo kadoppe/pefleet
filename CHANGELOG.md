@@ -4,6 +4,15 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.27.1 - 2027-01-01
+
+### Fixed
+
+- Continuous monitoring can keep the original local Codex CLI, bound client or Claude Code Monitor listening after a gap without spending another wake on an unchanged answer. Explicit ongoing consent allows paid turns without a count or time limit. Trials keep their limits. Uncertain sends suspend for reconciliation. Verify idle delivery separately.
+- Slack mentions `status` and `drafts` can read the new state when the listener replaces it during a read.
+- The daemon accounts for sleep during a round before warning about uncollected queue events or starting a new grace period after collection.
+- The shipped prompts and skills now distinguish a finished change from a verified user result and carry missing checks into review and follow-up.
+
 ## 0.27.0 - 2026-12-31
 
 ### What you have to do
