@@ -448,26 +448,31 @@ class Advisory(Watch):
     """Only the original operator may collect. A CLI result never does."""
 
     async def start(self, args):
+        self.shared_hint = (args.allow_shared_paid_notices is not None
+                            or args.resume_shared is not None)
         usage = await capability(self.program, "help")
         require(all(word in usage for word in (
-            "monitor watch --bound STATE --if-on EPOCH --continuous", "--hint",
+            "monitor watch --bound STATE --if-on EPOCH --continuous",
+            "--shared-hint" if self.shared_hint else "--hint",
             "monitor recover RUN GENERATION", "monitor finish RUN NOTICE",
             "monitor status --json STATE")), "Update pefleet and the operate skill together")
         queue = await capability(self.host.codex, "queue", "--help")
         require("--thread" in queue and "--message" in queue, "No local CLI queue support")
         await asyncio.wait_for(self.host.connect(), 5)
         self.advisory = True
-        if args.resume_continuous:
-            run, generation, epoch = args.resume_continuous
+        if args.resume_continuous or args.resume_shared:
+            run, generation, epoch = args.resume_continuous or args.resume_shared
             await self.resume_continuous(run=run, generation=decimal(generation), epoch=epoch)
         else:
-            await self.arm_continuous(epoch=args.allow_continuous_paid_notices)
+            await self.arm_continuous(epoch=args.allow_shared_paid_notices
+                                      or args.allow_continuous_paid_notices)
         print("Continuous hints ready. Wake unverified.", flush=True)
         await self.task
         require(not self.error, self.error or "Continuous hints stopped")
 
-    async def settled(self):
-        state = await self.inspect()
+    async def settled(self, state=None):
+        if state is None:
+            state = await self.inspect()
         if state["confirmed"] == self.batch:
             receipt = (await sample(self))["collected"]
             require(receipt and receipt["id"] == self.batch, "Conflicting receipt")
@@ -482,6 +487,28 @@ class Advisory(Watch):
             if await self.settled():
                 return "collected"
 
+    async def ready_to_send(self, sequence):
+        # Keep this one unsent reservation while the person uses chat.
+        # A reader or process restart cannot resume a reserved submission.
+        while True:
+            await self.loaded()
+            idle = await self.status() == "idle"
+            state = await self.inspect()
+            if await self.settled(state) or state["phase"] == "reading":
+                return False
+            require(state["phase"] == "reserved" and state["notice"] == self.notice
+                    and self.child.returncode is None, "Reservation changed")
+            self.check()
+            # Only the queue knows when the reservation began, including
+            # time spent writing the durable marker. Older exclusive helpers
+            # can run against versions without this field.
+            require(state.get("overdue", self.shared_hint) is False, "Receipt overdue")
+            if idle and self.host.activity == sequence:
+                return True
+            require(self.shared_hint, "Input changed during reservation")
+            await asyncio.sleep(1)
+            sequence = self.host.activity
+
     async def hint(self):
         while not await self.settled():
             sequence = self.host.activity
@@ -490,32 +517,27 @@ class Advisory(Watch):
                 await asyncio.sleep(1)
                 continue
             state = await self.inspect()
+            if await self.settled(state):
+                return
             if state["phase"] == "reading":
                 break
             require(state["phase"] == "offered", "Unexpected dispatch state")
-            await self.pending()
-            if sequence != self.host.activity:
-                continue
             try:
+                await self.pending()
+                if sequence != self.host.activity:
+                    continue
                 await self.command("dispatch", self.run, self.notice, "reserve")
             except Unavailable:
-                if await self.settled():
+                # A foreground turn can collect between any two reads.
+                state = await self.inspect()
+                if await self.settled(state):
                     return
-                if (await self.inspect())["phase"] == "reading":
+                if state["phase"] == "reading":
                     break
                 raise
             reserve(self.state, self.batch, self.identities[1])
-            await self.loaded()
-            if await self.settled():
-                return
-            if (await self.inspect())["phase"] == "reading":
+            if not await self.ready_to_send(sequence):
                 break
-            require(await self.status() == "idle" and self.host.activity == sequence,
-                    "Input changed during reservation")
-            state = await self.inspect()
-            require(state["phase"] == "reserved" and state["notice"] == self.notice
-                    and self.host.activity == sequence and self.child.returncode is None,
-                    "Reservation changed")
             guard = asyncio.create_task(self.guard())
             try:
                 submitted = await submit(self, self.host, guard)
@@ -531,9 +553,10 @@ class Advisory(Watch):
             try:
                 await self.command("dispatch", self.run, self.notice, "submitted")
             except Unavailable:
-                if await self.settled():
+                state = await self.inspect()
+                if await self.settled(state):
                     return
-                require((await self.inspect())["phase"] == "reading", "Submission unknown")
+                require(state["phase"] == "reading", "Submission unknown")
             break
         until = time.monotonic() + RECEIPT_LIMIT
         while not await self.settled():
@@ -559,6 +582,9 @@ async def main():
     mode.add_argument("--allow-paid-notice", action="store_true")
     mode.add_argument("--allow-paid-notices", metavar="EPOCH")
     mode.add_argument("--allow-continuous-paid-notices", metavar="EPOCH")
+    mode.add_argument("--allow-shared-paid-notices", metavar="EPOCH",
+                      help="Allow ongoing automatic starts alongside ordinary chat")
+    mode.add_argument("--resume-shared", nargs=3, metavar=("RUN", "GENERATION", "EPOCH"))
     mode.add_argument("--resume-continuous", nargs=3, metavar=("RUN", "GENERATION", "EPOCH"))
     parser.add_argument("--max-attempts", type=decimal)
     parser.add_argument("--minutes", type=decimal)
@@ -566,9 +592,12 @@ async def main():
     flags = [word.split("=")[0] for word in sys.argv[1:] if word.startswith("--")]
     if len(set(flags)) != len(flags):
         parser.error("Repeated option")
-    ongoing = args.allow_continuous_paid_notices is not None or args.resume_continuous is not None
+    resume = args.resume_continuous or args.resume_shared
+    grant = (args.allow_shared_paid_notices if args.allow_shared_paid_notices is not None
+             else args.allow_continuous_paid_notices)
+    ongoing = grant is not None or resume is not None
     if ongoing:
-        epoch = args.resume_continuous[-1] if args.resume_continuous else args.allow_continuous_paid_notices
+        epoch = resume[-1] if resume else grant
         if args.max_attempts is not None or args.minutes is not None or not re.fullmatch("[0-9a-f]{32}", epoch):
             parser.error("Continuous consent requires EPOCH without finite limits")
     elif args.allow_paid_notice:

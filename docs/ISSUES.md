@@ -94,7 +94,7 @@ A completed child can reach Done while a tracked parent stays Building. Review i
 
 ## Start implementation from Planned
 
-When you move an issue to Planned, the next scan can start a worker. **Enabling this also asks for every eligible issue already there.** Anyone who can change that field can schedule work and spend your worker budget. Restrict board access accordingly. The [author and acceptance rules](#whose-text-counts) still apply, including later edits. Filing permission stays separate.
+When you move an issue to Planned, the next scan can start a worker. **Enabling this also asks for every eligible issue already there.** Anyone who can change that field can schedule work and occupy your workers. Restrict board access accordingly. The [author and acceptance rules](#whose-text-counts) still apply, including later edits. Filing permission stays separate.
 
 1. Configure [the tracker](#switching-it-on) and the trusted IDs in your own queue. Use the main checkout of the intended repository, worktrees enabled, and a gh account with read access to the whole project and its issues. The tracker writes nothing to GitHub.
 2. Read your [policy](OPERATING.md#a-policy-for-new-goals) and decide whether it allows this entire class of work. If you need to judge each issue separately, leave intake off. Check the effective prompts, checks, agent permissions and review settings. Use `quick-trunk` or a local copy with the same steps that only adds checks, resources or a review requirement. The worker starts with implementation. The suite and a human review still come before local landing. Intake sets `--ask-person` and gives no authority to publish, push or release. Keep programs that can write verdicts under your control.

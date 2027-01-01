@@ -772,6 +772,62 @@ fn feedback_reads_one_decision_at_a_time() {
 }
 
 #[test]
+fn monitoring_explains_automatic_starts_and_keeps_shared_hints_opt_in() {
+    let operate = root().join("claude-plugin/skills/operate");
+    for path in [
+        operate.join("SKILL.md"),
+        operate.join("events.md"),
+        root().join("claude-plugin/skills/setup/SKILL.md"),
+        root().join("docs/OPERATING.md"),
+    ] {
+        let text = read(&path);
+        for rule in ["automatic starts", "conversation", "queue"] {
+            assert!(text.contains(rule), "{} missing {rule}", path.display());
+        }
+    }
+    for path in [
+        operate.join("SKILL.md"),
+        operate.join("cards.md"),
+        operate.join("events.md"),
+        root().join("claude-plugin/skills/setup/SKILL.md"),
+        root().join("docs/OPERATING.md"),
+        root().join("crates/pefleet/src/usage.txt"),
+    ] {
+        let text = read(&path)
+            .to_lowercase()
+            .replace("-paid-notice", "-notice");
+        for term in [
+            "paid ",
+            "billing",
+            "usage-based",
+            "plan allowance",
+            "cost limit",
+            "token cost",
+        ] {
+            assert!(
+                !text.contains(term),
+                "unexpected wording in {}",
+                path.display()
+            );
+        }
+    }
+    let events = read(&operate.join("events.md"));
+    for rule in [
+        "--allow-shared-paid-notices EPOCH",
+        "--resume-shared RUN GENERATION EPOCH",
+        "shared_hint",
+        "Do not ask again",
+        "pefleet monitor revoke RUN",
+        "pefleet monitor off",
+        "third failure",
+        "Claude Code",
+        "Codex CLI",
+    ] {
+        assert!(events.contains(rule), "missing {rule}");
+    }
+}
+
+#[test]
 fn bounded_handoff_is_offered_once_before_yielding() {
     let skills = root().join("claude-plugin/skills");
     let events = read(&skills.join("operate/events.md"));

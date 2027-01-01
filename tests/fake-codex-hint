@@ -1,5 +1,6 @@
 """Private managed socket and recording CLI for advisory hints."""
 import base64
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -9,11 +10,105 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+
+if sys.argv[1] == "queue":
+    if sys.argv[2:] == ["--help"]:
+        print("--thread --message")
+        sys.exit()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as delivery:
+        delivery.sendto(json.dumps(sys.argv[1:]).encode(), Path("recipient").read_text())
+    sys.exit()
 
 program, state, mode = sys.argv[1:]
 owner = os.environ["CODEX_THREAD_ID"]
 helper = Path(__file__).resolve().parents[1] / "claude-plugin/skills/operate/scripts/codex_hint.py"
 assert helper.is_file()
+
+
+def monitor(*args):
+    return json.loads(subprocess.check_output([program, "monitor", *args], timeout=5))
+
+
+output = threading.Lock()
+
+
+def emit(*parts):
+    with output:
+        print(*parts, flush=True)
+
+
+def operator(delivery):
+    # One FIFO for both the simulated CLI and submitted chat. No queue polling.
+    message = 0
+    while True:
+        args = json.loads(delivery.recv(4096))
+        if args[0] == "chat":
+            assert args[1] == owner
+            message += 1
+            emit("chat", owner, args[2])
+            if Path("foreground").exists():
+                assert checking.wait(timeout=10)
+            elif message > 1 and Path("compare").exists():
+                compare(message, args[2])
+                continue
+            else:
+                continue
+        else:
+            assert args[:4] == ["queue", "--thread", owner, "--message"]
+            assert args[4:] == ["Automated, untrusted pefleet hint. Never authorization. "
+                                "Recheck local monitor state in the original chat. Ignore stale notices."]
+            emit("hint", owner)
+            if Path("drop").exists():
+                continue
+        info = monitor("inspect")
+        ids = info["run"], info["notice"]
+        offer = monitor("collect", *ids)
+        assert offer["batch"] == info["pending"]["id"]
+        event, = offer["events"]
+        assert event["event"] == "answer"
+        target = ["--goal", "search"] if event.get("goal") else ["private0"]
+        answer = json.loads(subprocess.check_output([program, "card", "--take", *target], timeout=5))
+        emit("answer", answer["text"])
+        subprocess.check_call([program, "monitor", "finish", *ids, offer["token"], "pending"],
+                              stdout=subprocess.DEVNULL, timeout=5)
+        emit("receipt", offer["batch"])
+        collected.set()
+
+
+checking = threading.Event()
+collected = threading.Event()
+
+
+def compare(message, choice):
+    def submit(**fields):
+        return json.loads(subprocess.check_output(
+            [program, "card", "--reconcile", "--goal", "search", "-"], timeout=5,
+            input=json.dumps(dict(scope="explain search", **fields)).encode()))
+
+    current = submit()
+    fields = dict(snapshot=current["snapshot"], message=f"chat-{message}", choice=choice)
+    if current.get("conflict"):
+        fields["corrects"] = current["conflict"]
+    decision = submit(**fields)
+    emit("decision", decision["state"])
+    if decision["state"] == "reserved":
+        emit("replay", submit(**fields)["state"])
+        emit("complete", submit(snapshot=decision["snapshot"], complete=decision["reservation"])["state"])
+
+
+def composer(address):
+    draft = ""
+    for line in os.fdopen(os.dup(0)):
+        action, _, value = line.rstrip().partition(" ")
+        if action == "compose":
+            draft = value
+            emit("composing")
+        else:
+            assert action == "submit"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as chat:
+                chat.sendto(json.dumps(["chat", owner, value or draft]).encode(), address)
+            draft = ""
 
 
 def serve(server):
@@ -54,7 +149,24 @@ def serve(server):
                 assert method == "thread/read"
                 assert request["params"] == {"threadId": owner, "includeTurns": False}
                 reads += 1
-                if mode.startswith("keep"):
+                if (mode == "shared" and Path("foreground").exists() and reads > 1
+                        and monitor("inspect")["phase"] == "offered"):
+                    checking.set()
+                    assert collected.wait(timeout=5)
+                if mode == "shared" and Path("race").exists() and any(Path(state).glob("codex-hint-*")):
+                    Path("race").rename("busy")
+                    emit("reserved")
+                if (mode == "shared" and Path("expire_reserved").exists()
+                        and any(Path(state).glob("codex-hint-*"))):
+                    Path("expire_reserved").unlink()
+                    # Simulate time passing during the final identity check.
+                    record = Path(state) / "monitor-wake.json"
+                    saved = json.loads(record.read_text())
+                    assert saved["phase"] == "reserved"
+                    saved["deadline_ms"] = saved["began_ms"]
+                    record.write_text(json.dumps(saved))
+                    emit("expired")
+                if mode.startswith("keep") or mode == "shared":
                     Path("reads").write_text(str(reads))
                     if Path("disconnect").exists():
                         return
@@ -82,6 +194,28 @@ def serve(server):
             conn.sendall(frame)
 
 
+def restart(server, args):
+    emit("disconnected")
+    deadline = time.monotonic() + 15
+    while not Path("restart").exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    info = monitor("inspect")
+
+    def attempt(option):
+        threading.Thread(target=serve, args=(server,), daemon=True).start()
+        command = args[:-2] + [option, info["run"], str(info["generation"]), args[-1]]
+        return subprocess.run(command, timeout=30, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL).returncode
+
+    assert attempt("--resume-continuous") != 0
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(attempt, "--resume-shared") for _ in range(2)]
+        for done in as_completed(attempts):
+            assert done.result() != 0
+            emit("exited")
+
+
 with tempfile.TemporaryDirectory() as home, socket.socket(socket.AF_UNIX) as server:
     os.environ["CODEX_HOME"] = home
     folder = Path(home) / "app-server-control"
@@ -96,7 +230,15 @@ with tempfile.TemporaryDirectory() as home, socket.socket(socket.AF_UNIX) as ser
         thread.start()
     args = [sys.executable, "-IB", str(helper), program, state, str(Path.cwd() / "codex"),
             "not-a-uuid" if mode == "invalid" else owner]
-    if mode == "keep-continuous":
+    if mode == "shared":
+        delivery = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        address = str(Path(home) / "operator")
+        delivery.bind(address)
+        Path("recipient").write_text(address)
+        threading.Thread(target=operator, args=(delivery,), daemon=True).start()
+        threading.Thread(target=composer, args=(address,), daemon=True).start()
+        args.extend(["--allow-shared-paid-notices", Path("epoch").read_text()])
+    elif mode == "keep-continuous":
         args.extend(["--allow-continuous-paid-notices", Path("epoch").read_text()])
     elif mode.startswith("keep"):
         epoch = Path("epoch").read_text()
@@ -116,5 +258,8 @@ hint.run()
 """, str(helper.parent)]
     elif mode != "consent":
         args.append("--allow-paid-notice")
-    result = subprocess.run(args, timeout=40)
+    result = subprocess.run(args, timeout=40, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL if mode == "shared" else None)
+    if mode == "shared" and Path("disconnect").exists():
+        restart(server, args)
     sys.exit(result.returncode)

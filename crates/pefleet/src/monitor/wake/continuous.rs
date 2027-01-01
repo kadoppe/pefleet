@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub(super) enum Transport {
     Native,
     Hint,
+    #[serde(rename = "shared_hint")]
+    SharedHint,
     Client,
     Events,
 }
@@ -53,6 +55,7 @@ impl Continuous {
             ["--client"] => Transport::Client,
             ["--events"] => Transport::Events,
             ["--hint"] => Transport::Hint,
+            ["--shared-hint"] => Transport::SharedHint,
             _ => return Err(GAP.into()),
         };
         Ok(Self {
@@ -81,7 +84,7 @@ impl Continuous {
     }
 
     pub fn hint(&self) -> bool {
-        self.transport == Transport::Hint
+        matches!(self.transport, Transport::Hint | Transport::SharedHint)
     }
 
     pub fn host_check(&self) -> Result<(), String> {

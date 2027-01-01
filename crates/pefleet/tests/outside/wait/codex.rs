@@ -122,7 +122,7 @@ impl Drop for Host {
 
 impl Host {
     fn start(s: &Scene, mode: &str) -> Self {
-        let mut child = s
+        let child = s
             .stage
             .command("python3", s.terminal)
             .current_dir(s.dir())
@@ -138,6 +138,10 @@ impl Host {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        Self::from_child(child)
+    }
+
+    fn from_child(mut child: Child) -> Self {
         let out = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -322,8 +326,11 @@ fn receipt_cannot_cross_an_off_on_cycle() {
 
 fn hint(s: &Scene, mode: &str) -> Child {
     let program = crate::scene::under_test().canonicalize().unwrap();
-    s.stage
-        .command("python3", s.terminal)
+    let mut command = s.stage.command("python3", s.terminal);
+    if mode == "shared" {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    }
+    command
         .current_dir(s.dir())
         .env("PWD", s.dir())
         .env("CODEX_THREAD_ID", OWNER)
@@ -372,7 +379,7 @@ fn advisory_hint_only_spends_one_attempt_and_leaves_collection_to_the_operator()
         assert!(!hint(s, "idle").wait().unwrap().success());
         assert_eq!(poll(s), offer);
         assert_eq!(read(&calls), expected);
-        // A paid hint already spent the reservation. The operator can
+        // The hint already spent the reservation. The operator can
         // collect during that turn without another turn/start.
         let host = Host::start(s, "hinted");
         assert_eq!(host.hear("active"), offer["batch"]);
@@ -553,6 +560,184 @@ fn inspect(s: &Scene) -> Value {
     serde_json::from_str(&s.run("monitor inspect")).unwrap()
 }
 
+fn shared_cli(s: &mut Scene) -> Host {
+    gate(s);
+    s.set("CODEX_THREAD_ID", OWNER);
+    prepare_hints(s);
+    crate::common::script(
+        &s.dir().join("codex"),
+        &format!(
+            "#!/bin/sh\nexec python3 -IB \"{}\" \"$@\"",
+            root().join("tests/fake-codex-hint").display()
+        ),
+    );
+    let mut host = Host::from_child(hint(s, "shared"));
+    s.wait_until("shared reader", || {
+        assert!(host.0.try_wait().unwrap().is_none());
+        sample(s)["listener"] != "absent"
+    });
+    assert_eq!(attached(s)["transport"], "shared_hint");
+    host
+}
+
+#[test]
+fn shared_cli_wakes_the_original_operator_twice_then_leaves_replies_after_off() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        let run = inspect(s)["run"].clone();
+        let mut last = Value::Null;
+        for (i, text) in ["Why?", "Secret answer"].iter().enumerate() {
+            if i == 0 {
+                s.forget("CODEX_THREAD_ID");
+                let (mut view, _inbox) = s.view("inbox --here");
+                view.wait_until_it_shows("a write");
+                send(&mut view, "a");
+                view.wait_until_it_shows("To the agent, about");
+                send_later(&mut view, text);
+                send_later(&mut view, "\r");
+                view.wait_until_it_shows("Return to the original chat");
+                s.set("CODEX_THREAD_ID", OWNER);
+            } else {
+                s.run("card private0 card.json");
+                reply(s, 0, now());
+            }
+            assert_eq!(host.hear("hint"), OWNER);
+            assert_eq!(host.hear("answer"), *text);
+            let receipt = host.hear("receipt");
+            assert_ne!(last, receipt);
+            assert_eq!(sample(s)["collected"]["id"], receipt);
+            let state = inspect(s);
+            assert_eq!(state["confirmed"], receipt);
+            assert_eq!(state["run"], run);
+            assert_eq!(state["records"][&receipt], json!(["pending"]));
+            last = json!(receipt);
+        }
+        let reads = s.dir().join("reads");
+        let previous = read(&reads);
+        s.wait_until("quiet scan after collection", || read(&reads) != previous);
+        assert_eq!(inspect(s)["phase"], "quiet");
+        assert_eq!(s.status("search"), "gate");
+        s.run("monitor off");
+        correct(s, "After stop");
+        host.0.wait().unwrap();
+        assert!(host.1.try_recv().is_err());
+        assert_eq!(sample(s)["listener"], "absent");
+        assert_eq!(sample(s)["collected"]["id"], last);
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+    });
+}
+
+#[test]
+fn shared_cli_keeps_one_reservation_through_chat_and_holds_a_conflict() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        write(&s.dir().join("race"), "");
+        write(&s.dir().join("compare"), "");
+        crate::inbox::answer_in_the_file(s);
+        host.hear("reserved");
+        assert_eq!(inspect(s)["phase"], "reserved");
+        host.say("submit Status?");
+        assert_eq!(host.hear("chat"), format!("{OWNER} Status?"));
+        let kana = "\u{304b}\u{306a}";
+        host.say(&format!("compose {kana}"));
+        host.hear("composing");
+        fs::remove_file(s.dir().join("busy")).unwrap();
+        assert_eq!(host.hear("hint"), OWNER);
+        host.say("submit");
+        assert_eq!(host.hear("answer"), "Why?");
+        assert_eq!(host.hear("receipt"), inspect(s)["confirmed"]);
+        assert_eq!(host.hear("chat"), format!("{OWNER} {kana}"));
+        assert_eq!(host.hear("decision"), "held");
+        host.say("submit Why?");
+        assert_eq!(host.hear("chat"), format!("{OWNER} Why?"));
+        assert_eq!(host.hear("decision"), "reserved");
+        assert_eq!(host.hear("replay"), "check");
+        assert_eq!(host.hear("complete"), "applied");
+        s.run("monitor off");
+    });
+}
+
+#[test]
+fn shared_cli_foreground_finish_during_idle_check_still_allows_next_wake() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        let foreground = s.dir().join("foreground");
+        write(&foreground, "");
+        host.say("submit Check inbox");
+        assert_eq!(host.hear("chat"), format!("{OWNER} Check inbox"));
+        crate::inbox::answer_in_the_file(s);
+        assert_eq!(host.hear("answer"), "Why?");
+        let first = host.hear("receipt");
+        fs::remove_file(foreground).unwrap();
+        assert!(!s.home().join(format!("codex-hint-{first}")).exists());
+        correct(s, "Another question");
+        assert_eq!(host.hear("hint"), OWNER);
+        assert_eq!(host.hear("answer"), "Another question");
+        assert_ne!(host.hear("receipt"), first);
+        s.run("monitor off");
+    });
+}
+
+#[test]
+fn shared_cli_rechecks_the_original_deadline_before_submitting() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        write(&s.dir().join("expire_reserved"), "");
+        crate::inbox::answer_in_the_file(s);
+        host.hear("expired");
+        assert!(inspect(s)["overdue"].as_bool().unwrap());
+        assert!(!host.0.wait().unwrap().success());
+        assert!(host.1.try_recv().is_err());
+        assert!(inspect(s)["suspended"].is_string());
+        assert!(sample(s)["pending"].is_object());
+        s.run("monitor off");
+    });
+}
+
+#[test]
+fn shared_cli_dropped_hint_cannot_confirm_or_resend_after_disconnect() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        write(&s.dir().join("drop"), "");
+        crate::inbox::answer_in_the_file(s);
+        assert_eq!(host.hear("hint"), OWNER);
+        s.wait_until("sent", || inspect(s)["phase"] == "sent");
+        let pending = sample(s)["pending"].clone();
+        write(&s.dir().join("disconnect"), "");
+        host.hear("disconnected");
+        let lost = inspect(s);
+        assert!(lost["suspended"].is_string());
+        assert_ne!(lost["confirmed"], pending["id"]);
+        assert_eq!(sample(s)["pending"], pending);
+        let run = lost["run"].as_str().unwrap();
+        s.run(&format!("monitor recover {run} 1 reconcile"));
+        let ids = format!("{run} {}", inspect(s)["notice"].as_str().unwrap());
+        let replay: Value =
+            serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        assert_eq!(replay["batch"], pending["id"]);
+        s.run("card --take --goal search");
+        s.run(&format!(
+            "monitor finish {ids} {} pending",
+            replay["token"].as_str().unwrap()
+        ));
+        assert_eq!(sample(s)["collected"]["id"], pending["id"]);
+        fs::remove_file(s.dir().join("drop")).unwrap();
+        fs::remove_file(s.dir().join("disconnect")).unwrap();
+        s.run(&format!("monitor recover {run} 1 resume"));
+        correct(s, "During the gap");
+        write(&s.dir().join("restart"), "");
+        host.hear("exited");
+        assert_eq!(host.hear("hint"), OWNER);
+        assert_eq!(host.hear("answer"), "During the gap");
+        assert_ne!(host.hear("receipt"), pending["id"]);
+        assert_eq!(inspect(s)["generation"], 2);
+        assert_eq!(inspect(s)["transport"], "shared_hint");
+        s.run("monitor off");
+        host.hear("exited");
+        assert!(!host.0.wait().unwrap().success());
+    });
+}
+
 #[test]
 fn continuous_cli_defers_input_and_reconciles_exit_one_without_resending() {
     play_on_one_terminal(|s| {
@@ -613,7 +798,7 @@ fn continuous_cli_defers_input_and_reconciles_exit_one_without_resending() {
 }
 
 #[test]
-fn continuous_cli_can_collect_an_active_gate_without_a_paid_hint() {
+fn continuous_cli_can_collect_an_active_gate_without_a_hint() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);
         s.set("CODEX_THREAD_ID", OWNER);

@@ -213,7 +213,7 @@ pub fn description(home: &Path) -> Result<String, String> {
         }
         if run.continuous.is_none() && (run.remaining == 0 || super::now() >= run.expires) {
             return Ok(
-                "Paid wake limit reached. Reconcile in the original chat. No automatic renewal."
+                "Automatic start limit reached. Reconcile in the original chat. No automatic renewal."
                     .into(),
             );
         }
@@ -228,8 +228,11 @@ pub fn description(home: &Path) -> Result<String, String> {
                     "Original host can reconnect after {at}. Check its access."
                 ));
             }
-            if c.hint() {
+            if c.transport == super::continuous::Transport::Hint {
                 return Ok("Exclusive input required. No shared chat with hints.".into());
+            }
+            if c.hint() && super::bound(home)? {
+                return Ok("Shared hints on. Check collection in the original chat.".into());
             }
         }
         return Ok(if super::bound(home)? {
@@ -241,12 +244,15 @@ pub fn description(home: &Path) -> Result<String, String> {
     }
     Ok(match policy {
         Some(Policy::Default) => "Recovery on. Set up the operator in the original chat.",
-        Some(Policy::Attached{epoch,..}) if monitor::epoch(home)?.as_ref()==Some(&epoch) =>
-            "Automatic on return to original chat. No paid wake grant. Idle wake requires a host that coordinates typing and separate consent.",
-        Some(Policy::Pending{..}) | None if load(home,monitor::RECORD)?.is_none() =>
-            "Previous setting unknown. Confirm recovery once in the original chat.",
+        Some(Policy::Attached { epoch, .. }) if monitor::epoch(home)?.as_ref() == Some(&epoch) => {
+            "Automatic on return to original chat. No automatic starts without separate consent."
+        }
+        Some(Policy::Pending { .. }) | None if load(home, monitor::RECORD)?.is_none() => {
+            "Previous setting unknown. Confirm recovery once in the original chat."
+        }
         _ => "Check operator access in the original chat before collection.",
-    }.into())
+    }
+    .into())
 }
 
 pub(crate) fn recipient(e: &Engine) -> Result<String, String> {

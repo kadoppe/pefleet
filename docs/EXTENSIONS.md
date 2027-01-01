@@ -430,7 +430,7 @@ state=$("$PEFLEET_PROGRAM" card --state "$name" | jq -er .state) || exit 1
 case $PEFLEET_GOAL_STATUS/$state in
   done/none | done/open) ;;  # the question has ended with the goal
   */none)
-    jq -n '{title: "Delete the preview?", about: "It shows the last commit of the goal, and costs money.",
+    jq -n '{title: "Delete the preview?", about: "It shows the last commit of the goal.",
       decide: "May I delete it?", recommend: "Yes. It was last opened a week ago.",
       unsure: "Somebody may have kept the address.", options: ["Delete it", "Keep it"], yes: 1}' |
       "$PEFLEET_PROGRAM" card "$name" --to team/preview --with "$PEFLEET_GOAL_ID" - || exit 1

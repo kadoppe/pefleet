@@ -2111,7 +2111,7 @@ and is idle. It is the same record, with the same token, declaration, nudge and 
   has moved. The yes is refused meanwhile, as in every errand.
 - The command only notes the wish, and the rounds send the errand. So there is one place that sends, the limit holds for many wishes
   too, and one that waits survives a crash. The wish is for this stop: it goes when the goal moves on, or once somebody has written a card.
-- Nothing asks by itself, and a failure is not tried again by itself. A card costs the tokens for reading the work, and only
+- Nothing asks by itself, and a failure is not tried again by itself. A worker rereads the work for each card, and only
   the person knows whether they need it.
 - A worker does not replace the card of somebody who has looked at its work.
 
@@ -2318,7 +2318,7 @@ The queue keeps which token was for which step, because a worker can be replaced
 steps. The numbers are read when a person asks, and stored once when the goal is done, since the agent deletes old
 transcripts. Nothing reads them in every round.
 
-Kinds of tokens and models stay apart, because their prices differ a lot. A format that nobody has promised can change,
+Keep token counts separate by kind and model so readers can compare like with like. A format that nobody has promised can change,
 so whatever is not understood makes the answer "unknown". A number that leaves something out would look right.
 
 ### Telling an agent that something happened
@@ -2380,7 +2380,7 @@ written it, and the first call of another one ends with this event. Its text has
 instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
 nothing, so it does not know what was there before.
 
-A new queue defaults to recovering inbox replies when its personal operator attaches. That attachment requests gap reporting. Opening inbox or calling wait cannot claim the conversation. A legacy queue without a record needs one decision because an old off could leave the same absence. Explicit off persists even when monitoring has never started. The recovery policy and owner live in monitor-recovery.json independently of paid grants.
+A new queue defaults to recovering inbox replies when its personal operator attaches. That attachment requests gap reporting. Opening inbox or calling wait cannot claim the conversation. A legacy queue without a record needs one decision because an old off could leave the same absence. Explicit off persists even when monitoring has never started. The recovery policy and owner live in monitor-recovery.json independently of consent to automatic starts.
 
 Human submissions and inbox answers have separate identities and no shared clock. The operator compares submitted choices on the current card and reserves one response per revision and scope. An uncertain reservation blocks a repeat. The owning client alone can serialize a tool output with local input. Its private grant identity survives a supervised reconnect. A replacement input source cannot inherit the older exclusive hint path.
 
@@ -2392,9 +2392,11 @@ The queue knows the last batch collected. Only the original client knows which i
 
 A bound listener can look beyond an old offer on a copy of the proposed position. That look cannot confirm the offer or hide a later event from the next scan. The recipient records each item's disposition before confirming. It can defer an action while still collecting new work. An immutable batch, a card read and an effect have separate evidence.
 
-The private run record binds the original session and directory by fingerprint. A reservation consumes budget before a native notification or client submission can escape. An idle report after a lost response cannot rule out an accepted turn. The owner must reconcile that ambiguity. An independent writer cannot safely check for a draft or serialize a turn with human input.
+The private run record binds the original session and directory by fingerprint. A reservation counts as an attempt before a native notification or client submission can escape. An idle report after a lost response cannot rule out an accepted turn. The owner must reconcile that ambiguity. An independent writer cannot safely check for a draft or serialize a turn with human input.
 
-The advisory CLI helper lacks that client's control of input and proof of receipt. It can keep the same exclusive watch through a bounded run. A matching receipt lets it move on even if the next offer is already pending. It never writes a receipt itself. A private marker made before each submission prevents another paid attempt after a crash, at the cost of sometimes missing a hint. The marker survives a restart. Permission to send ends with the run.
+The advisory CLI helper lacks that client's control of input and proof of receipt. It can keep the same exclusive watch through a bounded run. A matching receipt lets it move on even if the next offer is already pending. It never writes a receipt itself. A private marker made before each submission prevents another attempt after a crash, at the cost of sometimes missing a hint. The marker survives a restart. Permission to send ends with the run.
+
+Shared CLI hints have a distinct grant because they can arrive while the person types. The helper leaves drafts alone. It can wait on the same unsent reservation through a chat turn. Once submission is possible, it never repeats that attempt. The recipient reconciles submitted choices regardless of which input started the turn. This preserves one reader without requiring exclusive use of the keyboard.
 
 For explicitly ongoing monitoring the CLI helper uses the bound reader too. A separate private grant ties the original operator to one transport and epoch. A revision survives a reminder or a new batch ID. One outstanding wake excludes a second even when a preview changes. The owner accounts for deferred work before releasing the cursor. Spending a reservation before external input may lose a wake, but an ambiguous result cannot safely buy a second one. Restart delays, suspension and the independent alert claim survive helper and daemon exit. Only a verified receipt or sustained quiet progress resets consecutive failures. No amount of healthy service exhausts ongoing consent.
 
