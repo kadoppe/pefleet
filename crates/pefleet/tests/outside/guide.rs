@@ -356,6 +356,7 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
             r#"#!/bin/bash
 [[ $* == "config get --file $4 "'tools."github:agent-sh/agnix"' ]] || exit 2
 git cat-file blob :mise.toml | cmp - "$4" || exit 2
+[[ -n $PIN ]] || exit 1
 if [[ -f restage ]]; then
   unset GIT_INDEX_FILE
   git add claude-plugin || exit 2
@@ -379,20 +380,25 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
             let result = Command::new(root().join("tests/instructions.sh"))
                 .current_dir(&dir)
                 .env("PATH", &path)
-                .env("PIN", version)
+                .env("PIN", version.replace("\\u0000", "\\0000"))
                 .env("COUNT", count)
                 .env("WARN", warnings)
                 .output()
                 .unwrap();
+            if version.is_empty() {
+                assert!(String::from_utf8_lossy(&result.stderr).contains("CONTRIBUTING.md"));
+            }
             result.status.success()
         };
         let pin = dir.join("mise.toml");
         assert!(!check("1.2.3", "3", "0"));
         for version in [
+            "",
             "latest",
             "1.2",
             "1.2.3$(touch executed)",
             "1.2.3\\n",
+            "1.2.3\\u0000",
             "1.2.4",
             "1.2.3",
         ] {

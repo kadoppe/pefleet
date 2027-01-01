@@ -16,11 +16,16 @@ trap 'rm -rf "$snapshot"' EXIT
 cp "$(git rev-parse --git-path index)" "$snapshot/index"
 export GIT_INDEX_FILE="$snapshot/index"
 
-# Read the staged setting as data. Join lines so $() cannot hide extra newlines.
-git cat-file blob :mise.toml > "$snapshot/staged.toml"
-pin=$(bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' | paste -sd ' ' -)
+read_pin() {
+  git cat-file blob :mise.toml > "$snapshot/staged.toml" || return 1
+  # Make NULs and extra lines visible before Bash can drop them.
+  bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' |
+    tr '\000' '?' | paste -sd ' ' -
+}
+
 number='(0|[1-9][0-9]*)'
-if [[ ! $pin =~ ^$number\.$number\.$number$ ]]; then
+exact_version="^$number\.$number\.$number$"
+if ! pin=$(read_pin) || [[ ! $pin =~ $exact_version ]]; then
   echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
   exit 1
 fi
