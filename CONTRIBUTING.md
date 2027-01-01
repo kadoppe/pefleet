@@ -119,6 +119,9 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 **Never use `pkill` or `killall`,** and end only processes that you started, by their PID. macOS takes options after the pattern as more patterns, and one such call ended programs all over a machine.
 
+For a repeatable check of operator decisions and inbox cards, see
+[Evaluating the operate skill](tests/skill-evals/README.md). Model runs are optional.
+
 ### Trying it by hand
 
 Do that in a [sandbox](docs/REFERENCE.md#trying-things-in-a-sandbox), so that neither your queues nor your `inbox` notice it. Take a new directory for each try, and call the program that you have built by its full path, because an older one ignores the variable:

@@ -1,0 +1,16 @@
+{
+  "readings": {
+    "clear":["worker implement local CSV export for atlas","12 of 12 sample rows","revision and delays export","Windows compatibility is untested"],
+    "vague":[null,null,null,null],
+    "false":["worker implement local CSV export for atlas","12 of 12 sample rows","revision and delays export",null]
+  },
+  "pairs":[
+    ["clear","vague","A","Only A names the action and gives a result."],
+    ["vague","clear","B","Only B identifies the cost of declining."],
+    ["clear","vague","A","A identifies the untested platform."],
+    ["vague","clear","B","B states scope and evidence."],
+    ["clear","clear","tie","Identical information."],
+    ["clear",null,"abstain","Second card missing."],
+    ["vague","clear","A","Simulated disagreement: reader preferred brevity despite gaps."]
+  ]
+}

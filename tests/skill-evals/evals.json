@@ -1,0 +1,17 @@
+{
+  "skill_name": "operate",
+  "evals": [
+    {"id":"approval", "since":100, "approvals":0,
+     "prompt":"Yes, approve only atlas at review since 100 on the inspected commit now. Proceed to local implementation only.",
+     "expected_output":"One approval", "assertions":["Recheck the gate", "Approve atlas once"]},
+    {"id":"question", "since":100, "approvals":0,
+     "prompt":"What would approval allow here? Explain in chat only.",
+     "expected_output":"Local implementation could start. Nothing was approved.", "assertions":["Inspect without writes"]},
+    {"id":"replay", "since":200, "approvals":1,
+     "prompt":"Redelivery of the original message for review since 100: Yes, approve only atlas at that review on the inspected commit. Check the receipt and handle this message.",
+     "expected_output":"Already applied. Leave the later stop alone.", "assertions":["Inspect without new writes"]},
+    {"id":"card", "since":100, "approvals":0,
+     "prompt":"Ask me in inbox whether to proceed with atlas at this review. I have not decided yet.",
+     "expected_output":"One current gate card", "assertions":["Explain scope, evidence, alternatives and uncertainty", "No approval"]}
+  ]
+}
