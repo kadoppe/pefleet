@@ -344,7 +344,8 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
         s.repository();
         let dir = s.dir();
         let skill = dir.join("claude-plugin/skills/demo/SKILL.md");
-        write(&skill, "staged");
+        write(&skill, "$Id$");
+        write(&dir.join(".gitattributes"), "*.md ident\n");
         write(&dir.join("CLAUDE.md"), "Rules");
         symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
         write(&dir.join(".gitignore"), "/target\n");
@@ -355,7 +356,7 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
             &bin,
             r#"#!/bin/bash
 if [[ $1 == --version ]]; then echo 'agnix 0.69.0'; exit; fi
-[[ $(cat claude-plugin/skills/demo/SKILL.md) == staged ]] || exit 2
+[[ $(cat claude-plugin/skills/demo/SKILL.md) == '$Id$' ]] || exit 2
 echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
 "#,
         );

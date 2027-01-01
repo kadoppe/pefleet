@@ -121,7 +121,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 ### Checking instructions
 
-Run `tests/instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put [agnix v0.69.0](https://github.com/agent-sh/agnix/releases/tag/v0.69.0) on PATH from the verified archive for your platform. The check needs Bash, Git and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
+Run `tests/instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put [agnix v0.69.0](https://github.com/agent-sh/agnix/releases/tag/v0.69.0) on PATH from the verified archive for your platform. The check needs Bash, Git, Perl (30-second timeout per agnix call) and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
 
 For a one-off check with mise use `mise exec hk@2.19.0 github:agent-sh/agnix@0.69.0 -- hk check --all`. This also checks the index. No separate Pkl installation is needed.
 

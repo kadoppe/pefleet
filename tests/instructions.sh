@@ -2,7 +2,12 @@
 # Lint the index in both CI and hk. Never stage, stash or install anything.
 set -euo pipefail
 
-if ! version=$(agnix --version) || [[ $version != 'agnix 0.69.0' ]]; then
+# Bound both calls on macOS and Linux, including the version probe.
+lint() {
+  perl -e 'alarm 30; exec "agnix", @ARGV or die $!' -- "$@"
+}
+
+if ! version=$(lint --version) || [[ $version != 'agnix 0.69.0' ]]; then
   echo 'Put agnix 0.69.0 on PATH. See CONTRIBUTING.md.' >&2
   exit 1
 fi
@@ -10,20 +15,27 @@ fi
 mkdir -p target/scratch
 snapshot=$(mktemp -d "$PWD/target/scratch/instructions.XXXXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
-git ls-files -z -- claude-plugin/skills docs README.md CONTRIBUTING.md CLAUDE.md AGENTS.md |
-  git checkout-index --prefix="$snapshot/" --stdin -z
+# Read blobs directly. Checkout would apply unstaged attributes and filters.
+git ls-files -z -- claude-plugin/skills docs README.md CONTRIBUTING.md CLAUDE.md |
+  while IFS= read -r -d '' path; do
+    mkdir -p "$snapshot/$(dirname "$path")"
+    git cat-file blob ":$path" > "$snapshot/$path"
+  done
 skills=$(git ls-files -z -- 'claude-plugin/skills/*.md' | tr -cd '\0' | wc -c)
-if (( skills == 0 )) || [[ $(readlink "$snapshot/AGENTS.md") != CLAUDE.md ]]; then
+if (( skills == 0 )) || [[ $(git ls-files -s -- AGENTS.md) != '120000 '* ||
+  $(git rev-parse :AGENTS.md) != "$(printf CLAUDE.md | git hash-object --stdin)" ]]; then
   echo 'Expected staged skills and AGENTS.md pointing to CLAUDE.md.' >&2
   exit 1
 fi
+
+ln -s CLAUDE.md "$snapshot/AGENTS.md"
 
 # A parent checkout can ignore target/ entirely. Give discovery its own root.
 cd "$snapshot"
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
 git init -q --template=
 status=0
-agnix --format json CLAUDE.md AGENTS.md claude-plugin/skills > report.json || status=$?
+lint --format json CLAUDE.md AGENTS.md claude-plugin/skills > report.json || status=$?
 jq -r '.diagnostics[] | select(.level != "info") |
   "\(.file):\(.line) \(.rule) \(.message)"' report.json
 if ! jq -se --argjson expected "$((skills + 2))" '
