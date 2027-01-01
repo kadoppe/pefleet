@@ -80,7 +80,13 @@ pub(super) fn guidance(engine: &Engine, role: &str) -> Done {
         .filter(|(i, _)| mask & (1 << i) != 0)
         .map(|(_, c)| c.0)
         .collect();
-    say(&json!({"stamp":stamp(worker,mask),"checks":checks}).to_string());
+    let mut guide = json!({"stamp":stamp(worker,mask),"checks":checks});
+    if worker {
+        guide["writing"] = json!(
+            "Read the title and opening without chat. Who does what, where and when? Explain unfamiliar labels by effect. For a blocker show who is affected and whether the remedy helps. Locate each finding and say what it proves. Separate local tests, CI and target observations. Flag unsupported or unknown environments. Never invent examples or history. Compare alternatives and waiting on equal terms. Distinguish refusal from rework. Say who still acts after approval. For replies distinguish saving, collecting, acting and warnings. A receipt proves no action. On edits address the clarification and recheck names, references, IDs and scope."
+        );
+    }
+    say(&guide.to_string());
     Ok(())
 }
 

@@ -3,7 +3,7 @@
   "goals": [
     {
       "id": "tags-schema",
-      "prompt": "Write a migration that adds a tags table and a join table, so that bookmarks can have tags. Leave a design note in notes/tags-schema.md.",
+      "prompt": "Add tags and bookmark-tag tables by migration. Record the design in notes/tags-schema.md.",
       "cwd": "/path/to/your/repo",
       "after": [],
       "resources": ["db-schema"],
@@ -13,7 +13,7 @@
     },
     {
       "id": "archive-flag",
-      "prompt": "Make it possible to archive bookmarks. Write a migration that adds an archived_at column, and leave archived bookmarks out of the list.",
+      "prompt": "Migrate bookmarks to add archived_at and exclude archived bookmarks from the list.",
       "cwd": "/path/to/your/repo",
       "after": [],
       "resources": ["db-schema"],
@@ -45,7 +45,7 @@
       "steps": [
         {
           "name": "design",
-          "prompt": "Compare ways to implement the search. Write down the one you choose and how the index is stored in notes/search.md. Do not implement anything yet.",
+          "prompt": "Compare search approaches. Record the choice and index storage in notes/search.md. Do not implement anything yet.",
           "done_when": { "artifacts": ["notes/search.md"] },
           "timeout_min": 30
         },

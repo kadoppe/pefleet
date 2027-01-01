@@ -134,6 +134,8 @@ A sandbox does not replace the terminal. To start workers, name a stand-in from 
 
 ## What a change needs
 
+For [instruction changes](CLAUDE.md#minimum-instructions), compare what an ordinary task and each affected action require reading, including fetched text. Test the failure path. Optional lint from the repository root with [agnix v0.69.0](https://github.com/agent-sh/agnix/releases/tag/v0.69.0) uses `agnix --format json claude-plugin/skills`. Check `files_checked` against the Markdown inventory (currently 17). Ignored directories can yield zero. Token counts are estimates. Check marketplace layouts separately as described in [Changing the skills](claude-plugin/README.md#changing-the-skills).
+
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.

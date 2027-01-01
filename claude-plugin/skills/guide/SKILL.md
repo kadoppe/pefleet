@@ -9,14 +9,12 @@ Start with the outcome in the person's words. Ask only for a missing fact that c
 
 ## Before you begin
 
-1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
-3. Run `pefleet help`.
-   - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
-   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
-5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
-6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
+1. If asked to end with `PEFLEET_DONE`, follow the worker request. Leave this skill and the queue alone.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) and check for an existing card. Repeat for pending decisions when you switch skills, resume or receive a reply. If unavailable, stop and report the decision and blocker.
+3. Run `pefleet help`. If missing, explain pefleet and point to “Install” in README. Never substitute your own agents. Without `wait` offer “Updating” first. Updates affect all repositories and running daemons need a restart. Get consent before installing or updating.
+4. Run `pefleet check` for STATE. Advice alone changes nothing. Before proposing `pefleet init`, check for wrappers or existing queues. Get consent and exclude `.pefleet/` from Git.
+5. Use only commands and options in help. Match `pefleet --version` to `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` and its Documentation. Use main only for background.
+6. Use the person's language and listed names like `pefleet:learn`. Skip unsolicited suggestions already made or declined.
 
 ## For this skill
 
@@ -36,7 +34,7 @@ Choose one row. Check its command or option in installed help and read only the 
 | Planned | For repeated manual adds without active intake, preview automatic intake from a Project | `issues --planned` | `setup` | docs/ISSUES.md / Start implementation from Planned |
 | Feedback | Turn recurring friction into a private draft | `list` | `give-feedback` | docs/OPERATING.md / Feedback about pefleet |
 
-Give one next step, its benefit, a real cost and an observable check. Offer detail on request. For example, “The inbox puts your reviews together. You still read each diff. Check that the waiting review appears there.” On unsolicited offers, finish urgent work first, skip features already in use and never record a profile.
+Give one next step, its benefit, a real cost and an observable check. On unsolicited offers, finish urgent work first, skip features already in use and never record a profile.
 
 If answered questions keep coming back in crit, check whether their GATES.md documents “Answers from the last review”. Explain how `review/crit` shows the worker's replies and why a later reply from the person sends the thread back. Approval stays with the person.
 
@@ -48,4 +46,4 @@ If answered questions keep coming back in crit, check whether their GATES.md doc
 
 Without `--planned`, keep individual intake where supported. With it, the owner must review the disabled preview, policy, trust and entire eligible backlog before enabling. A daemon can admit that backlog and future matches. Leave stop and start to a separately authorized operator. Check the scan report and actual takers by item. Disabling stops future intake after restart and leaves admitted goals in place.
 
-Explain provisional eligibility with the example in “Read the Planned preview” in ISSUES.md. Entry 1 (“Broken”, `x:i1`, https://x.invalid/1) reports a missing greeting in `hello.txt` and leaves **Done when** empty. The disabled preview proposes `broken`. The shipped `issue/form` would advise and allow admission, but a project check can veto. Keep intake off if required criteria are unenforced. A proposed name never proves a worker started.
+Use “Read the Planned preview” in ISSUES.md to explain provisional eligibility. The shipped `issue/form` advises, a project check can veto. Keep intake off if required criteria are unenforced. A proposed name never proves a worker started.

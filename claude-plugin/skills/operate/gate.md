@@ -1,6 +1,6 @@
 # At a gate
 
-If help lists `--purpose`, read REPLIES before acting. A written note at an ordinary gate leaves it shut. A questions gate routes the written answer back to the worker. Check the review requirement and scope of yes separately.
+If help lists `--purpose`, check REPLIES, review requirements and approval scope. Written answers return to workers at questions gates and leave ordinary gates shut.
 
 If `pefleet help` lists `--no-pr` for `pefleet card` and the gate is `finish-without-pr`, show the person the reason, result links and work they would waive, including manual verification. Leave both answers to them in `pefleet inbox`. Never substitute `approve` or `done`. See “Finishing without a pull request” in GATES.md.
 
@@ -74,14 +74,14 @@ If `pefleet help` lists `review` and `PEFLEET_REVIEW_TOOL` is set, the person op
 
 ## Reading a design
 
-Read also how it wants to prove that it works, at a gate or while the goal goes on. Compare the effort with what a mistake would cost. Take these out before anybody does them:
+Check the design for redundant proof:
 
 - redundant measurements or numbers that nobody will decide on. Keep distinct observations needed to demonstrate continued operation
 - proving again what a test, a later step or CI covers
 
-**At a gate that comes before the implementation,** `reject` it to the step that wrote the design, and say what is enough instead. You need not ask if that is its only fault, but tell the person. If they have to decide something else in it, ask that first, so that the goal goes back only once.
+Before implementation, `reject` to the design step with the sufficient checks. If this is the only fault, inform the person. Otherwise ask first so one return covers both.
 
-If the goal has passed that point, do not send it back for this. All later steps would run again, and at a gate at the end the checking is done already. Tell the person.
+After implementation starts, report excess checks without resending work.
 
 ## Work that is not on the pull requests
 

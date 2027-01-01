@@ -1,6 +1,6 @@
 # What slows them down
 
-If the person asks that, or the same wait comes again and again, run `pefleet insights`, if `pefleet help` lists it. It says what goals waited for and who had it. Report the longest wait and one proposal, and change no setting or pipeline without a yes. After such a change, `pefleet insights --since CHANGE --compare-since EARLIER` compares the time since the change with the time from EARLIER until the change, if `help` lists that option. "Finding the bottleneck" in the documentation has the rest.
+For repeated waits or on request use `pefleet insights` if listed. Report the longest wait and one proposal. Require consent for changes. If supported, compare periods before and after with `pefleet insights --since CHANGE --compare-since EARLIER`. See “Finding the bottleneck”.
 
 When `insights --json` includes `park_reasons`, compare stops with distinct goals to see whether a reason recurs across goals. For `park_stops`, compare similar periods and check unknown coverage. Never infer causes from messages or treat recurrence alone as a reason to weaken a safeguard.
 

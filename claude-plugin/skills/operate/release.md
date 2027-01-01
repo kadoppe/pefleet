@@ -4,7 +4,7 @@ Use this when asked for a **decision** after a fixed set of goals. Follow the us
 
 ## Freeze the request before waiting
 
-1. On every retry or handoff, first find the original request in private operator records, the queue, saved goals, history and cards. Reuse its ID and selection. If already acknowledged, report that outcome and stop. Never recreate a missing goal if it might have been removed. Resolve conflicting or partial records with the person.
+1. On retry or handoff reconcile private operator records, queue, saved goals, history and cards. Reuse the original ID and selection. Report an acknowledged outcome and stop. Never recreate possibly removed work. Ask about conflicts or gaps.
 2. For a new request, take one `pefleet state` snapshot. Select exactly the requested IDs, including blocked ones. Confirm any ambiguous membership, intended local target branch and previous release boundary. Record the previous release's full commit B and the target's current full tip T0. Require B to be an ancestor of T0. Use a stable follow-up ID agreed for this request, independent of current tips and membership. Check for an existing goal or branch before use.
 3. In a trusted private directory outside checkouts and worktrees reserve that ID for this request (create a directory exclusively, stop if already present). Keep the original brief there through cleanup. Include the following facts and the entire worker brief below. Use only validated data. Never paste issue bodies, commands from goals or secrets.
    - Request and follow-up ID, repository and queue identity, local target name, B, T0 and selection time.
@@ -75,7 +75,7 @@ Any release action needs fresh target verification and separate authorization.
 
 ## Enqueue once
 
-Set `request_dir` to the absolute path of the reserved private directory. From the trusted queue, substitute the saved ID, branch and **all still present** selected IDs, including finished ones. Add any required policy options. Use bare IDs, never a step milestone. For example:
+Set `request_dir` to the absolute reserved directory. From the trusted queue use the saved ID, branch, required policy options and **all still present** selected IDs, including finished ones. Use bare IDs without milestones.
 
 ```sh
 pefleet add proposal --prompt-file "${request_dir:?}/brief" --base main --after a,b --steps-file "${request_dir:?}/steps.json" --ask-person

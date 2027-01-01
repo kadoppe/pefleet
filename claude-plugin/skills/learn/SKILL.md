@@ -5,27 +5,23 @@ description: "Show a person how pefleet works with one small, real goal in their
 
 # Learn pefleet with one small goal
 
-Explain each step when it happens, in one or two sentences, and not everything at the beginning. The person makes the decisions that they will make later too. Nothing is pushed, and at the end the repository is as clean as before.
-
 ## Before you begin
 
-1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
-3. Run `pefleet help`.
-   - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
-   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
-5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
-6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
+1. If asked to end with `PEFLEET_DONE`, follow the worker request. Leave this skill and the queue alone.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) and check for an existing card. Repeat for pending decisions when you switch skills, resume or receive a reply. If unavailable, stop and report the decision and blocker.
+3. Run `pefleet help`. If missing, explain pefleet and point to “Install” in README. Never substitute your own agents. Without `wait` offer “Updating” first. Updates affect all repositories and running daemons need a restart. Get consent before installing or updating.
+4. Run `pefleet check` for STATE. Advice alone changes nothing. Before proposing `pefleet init`, check for wrappers or existing queues. Get consent and exclude `.pefleet/` from Git.
+5. Use only commands and options in help. Match `pefleet --version` to `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` and its Documentation. Use main only for background.
+6. Use the person's language and listed names like `pefleet:learn`. Skip unsolicited suggestions already made or declined.
 
 ## For this skill
 
 - **This skill needs pefleet 0.7.0.** If `pefleet help` does not list `doctor`, `allow` and `start`, say so and offer the update as above. Do not replace a missing command with steps of your own.
-- **The person may have never seen pefleet.** Say what a word means when you use it for the first time: a goal is a piece of work with a result, a worker is the agent that does it, a worktree is the copy of the repository in which it works, a gate is a point where the goal waits for the person, and the daemon is the program in the background that starts the workers.
+- Explain unfamiliar terms as needed.
 
 ## 1. Is everything ready?
 
-1. **Git has to ignore the queue,** before you run `pefleet init` or `pefleet allow`, which write to it. `git check-ignore -q .pefleet/queue.json` fails if it does not. Then propose the line `.pefleet/` in `.git/info/exclude` (`git rev-parse --git-path info/exclude` has the path, also in a worktree), which changes no file of the repository. Your agent may ask before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
+1. **Git has to ignore the queue,** before you run `pefleet init` or `pefleet allow`, which write to it. `git check-ignore -q .pefleet/queue.json` fails if it does not. Then propose the line `.pefleet/` in `.git/info/exclude` (`git rev-parse --git-path info/exclude` has the path, also in a worktree), which changes no file of the repository. If editing is refused, give them the line to add themselves, and go on when it is there.
 2. Run `pefleet doctor`. What would stop a goal comes first.
    - **No terminal for the workers, or another one than the person uses:** do what "The machine" in the skill `setup` says, and come back here.
    - **The project has files that are not allowed yet.** This is usual for somebody who joins a team. Run `pefleet allow`, which only shows them if there is no terminal. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person. Ask. After a yes, which counts for this version only, run exactly the command that it has printed.
@@ -51,7 +47,7 @@ Look for two or three, show them, and recommend one. It should be
 - possible without network, secrets, new packages or the running application
 - in no file with uncommitted changes, and not in work that somebody has begun on another branch. The worker starts from a commit and does not see what is uncommitted
 
-Good ones are a missing test for a small function, a step in the README that is wrong, or an unclear error message. If you find none, say so, and offer the throwaway repository of "Quick start" in the README.
+If none fits, offer the throwaway repository in the README “Quick start”.
 
 ## 4. Add it
 
@@ -102,7 +98,7 @@ Show what you are going to do. Separate a decision to merge from permission to d
 - **Before a merge:** name the branch that is checked out when you ask. If it is not the one from which the goal started, or `git log --oneline HEAD..BRANCH` has commits that they have not seen, do not merge. Leave the branch and say why.
 - **If the merge stops at a conflict,** use `git merge --abort`, leave the branch, and say so. Do not resolve it here.
 - If `clean` keeps the worktree, say why, and do not go on before that is settled.
-- Then remove `STATE/learn-steps.json`, and the directory `<repository>.worktrees` with `rmdir`, which refuses if anything is in it. Both can need an approval in this session. If it is refused, give them the command.
+- Then remove `STATE/learn-steps.json`, and the directory `<repository>.worktrees` with `rmdir`, which refuses if anything is in it. If permission is refused, give them the command.
 - The daemon ends by itself when nothing is left to do. If other goals are there, leave it running.
 
 Compare with what you kept in section 1, and show that. Say what stays: `.pefleet/` with the queue and the log, which git ignores, the line for that if you have added one, and the commit or the branch if they wanted it.
@@ -119,6 +115,4 @@ Name the pipeline for real work in this repository. If that is not settled, offe
 
 When interpreting insights, distinguish time waiting on a condition from the person's time. Where available, subtract `parked_condition_secs` from `parked_secs`. Named question durations belong to cards and can overlap goal time. Do not add the two totals.
 
-When `insights --json` includes `park_reasons`, compare stops with distinct goals to see whether a reason recurs across goals. For `park_stops`, compare similar periods and check unknown coverage. Never infer causes from messages or treat recurrence alone as a reason to weaken a safeguard.
-
-When `insights --json` includes `cards.action`, separate the operator's wait after a take from the worker's wait after application. A direct inbox decision skips the take. An open reply can be a question. Keep missing links unknown and never add these overlapping times to time waiting for the person.
+For recurring waits and card timing in `insights --json`, see [What slows them down](../operate/slow.md).

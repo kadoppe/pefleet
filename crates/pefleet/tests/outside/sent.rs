@@ -41,6 +41,54 @@ fn got(s: &Scene, id: &str) -> Vec<String> {
 }
 
 #[test]
+fn routine_steps_need_no_card_template_or_installed_skill() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        for step in ["design", "impl", "suite", "land"] {
+            let shown = s.run(&format!("preview --pipeline full-trunk --step {step}"));
+            let request = sent(&shown).join("\n");
+            assert!(!request.contains("\ntitle: "), "{step}");
+            assert!(!request.contains("SKILL.md"));
+            let rules = request.split_once("--- Ground rules").unwrap().1;
+            for part in [
+                "card --language",
+                "card --guidance worker",
+                "--guidance-used",
+                "without a stamp",
+                "wait_only: true",
+                "only the person can end this",
+                "reason",
+                "unsure",
+                "progress",
+                "obstacle",
+                "waits",
+                "--park TOKEN",
+            ] {
+                has(rules, part);
+            }
+            assert_eq!(rules.contains("--nothing-open"), step == "design");
+        }
+    });
+}
+
+#[test]
+fn only_worker_guidance_adds_the_writing_advice() {
+    play_on_one_terminal(|s| {
+        s.run("add a 'Private test brief'");
+        let raw = s.run("card --guidance worker");
+        let guide: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(guide["stamp"], "v1-worker-0");
+        assert_eq!(guide["checks"], json!([]));
+        let advice = guide["writing"].as_str().expect("worker instructions");
+        for part in ["without chat", "CI", "waiting", "receipt", "approval"] {
+            has(advice, part);
+        }
+        assert!(!raw.contains("Private test brief"));
+        assert!(!s.run("card --guidance operator").contains("writing"));
+    });
+}
+
+#[test]
 fn the_worker_gets_shell_guidance_without_permission_to_bypass_checks() {
     play_on_one_terminal(|s| {
         s.run("add a 'Check the branches'");
@@ -50,9 +98,8 @@ fn the_worker_gets_shell_guidance_without_permission_to_bypass_checks() {
         let (_, rules) = request
             .split_once("--- Ground rules (from the orchestrator) ---")
             .unwrap();
-        has(rules, "one step per shell call");
-        has(rules, "if you may write files");
-        has(rules, "review it before running it");
+        assert!(!rules.contains("one step per shell call"));
+        has(rules, "Review any script you write before running it");
         has(
             rules,
             "Never bypass a permission check, change permission settings or answer a prompt for a person.",

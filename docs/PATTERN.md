@@ -1863,6 +1863,8 @@ The permission is for this one command. That is why the worker passes the card t
 would need a permission of its own. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
 if it is allowed. Both were tried with Claude Code 2.1.347.
 
+Workers get the command and minimum field rules in the request so a replacement can write a card without a skill or a successful guidance lookup. Only writers need the additional advice. It travels with the existing guidance lookup, separately from the checks selected by past findings. This keeps the stamp about those checks alone.
+
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
 

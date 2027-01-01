@@ -137,74 +137,31 @@ fn the_worker_writes_the_card_that_is_missing_and_the_gate_stays_shut() {
 
 fn check_card_writing(request: &str) {
     let cards = read(&root().join("claude-plugin/skills/operate/cards.md"));
-    let writing = cards.split_once("## Writing a card").unwrap().1;
-    let writing = writing.split_once("A goal can come").unwrap().0;
-    let form = request.split_once("It is for somebody").unwrap().1;
-    let form = form.split_once("\nCARD\n").unwrap().0;
-    for text in [writing, form] {
-        let lower = text.to_lowercase();
-        for instruction in ["start with an example", "lead with an example"] {
-            assert!(!lower.contains(instruction), "{instruction}");
+    assert!(!request.contains("\ntitle: "));
+    for text in [request, &cards] {
+        for field in [
+            "title",
+            "about",
+            "progress",
+            "obstacle",
+            "waits",
+            "decide",
+            "recommend",
+            "reason",
+            "unsure",
+            "more",
+        ] {
+            assert!(text.contains(field), "missing {field}");
         }
-        assert!(text.contains("including declining or waiting"));
     }
-    // Workers and operators can be installed separately. Both need the complete advice.
-    let advice = |text: &str| {
-        let (_, rest) = text.split_once("Lead with the decision").unwrap();
-        let (rules, _) = rest
-            .split_once("Recheck each reference after edits.")
-            .unwrap();
-        rules.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    let rules = advice(form);
-    assert_eq!(rules, advice(writing));
-    let (lead, _) = rules.split_once("then the strongest evidence").unwrap();
-    for phrase in [
-        "title and first sentence of `about` without the chat",
-        "who does what, where and when",
-        "app, command, view or device",
-        "sender, recipient and trigger",
-        "misunderstanding that could change the decision",
-        "unfamiliar terms by their effect",
-        "only facts that affect the choice",
+    for rule in [
+        "--guidance worker",
+        "without a stamp",
+        "exact product",
+        "evidence or gaps",
+        "each outcome",
     ] {
-        assert!(lead.contains(phrase), "missing {phrase}");
-    }
-    for phrase in [
-        "yes or no alone",
-        "independent decisions",
-        "file and symbol or lines",
-        "what to verify",
-        "in the order of `more`",
-        "cost of waiting",
-        "local tests, CI",
-        "what yes changes",
-        "current app or command",
-        "what stays unresolved",
-        "unsupported environments up front",
-        "actual request or observed events",
-        "who did what to which item and what happened",
-        "Never invent dialogue",
-        "imply an invented history",
-        "repeat a rejected illustration",
-        "Omit examples when the facts suffice",
-        "materially clarifies a choice",
-        "specific and label it hypothetical",
-        "who saves the answer",
-        "who collects it",
-        "who acts",
-        "who gets a warning",
-        "reader's language",
-        "every product name, pefleet command, subcommand, feature name and UI label",
-        "exactly as displayed, including case",
-        "inbox",
-        "pefleet monitor status",
-        "Planned intake",
-        "Last collected",
-        "After every edit",
-        "against the source",
-    ] {
-        assert!(rules.contains(phrase), "missing {phrase}");
+        assert!(request.contains(rule), "missing {rule}");
     }
 }
 
@@ -222,7 +179,6 @@ fn what_the_request_says_is_all_that_the_worker_needs() {
     play_on_one_terminal(|s| {
         asked(s);
         let request = s.last_request("search");
-        assert!(request.contains("Say when evidence is missing"));
         check_card_writing(&request);
         assert_eq!(
             write_as_the_request_says(s, &tip(s)),

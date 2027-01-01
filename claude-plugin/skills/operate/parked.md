@@ -1,14 +1,14 @@
 # A parked goal
 
-If help lists `--purpose`, a park marked `wait_only` needs no vote. Check the named condition before acting. A note leaves the goal parked. Keep a taken answer and report on the same card with `--keep` when the person has decided to wait.
+With `--purpose` support, check the condition of a `wait_only` park. No vote. Notes leave it parked. For a decision to wait retain the taken reply and report on that card with `--keep`.
 
-Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`. When acting on a taken reply, follow the [answer reference rule](cards.md#writing-a-card) if `pefleet help` lists `--from-answer`.
+Check `pefleet inbox` for the [card](cards.md) and answer first. If absent follow the writing or worker request path there. Wait for card errands before `continue` or `accept`. For taken replies use the [answer reference rule](cards.md#writing-a-card) when help lists `--from-answer`.
 
 For a local login, check the current inbox before relaying the request. If the page failed or could not be checked, hold the checklist. If `pefleet help` lists it, use `pefleet continue --prepare-login REF ID` from the current inbox only on the person's explicit request to prepare it again. Never treat a reply or a park as permission by itself. Wait for the next park, check inbox again and report the result. Never sign in.
 
 For `changes/private-history`, give only the redacted reason. Leave the settings, commit contents and any exception to the person. See “Check history for private text” in EXTENSIONS.md. Before `accept`, explain which checks would follow and wait for explicit permission. Never bypass the check with `done`.
 
-`pefleet list` has the reason. Look also at the worker's files and at what its terminal shows, then choose:
+Compare the `pefleet list` reason with worker files and terminal.
 
 | What you find | What to do |
 |---|---|

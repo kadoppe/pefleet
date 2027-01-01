@@ -1,11 +1,10 @@
 # Working on pefleet
 
-pefleet runs coding agents in parallel from a queue of goals. This file is for agents that change pefleet itself. Read these before you change something:
+Before changing pefleet, read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant [design rationale](docs/PATTERN.md). Read [the architecture](docs/ARCHITECTURE.md) before changing Rust. Update the [user guide for your subject](README.md#documentation). Rarely change the README.
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the layers, and where something new goes. Read it before you change Rust code.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to build and test, and what a change and a commit need.
-- [docs/PATTERN.md](docs/PATTERN.md): the design and its reasons. It is long, so read the section about your subject.
-- The other pages in [docs/](docs) are for users. The table in the [README](README.md#documentation) says what is where. Change the page about your subject, and the README only rarely.
+## Minimum instructions
+
+Keep a skill or rule only for a pefleet requirement or a failure it prevents. Prefer deterministic checks. Give a short trigger and state only the necessary details once, where used.
 
 ## The rule that matters most
 

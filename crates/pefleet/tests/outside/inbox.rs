@@ -402,9 +402,11 @@ fn may_call(s: &Scene, command: &str) {
 
 fn card_command(s: &Scene) -> String {
     let request = s.last_request("search");
-    let from = request.find("\nPEFLEET_SANDBOX=").expect("a command");
-    let to = request.find("\nCARD\n").expect("its end");
-    format!("{}\nCARD\n", &request[from..to])
+    request
+        .lines()
+        .find(|line| line.starts_with("PEFLEET_SANDBOX=") && line.ends_with(" -"))
+        .expect("card write")
+        .to_string()
 }
 
 /// The same on every terminal
@@ -414,9 +416,20 @@ pub fn write_as_the_request_says(s: &Scene, tip: &str) -> String {
 
 /// `before` is what the shell of the worker does first.
 fn write_with(s: &Scene, tip: &str, before: &str) -> String {
-    let command = card_command(s).replace("SHA", tip).replace(
-        "title: one concrete question about the action and scope, on one line of at most 100 characters",
-        &format!("title: {TITLE}"),
+    let command = card_command(s).replace("SHA", tip);
+    let command = format!(
+        "{command} <<'CARD'
+title: {TITLE}
+purpose: Find tagged pages
+about: Search includes tags. A local query found the tagged page.
+progress: Implementation complete
+obstacle: None
+waits: Landing awaits review
+decide: Accept tag lookup or return it for changes
+recommend: Accept
+reason: It finds pages without the term in their body
+unsure: Large indexes untested
+CARD\n"
     );
     // A worker does not get the variable. The request has to say it.
     s.run_script(&format!("unset PEFLEET_SANDBOX\n{before}\n{command}"), &[])
@@ -509,6 +522,15 @@ fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
     play_on_one_terminal(|s| {
         let tip = worker_before_gate(s);
         let write_it = format!("card --goal search --commit {tip} card.json");
+        // An unrelated damaged card prevents the lookup. The request still gives
+        // enough information to submit a review without a skill or a stamp.
+        s.run("card previous card.json");
+        let (file, previous) = the_card(s);
+        write(&file, "bad data");
+        s.refused("card --guidance worker");
+        assert!(s.last_request("search").contains("without a stamp"));
+        write(&file, &previous.to_string());
+        s.run("card --close previous");
         s.set("CLAUDE_CODE_SESSION_ID", "worker");
         assert_eq!(
             do_as_the_request_says(s, &tip),

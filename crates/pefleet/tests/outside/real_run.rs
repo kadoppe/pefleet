@@ -30,9 +30,20 @@ const INSTALLED: &str = "#!/bin/bash\necho \"$*\" >> \"$STUB/installed-calls\"\n
 
 /// The last request may ask for a card. Then the worker calls what is in there.
 const WRITES_CARD: &str = r#"
-card=$(awk '/^❯ / {text = ""; on = 0} /pefleet card --goal / {on = 1} on {text = text $0 "\n"} /^CARD$/ {on = 0}
+card=$(awk '/^❯ / {text = ""} /pefleet card --goal two-step-trial --commit SHA -$/ {text = $0}
   END {printf "%s", text}' "$STUB/out/pf-two-step-trial")
-[ -z "$card" ] || bash -c "${card/--commit SHA/--commit $(git rev-parse HEAD)}"
+[ -z "$card" ] || bash -c "${card/--commit SHA/--commit $(git rev-parse HEAD)}" <<'CARD'
+title: Accept the two greeting lines?
+purpose: Test a two-step goal
+about: Both commits added a line to greeting.txt.
+progress: Both steps finished
+obstacle: None
+waits: Review pending
+decide: Accept the greetings or request changes
+recommend: Accept
+reason: Both lines are present
+unsure: Other terminals untested
+CARD
 "#;
 
 /// What a worker does with each request: one more line in a commit, and a record in the transcript of Claude Code

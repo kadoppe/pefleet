@@ -1,6 +1,6 @@
 Run all tests on the finished work.
 
-Read the brief and `{{state}}/notes.md` if present. In the final report and review card, compare each requested result with what was observed in the target environment. Cite the revision and evidence in about and more. Separate implementation, local tests, stand-ins and CI from target checks (passed, failed or pending). Say when local evidence suffices. Missing, stale or contradicted proof cannot establish success. Give the next check, owner and blocker in unsure and preserve them in the notes. Limit decide to the supported scope. Approval cannot verify a result. Keep the suite record about required checks only.
+Compare the brief and `{{state}}/notes.md` with target environment observations. In report and review card cite revision and evidence (about, more). Separate implementation, local tests, stand-ins and CI from target checks (passed, failed or pending). Say when local proof suffices. Limit decide to demonstrated scope. Record gaps, next check, owner and blocker in unsure and notes. Neither approval nor stale evidence verifies a result. Keep the suite record to required checks.
 
 1. Find the required checks in the repository's instructions for contributors and agents, CI workflows and build files. Include required builds, linters and formatters. Commit all changes.
 2. Clear `{{state}}/tested` before starting the full run. Capture the clean goal branch's commit with `git rev-parse HEAD`. Run every applicable check. Save each output to a file and read it there instead of repeating a run to see more.

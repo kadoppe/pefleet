@@ -12,14 +12,12 @@ The person decides. Check gates and parked goals first. For repeated review over
 
 ## Before you begin
 
-1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
-3. Run `pefleet help`.
-   - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
-   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
-5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
-6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
+1. If asked to end with `PEFLEET_DONE`, follow the worker request. Leave this skill and the queue alone.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) and check for an existing card. Repeat for pending decisions when you switch skills, resume or receive a reply. If unavailable, stop and report the decision and blocker.
+3. Run `pefleet help`. If missing, explain pefleet and point to “Install” in README. Never substitute your own agents. Without `wait` offer “Updating” first. Updates affect all repositories and running daemons need a restart. Get consent before installing or updating.
+4. Run `pefleet check` for STATE. Advice alone changes nothing. Before proposing `pefleet init`, check for wrappers or existing queues. Get consent and exclude `.pefleet/` from Git.
+5. Use only commands and options in help. Match `pefleet --version` to `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` and its Documentation. Use main only for background.
+6. Use the person's language and listed names like `pefleet:learn`. Skip unsolicited suggestions already made or declined.
 
 ## For this skill
 
@@ -110,4 +108,4 @@ If listed in help, `pefleet orchestrate` starts a named session.
 
 ## A long text for a worker
 
-- **If the text for `reject`, `continue` or `approve --tell` is long or has quotes,** write it with your tool for files to a file in the temporary directory of your session, or elsewhere outside the repository. If `pefleet help` lists `--prompt-file`, pass `--prompt-file FILE` in place of the text, and for `approve` in place of `--tell` and the text. Otherwise use `pefleet reject ID - < FILE` and `pefleet continue ID "$(cat FILE)"`. Do not try the option on a version without it: `continue` would send its name to the worker.
+- **If the text for `reject`, `continue` or `approve --tell` is long or has quotes,** save it literally outside the repository. If `pefleet help` lists `--prompt-file`, pass `--prompt-file FILE` in place of the text, and for `approve` in place of `--tell` and the text. Otherwise use `pefleet reject ID - < FILE` and `pefleet continue ID "$(cat FILE)"`. Do not try the option on a version without it: `continue` would send its name to the worker.

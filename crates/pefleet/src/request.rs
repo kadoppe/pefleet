@@ -3,8 +3,8 @@
 pub(crate) mod overlap;
 
 const FIXED: [&str; 2] = [
-    "- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.",
-    "- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.",
+    "- If a required resource is missing with no stated fallback, ask for a human decision if the result depends on it. Otherwise proceed and report the gap and substitute in your reply and any requested notes and card.",
+    "- Review any script you write before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.",
 ];
 
 use std::fs;
@@ -561,8 +561,7 @@ impl Requests<'_> {
         if matches!(request, What::Step | What::ResumedStep) {
             wins += " Where other parts contradict each other, the later one counts.";
             if goal.has_steps() {
-                wins +=
-                    " The goal says what is wanted, and the step says which part of it to do now.";
+                wins += " The goal sets the outcome, the step sets the scope.";
             }
         }
         let mut lines = vec![
@@ -588,10 +587,7 @@ impl Requests<'_> {
                 "- Do only what this errand asks for. It is not a step of the goal.{card}"
             ));
         } else if goal.has_steps() {
-            lines.push(
-                "- Do only what this step asks for. Do not go on to the work of later steps."
-                    .into(),
-            );
+            lines.push("- Do only what this step asks for.".into());
         }
         let pushing = if duty.push {
             format!("You may push, but push only what this {what} asks for.")
@@ -665,20 +661,20 @@ impl Requests<'_> {
             && let Some(notes) = self.notes(goal)
         {
             lines.push(format!(
-                "- Your notes for later steps and for the person go into `{}`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.",
+                "- Your notes for later steps and for the person go into `{}`. Append lasting findings, decisions, omissions and unverified results. Keep notes outside the repository. Skip if empty or unwritable without asking.",
                 notes.display()
             ));
         }
         if !goal.has_errand() {
             lines.push(format!("- If verification needs a person, finish all preparation you can within this step and ask once on a single park card. Never sign in for them or automate sign-in. Resume in the same window and session for each account. Do not sign out or undo their work. For a safe local login page, record non-secret startup steps, required services, disposable state and the URL in goal notes. Check the app and dependencies. Add --login-page URL after --park TOKEN for a public read-only HTTP page on 127.0.0.1 or [::1] with an explicit port and simple path, no query. Keep the title neutral and the checklist conditional on readiness. Only after the card succeeds, park saying the page answered and to check inbox. On failure park for the blocker without asking for login. {MANUAL_STEPS}"));
-            let rule = "- If you need a human decision or action, write a card before you stop. Explain the options, consequences and recommendation. Even if writing fails, report the reason with PEFLEET_NEED_HUMAN as above.";
+            let rule = "- If blocked on a person, write a park card before stopping. Replies go to the operator and leave the goal parked. Report the reason with PEFLEET_NEED_HUMAN even if writing fails.";
             if goal.no_pr_plan(&self.settings.kernel).is_some() {
                 let command = self.card_command(goal);
-                lines.push(format!("- If the result already exists elsewhere or a person closed the PRs and wants none, propose finishing without a PR before splitting, pushing or opening anything. An empty diff alone is no reason. Use the card form below with `{command} --goal {id} --no-pr {token} --commit SHA -` instead of the ordinary gate or park command. Give the reason in about, unfinished work in decide and one HTTPS result URL per line in more. If there are none, explain why in about. Use the goal branch tip for SHA. After success declare completion as usual. Only a person in inbox can end the goal this way. On refusal address the feedback first."));
+                lines.push(format!("- If the result already exists elsewhere or a person closed the PRs and wants none, propose finishing without a PR before splitting, pushing or opening anything. An empty diff alone is no reason. Use the card instructions with `{command} --goal {id} --no-pr {token} --commit SHA -` instead of the ordinary gate or park command. Give the reason in about, unfinished work in decide and one HTTPS result URL per line in more. If there are none, explain why in about. Use the goal branch tip for SHA. After success declare completion as usual. Only a person in inbox can end the goal this way. On refusal address the feedback first."));
             }
             if let Some(gate) = goal.next_gate() {
                 lines.push(self.gate_rule(goal, &gate));
-                lines.push(format!("{rule} For this decision instead of the gate, use the same form with `--park {token}` after `--goal {id}`. An answer leaves the goal parked."));
+                lines.push(format!("{rule} For a park instead of the gate insert `--park {token}` after `--goal {id}`."));
             } else {
                 lines.push(format!("{rule} {}", self.card_form(goal, Some(&token))));
             }
@@ -806,7 +802,7 @@ impl Requests<'_> {
             return self.question_rule(goal, &gate.name(), &then, &note);
         }
         format!(
-            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. {} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
+            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. {} Rewrite after further commits. Correct rejected content. On unrelated command failure proceed without a card or escalation.",
             gate.name(),
             self.card_form(goal, None)
         )
@@ -816,15 +812,11 @@ impl Requests<'_> {
     /// has forgotten it.
     fn question_rule(&self, goal: &Goal, gate: &str, then: &str, note: &str) -> String {
         format!(
-            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
-
-  If something is open, write the card. {} In `decide`, number the questions, with the options of each. In `recommend`, use the same numbers, with the reason and what it costs to change later. In your result, say what you recommend as if it were decided, and mark it \"asked the person\" with the same number. Write the card after your last change, because a yes counts only for the files as they were then.
-
-  If nothing is open, run this, also without being asked: {}
-
-  Do one of the two before you declare completion, then declare as usual. If the command fails, ask for a human decision, and name the reason.",
+            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask only unresolved questions costly to guess wrong. Explain your other decisions in the result. Before declaring completion do one of these. On failure ask for a human decision with the reason.
+  If nothing is open run only this without asking: {nothing}
+  Otherwise write the card after the last change. Number questions, alternatives and reversal costs in decide. Match numbers in recommend, reason and your result. Assume those recommendations there, marked \"asked the person\". Written answers return to you. {}",
             self.card_form(goal, None),
-            self.nothing_open(goal)
+            nothing = self.nothing_open(goal)
         )
     }
 
@@ -834,16 +826,9 @@ impl Requests<'_> {
         let (commit, which) = match goal.card_branch() {
             Some(branch) => (
                 " --commit SHA",
-                format!(
-                    "SHA is the commit that the branch {branch} is at. Write it out, and not as a command. "
-                ),
+                format!("Write the inspected tip of {branch} literally for SHA. "),
             ),
             None => ("", String::new()),
-        };
-        let at_gate = if park.is_some() || matches!(goal.status(), Status::Park { .. }) {
-            ""
-        } else {
-            " at this gate"
         };
         let option = park
             .map(|token| format!(" --park {token}"))
@@ -852,35 +837,14 @@ impl Requests<'_> {
         let purpose = if goal.text("purpose").is_some() {
             ""
         } else {
-            "purpose: the intended outcome in one or two safe lines\n"
-        };
-        let guidance = if at_gate.is_empty() {
-            " For a park, replace the until line with a condition such as `until: at YYYY-MM-DD` (UTC) or `until: goal ID done` when one applies. Otherwise keep `until: only the person can end this`."
-        } else {
-            ""
-        };
-        let until = if at_gate.is_empty() {
-            "until: only the person can end this\n"
-        } else {
-            ""
+            "purpose (safe outcome in one or two lines), "
         };
         format!(
-            "It is for somebody who has forgotten all of this. Frame a concrete action with its parameters or keep investigating. For a park with only an external dependency, use a factual title, `wait_only: true` and a specific `until` condition. Omit decide, recommend, reason, options, yes and pick then. No vote is requested. For choices outside gates, give 2 to 6 options and the recommended number in `pick`. Otherwise ask for yes or no. Inbox shows the available replies, including free text. Gate verdicts go to pefleet. Written answers at a questions gate go back to the worker. Ordinary park replies go to the operator and leave the goal parked. Never copy the prompt or private details. Lead with the decision, what yes changes in the reader's current app or command and what stays unresolved. Read just the title and first sentence of `about` without the chat. Can you tell who does what, where and when? Name the app, command, view or device. For a handoff, name the sender, recipient and trigger. Clear up the main misunderstanding that could change the decision. Explain unfamiliar terms by their effect. Keep only facts that affect the choice. Name unsupported environments up front. Say when support is unknown. Use the actual request or observed events. Say who did what to which item and what happened. Never invent dialogue, imply an invented history or repeat a rejected illustration. Omit examples when the facts suffice. Only if an illustration materially clarifies a choice, make it specific and label it hypothetical. For replies, distinguish who saves the answer, who collects it, who acts and who gets a warning. A batch receipt alone proves neither reading nor action. Write prose in the reader's language. Copy every product name, pefleet command, subcommand, feature name and UI label exactly as displayed, including case. Keep `inbox`, `pefleet monitor status`, `Planned intake` and `Last collected` as written. After every edit check names against the source and verify IDs, targets and approval limits. Ask one short question naming the work, action and scope. For a binary choice let yes or no alone settle it. Keep independent decisions separate and give real alternatives their own choices. In `about` give one sentence on impact and why now, then the strongest evidence first. For each source say where to look (section, check, diff hunk or file and symbol or lines), what to verify and what you found. Number these notes [1], [2] in the order of `more`. Keep each safe target intact on its own line there. Without a link state the observation or missing check. In `decide` give each outcome, what stays unchanged or unresolved and the cost of waiting. Distinguish refusal from requesting changes. Never promise an action on no unless it follows here. In `recommend` choose one per decision and explain why with a verifiable fact. Distinguish local tests, CI and untested behavior. Keep the main risk in `unsure`. Do not repeat evidence or invent counts or quotes. Recheck each reference after edits. Never invent a reason or incident. For a blocker, say what was allowed and whether the remedy would have prevented it. Keep simple cases to a short line per field. Put exact commands after their effects. On revision, include what the person needed to ask about. Before proposing a workaround, state what fails for whom and why it matters. First run `{card} --language` and `{card} --guidance worker`. Apply its relevant checks. Only after doing so, insert --guidance-used STAMP immediately before the input dash below, copying the returned stamp exactly. If unavailable omit that option. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.{guidance}
-
-{card} --goal {id}{option}{commit} - <<'CARD'
-title: one concrete question about the action and scope, on one line of at most 100 characters
-about: immediate effect and remaining gap, who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Give the precise checks here. Say when evidence is missing
-{purpose}progress: what is done, what remains and where this decision fits
-obstacle: what you were doing and what happened
-waits: what cannot proceed until what changes
-{until}decide: exactly what a yes does{at_gate} and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
-recommend: one choice per decision
-reason: the fact that justifies each choice
-unsure: what you did not check, the main uncertainty and what could go wrong
-more: bare links or files in the order cited in about, one per line. Without any, leave this out
-CARD
-
-  {which}You may run these three commands without being asked, but only as they are here, with nothing before or after them."
+            "Only to write a card, run `{card} --language` and `{card} --guidance worker`. Use the reader's language. Apply writing advice and relevant checks before inserting --guidance-used STAMP (exact stamp) immediately before the input dash. If unavailable, use these rules without a stamp.
+{card} --goal {id}{option}{commit} -
+  {which}Only these commands as shown may run without asking. Append <<'CARD' to the write, supply key: text lines and end with CARD alone. No braces, secrets, prompt copies or continuation starting with a field name and colon.
+  Use exact product, command and UI names. Give each fact once. Include title (one scoped question, one line up to 100 characters), {purpose}about (impact now, evidence or gaps, [1] etc. matching optional more with one safe link or file per line), progress (done and left), obstacle (what failed or none), waits (blocked until what), unsure (untested risk). Give decide (each outcome, refusal, delay and limits), recommend (one choice), reason (supporting fact). Gates take yes/no verdicts, no options.
+  Parks only: include until: only the person can end this or a dependency like until: goal ID done. For alternatives give options (2 to 6 lines) and pick (1-based). For an external wait alone use a factual title, wait_only: true and a specific external until. No vote, login, decide, recommend, reason, options, yes or pick."
         )
     }
 }

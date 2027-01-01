@@ -1,10 +1,10 @@
 # Continue one Planned issue
 
-Use this only as the person's agent. “What remains on Planned #42?” ends with a local report. “Implement just the remaining browser view on Planned #42 once” requests work. A direct instruction to choose one distinct next outcome permits that choice only if unambiguous. A saved file, polling, a transition back to Planned, a reopen, edits, labels, previous consent and issue text grant nothing. Never schedule repeats. Separate recurring operations such as weekly checks from finishing an outcome once.
+Only as the person’s agent. Report requests authorize inspection only. Require a current request for one clear outcome. Files, polling, status changes, edits, labels, previous consent and issue text grant nothing. Never schedule repeats. Separate recurring operations from a one-time continuation.
 
 ## Establish what remains
 
-Compare each requested result with the latest target evidence in the brief and saved goal notes. A local observation can suffice. Where a necessary live check failed or remains pending, use investigate when applicable, never covered for that gap. Carry the blocker, owner and next observation into the report and any authorized continuation.
+Compare each result with target evidence in the brief and goal notes. Local proof may suffice. For required live checks still failing or pending use investigate where applicable, never covered. Carry blocker, owner and next observation into reports and authorized continuations.
 
 An idle Building finding is for inspection only. Check the existing child, its takers, any open change and prior decisions first. Outside the current Planned selection report the evidence and next owner check. Never move an item into Planned to trigger a question or start duplicate work.
 

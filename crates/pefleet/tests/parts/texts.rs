@@ -2091,7 +2091,7 @@ fn words_of_a_person_never_come_first() {
 /// Also if the request for the step is not one of pefleet. A step that says itself what to use otherwise has to count.
 #[test]
 fn every_request_says_what_to_do_if_something_is_not_there() {
-    const MISSING: &str = "\n- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ";
+    const MISSING: &str = "\n- If a required resource is missing with no stated fallback";
     let scene = Scene::new();
     let errand = |kind: &str| {
         let errand = json!({"key": "k", "kind": kind, "watcher": "w"});
