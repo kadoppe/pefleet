@@ -730,12 +730,12 @@ fn a_worker_is_told_where_to_keep_findings_after_tidy() {
         let request = s.last_request("a");
         let notes = s.goal_dir("a").join("notes.md");
         let rule = format!(
-            "for the person go into `{}`. Include findings",
+            "for the person go into `{}`. Append lasting findings",
             notes.display()
         );
         assert!(request.contains(&rule), "{request}");
         assert!(
-            request.contains("files that git ignores go with it"),
+            request.contains("Keep these notes outside the repository"),
             "{request}"
         );
     });

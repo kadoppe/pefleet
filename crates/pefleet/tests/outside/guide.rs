@@ -360,13 +360,13 @@ if [[ $1 == --version ]]; then echo 'agnix 0.69.0'; exit; fi
 echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
 "#,
         );
+        let mut path = dir.as_os_str().to_owned();
+        path.push(":");
+        path.push(crate::common::path());
         let check = |count: &str, warnings: &str| {
             let result = Command::new(root().join("tests/instructions.sh"))
                 .current_dir(&dir)
-                .env(
-                    "PATH",
-                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
-                )
+                .env("PATH", &path)
                 .env("COUNT", count)
                 .env("WARN", warnings)
                 .output()
