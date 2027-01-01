@@ -11,12 +11,16 @@ bounded() {
 mkdir -p target/scratch
 snapshot=$(mktemp -d "$PWD/target/scratch/instructions.XXXXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
+
 # Keep the pin and instruction blobs together if another process stages edits.
 cp "$(git rev-parse --git-path index)" "$snapshot/index"
 export GIT_INDEX_FILE="$snapshot/index"
+
+# Read the staged setting as data. Join lines so $() cannot hide extra newlines.
 git cat-file blob :mise.toml > "$snapshot/staged.toml"
-if ! pin=$(bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"') ||
-  [[ ! $pin =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+pin=$(bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' | paste -sd ' ' -)
+number='(0|[1-9][0-9]*)'
+if [[ ! $pin =~ ^$number\.$number\.$number$ ]]; then
   echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
   exit 1
 fi

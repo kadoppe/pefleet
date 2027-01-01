@@ -360,7 +360,7 @@ if [[ -f restage ]]; then
   unset GIT_INDEX_FILE
   git add claude-plugin || exit 2
 fi
-echo "$PIN"
+printf '%b\n' "$PIN"
 "#,
         );
         let bin = dir.join("agnix");
@@ -388,10 +388,17 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         };
         let pin = dir.join("mise.toml");
         assert!(!check("1.2.3", "3", "0"));
-        for version in ["latest", "1.2", "1.2.3$(touch executed)", "1.2.4", "1.2.3"] {
+        for version in [
+            "latest",
+            "1.2",
+            "1.2.3$(touch executed)",
+            "1.2.3\\n",
+            "1.2.4",
+            "1.2.3",
+        ] {
             write(
                 &pin,
-                &format!("[tools]\n\n'github:agent-sh/agnix' = '{version}' # lint\n"),
+                &format!("[tools]\n\n'github:agent-sh/agnix' = \"{version}\" # lint\n"),
             );
             s.git("add mise.toml");
             assert_eq!(check(version, "3", "0"), version == "1.2.3", "{version}");
