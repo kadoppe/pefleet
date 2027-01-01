@@ -356,6 +356,10 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
             r#"#!/bin/bash
 [[ $* == "config get --file $4 "'tools."github:agent-sh/agnix"' ]] || exit 2
 git cat-file blob :mise.toml | cmp - "$4" || exit 2
+if [[ -f restage ]]; then
+  unset GIT_INDEX_FILE
+  git add claude-plugin || exit 2
+fi
 echo "$PIN"
 "#,
         );
@@ -398,6 +402,9 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         assert!(!check("1.2.3", "0", "0"));
         assert!(!check("1.2.3", "2", "0"));
         assert!(!check("1.2.3", "3", "1"));
+        write(&dir.join("restage"), "");
+        assert!(check("1.2.3", "3", "0"));
+        assert!(!check("1.2.3", "3", "0"));
         assert_eq!(read(&skill), "unstaged");
     });
 }
