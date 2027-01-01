@@ -376,6 +376,7 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         let mut path = dir.as_os_str().to_owned();
         path.push(":");
         path.push(crate::common::path());
+        let pin = dir.join("mise.toml");
         let check = |version: &str, count: &str, warnings: &str| {
             let result = Command::new(root().join("tests/lint-agent-instructions.sh"))
                 .current_dir(&dir)
@@ -385,12 +386,11 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
                 .env("WARN", warnings)
                 .output()
                 .unwrap();
-            if version.is_empty() {
+            if !pin.exists() || version.is_empty() {
                 assert!(String::from_utf8_lossy(&result.stderr).contains("CONTRIBUTING.md"));
             }
             result.status.success()
         };
-        let pin = dir.join("mise.toml");
         let reported = dir.join("agnix.version");
         write(&reported, "agnix 1.2.3\n");
         assert!(!check("1.2.3", "3", "0"));

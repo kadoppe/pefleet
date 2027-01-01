@@ -8,13 +8,15 @@ bounded() {
   perl -e 'alarm 30; exec {$ARGV[0]} @ARGV or die $!' -- "$@"
 }
 
-# Accept one X.Y.Z line before Bash can discard NULs or trailing newlines.
-exact_version() {
-  perl -0777 -e '
-    my $number = qr/0|[1-9][0-9]*/;
-    <STDIN> =~ /\A($number\.$number\.$number)\n\z/ or exit 1;
-    print $1;
-  '
+staged_agnix_version() {
+  git cat-file blob :mise.toml > "$snapshot/staged.toml" || return 1
+  # Accept one X.Y.Z line before Bash can discard NULs or trailing newlines.
+  bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' |
+    perl -0777 -e '
+      my $number = qr/0|[1-9][0-9]*/;
+      <STDIN> =~ /\A($number\.$number\.$number)\n\z/ or exit 1;
+      print $1;
+    '
 }
 
 mkdir -p target/scratch
@@ -25,9 +27,7 @@ trap 'rm -rf "$snapshot"' EXIT
 cp "$(git rev-parse --git-path index)" "$snapshot/index"
 export GIT_INDEX_FILE="$snapshot/index"
 
-git cat-file blob :mise.toml > "$snapshot/staged.toml"
-if ! pin=$(bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' |
-  exact_version); then
+if ! pin=$(staged_agnix_version); then
   echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
   exit 1
 fi
@@ -54,7 +54,7 @@ git init -q --template=
 # Resolve a mise shim once so a config edit cannot switch tools after the probe.
 agnix=$(command -v agnix || true)
 if [[ $agnix -ef $(command -v mise) ]]; then
-  agnix=$(bounded mise which agnix)
+  agnix=$(bounded mise which agnix) || agnix=
 fi
 if [[ -z $agnix ]] || ! bounded "$agnix" --version | cmp -s - <(echo "agnix $pin"); then
   echo "Put agnix $pin on PATH. See CONTRIBUTING.md." >&2
