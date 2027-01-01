@@ -1081,3 +1081,178 @@ fn bound_client_never_retries_an_ambiguous_start_on_reconnect() {
         assert!(s.run("monitor status").contains("Untaken card replies: 1"));
     });
 }
+
+fn attach(s: &Scene) -> String {
+    format!(
+        "monitor attach '{}'",
+        s.home().canonicalize().unwrap().display()
+    )
+}
+
+fn attached(s: &Scene) -> Value {
+    serde_json::from_str(&s.run(&attach(s))).unwrap()
+}
+
+#[test]
+fn shared_chat_default_catches_up_without_a_manual_start() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        let policy = attached(s);
+        let epoch = policy["epoch"].as_str().unwrap();
+        assert_eq!(policy["mode"], "foreground");
+        let first = poll(s);
+        assert!(
+            first["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event"] == "gate")
+        );
+        let ack = |offer: &Value| {
+            format!(
+                "monitor ack {} --if-on {epoch}",
+                offer["batch"].as_str().unwrap()
+            )
+        };
+        s.run(&ack(&first));
+        write_card(s, "Ready?");
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            s.tip("pefleet/search").trim()
+        ));
+        s.forget("CODEX_THREAD_ID");
+        let (mut one, _a) = s.view("inbox --here");
+        let (mut two, _b) = s.view("inbox --here");
+        one.wait_until_it_shows("a write");
+        two.wait_until_it_shows("a write");
+        send(&mut one, "a");
+        one.wait_until_it_shows("To the agent, about");
+        send_later(&mut one, "Why?");
+        send_later(&mut one, "\r");
+        two.wait_until_it_shows("Why?");
+        assert!(s.run("inbox --here").contains("original chat"));
+        s.set("CODEX_THREAD_ID", "other");
+        s.refused(&attach(s));
+        s.refused(POLL);
+        s.set("CODEX_THREAD_ID", OWNER);
+        assert_eq!(attached(s), policy);
+        let reply = poll(s);
+        assert_eq!(reply["events"][0]["event"], "answer");
+        s.refused(&format!("monitor ack {}", reply["batch"].as_str().unwrap()));
+        s.set("CODEX_THREAD_ID", "other");
+        s.refused(&ack(&reply));
+        s.set("CODEX_THREAD_ID", OWNER);
+        assert_eq!(poll(s), reply);
+        s.run(&ack(&reply));
+        // A deferred reply is still visible but its age cannot create a new offer.
+        let cursor = s.home().join("wait.json");
+        let mut record: Value = serde_json::from_str(&read(&cursor)).unwrap();
+        for at in record["answers"].as_object_mut().unwrap().values_mut() {
+            *at = json!(now() - 901);
+        }
+        write(&cursor, &record.to_string());
+        assert_eq!(poll(s)["batch"], Value::Null);
+        s.run("card --take --goal search");
+        correct(s, "Which step?");
+        let later = poll(s);
+        assert_eq!(later["events"][0]["event"], "answer");
+        assert_ne!(later["batch"], reply["batch"]);
+        s.run("monitor off");
+        s.refused(&attach(s));
+        s.refused(&ack(&later));
+        assert_eq!(sample(s)["pending"]["id"], later["batch"]);
+    });
+}
+
+#[test]
+fn shared_chat_legacy_confirmation_is_once_and_stop_wins() {
+    for decision in ["yes", "no", "off"] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            s.set("CODEX_THREAD_ID", OWNER);
+            fs::remove_file(s.home().join("monitor-recovery.json")).ok();
+            let ask = attached(s);
+            assert_eq!(ask["mode"], "confirm");
+            let confirm = format!(
+                "{} {} {}",
+                attach(s),
+                ask["generation"].as_str().unwrap(),
+                if decision == "no" { "no" } else { "yes" }
+            );
+            assert_eq!(attached(s)["mode"], "pending");
+            s.refused(POLL);
+            if decision == "off" {
+                s.run("monitor off");
+                s.refused(&confirm);
+            } else {
+                s.run(&confirm);
+            }
+            if decision == "yes" {
+                assert_eq!(attached(s)["mode"], "foreground");
+            } else {
+                s.refused(&attach(s));
+            }
+        });
+    }
+}
+
+#[test]
+fn shared_chat_holds_conflicts_and_spends_a_corrected_answer_once() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        attached(s);
+        crate::inbox::answer_in_the_file(s);
+        let command = "card --reconcile --goal search decision.json";
+        let ask = |args: Value| {
+            write(&s.dir().join("decision.json"), &args.to_string());
+            serde_json::from_str::<Value>(&s.run(command)).unwrap()
+        };
+        let snapshot = || ask(json!({"scope":"explain search"}));
+        let first = snapshot();
+        let held = ask(
+            json!({"scope":"explain search","snapshot":first["snapshot"],"message":"chat-1","choice":"Which step?"}),
+        );
+        assert_eq!(held["state"], "held");
+        let new = snapshot();
+        let corrected = json!({"scope":"explain search","snapshot":new["snapshot"],"message":"chat-2","choice":"Why?","corrects":new["conflict"]});
+        let reserved = ask(corrected.clone());
+        assert_eq!(reserved["state"], "reserved");
+        assert_eq!(ask(corrected)["state"], "check");
+        let finish = json!({"scope":"explain search","snapshot":reserved["snapshot"],"complete":reserved["reservation"]});
+        assert_eq!(ask(finish)["state"], "applied");
+        let after = snapshot();
+        assert_eq!(
+            ask(
+                json!({"scope":"explain search","snapshot":after["snapshot"],"message":"chat-3","choice":"Why?"})
+            )["state"],
+            "applied"
+        );
+        correct(s, "Which step?");
+        s.refused(command);
+        assert_eq!(s.status("search"), "gate");
+    });
+}
+
+#[test]
+fn shared_chat_preserves_composition_then_delivers_two_tool_events() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let mut host = Host::start(s, "shared");
+        host.hear("idle");
+        crate::inbox::answer_in_the_file(s);
+        host.hear("composing");
+        host.say("submit");
+        for i in 0..2 {
+            let batch = host.hear("wake");
+            host.hear("chat");
+            assert_eq!(host.hear("confirmed"), batch);
+            if i == 0 {
+                correct(s, "Which step?");
+            }
+        }
+        s.run("monitor off");
+        host.hear("stopped");
+    });
+}

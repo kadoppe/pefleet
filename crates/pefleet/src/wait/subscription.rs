@@ -7,6 +7,15 @@ use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::FileTypeExt;
 
+fn original(engine: &Engine, mode: Mode) -> Result<(), String> {
+    if let Mode::Foreground(epoch) = mode
+        && monitor::wake::recovery::foreground(engine)? != Some(format!("{epoch:032x}"))
+    {
+        return Err("Original operator binding changed".into());
+    }
+    Ok(())
+}
+
 pub(super) fn checkpoint(
     engine: &Engine,
     position: &Position,
@@ -18,6 +27,7 @@ pub(super) fn checkpoint(
         .as_ref()
         .map(|_| delivery::Reader::observe(&engine.settings.home));
     let _lock = engine.lock()?;
+    original(engine, mode)?;
     if let Mode::Bound(run) | Mode::Continuous(run) = mode {
         monitor::wake::check(engine, run)?;
         if matches!(mode, Mode::Continuous(_)) && d.pending.is_none() {
@@ -133,6 +143,7 @@ pub(super) fn send(
         let events = serde_json::to_string(&offer.events).map_err(|e| e.to_string())?;
         format!("{{\"events\":{events},\"batch\":\"{}\"}}\n", offer.id)
     };
+    original(engine, mode)?;
     write_line(engine, &line, bounded, Some(&offer.id))?;
     if bounded {
         return Ok(());

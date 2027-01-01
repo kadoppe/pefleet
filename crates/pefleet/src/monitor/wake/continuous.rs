@@ -9,6 +9,7 @@ pub(super) enum Transport {
     Native,
     Hint,
     Client,
+    Events,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -50,6 +51,7 @@ impl Continuous {
         let transport = match options {
             [] => Transport::Native,
             ["--client"] => Transport::Client,
+            ["--events"] => Transport::Events,
             ["--hint"] => Transport::Hint,
             _ => return Err(GAP.into()),
         };

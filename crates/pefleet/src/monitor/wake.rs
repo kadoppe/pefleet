@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 mod continuous;
+pub mod recovery;
 use continuous::Continuous;
 pub use continuous::{checkpoint, exclusive, overdue, recover, revisions, suspension};
 
@@ -19,7 +20,7 @@ pub(super) fn bound(home: &Path) -> Result<bool, String> {
 const GAP: &str =
     "Wake unavailable. Check monitor inspect and reconcile in the original conversation";
 
-fn id() -> Result<String, String> {
+pub(crate) fn id() -> Result<String, String> {
     let mut b = [0; 16];
     File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut b))
@@ -186,6 +187,7 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), Stri
     let home = &e.settings.home;
     let who = owner(e)?;
     let _lock = e.lock()?;
+    recovery::guard(e)?;
     let prior = previous(e)?;
     let guard = flock::reader(&home.join(LIVE), true).map_err(|e| e.to_string())?;
     let mut state = match args {

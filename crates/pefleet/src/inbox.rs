@@ -393,7 +393,13 @@ impl Watcher {
             }
             Some(entry)
         }));
+        let recovery = monitor::wake::recovery::description(&settings.home).unwrap_or_else(|_| {
+            "Recovery unknown. Check queue access in the original chat.".into()
+        });
         for entry in &mut entries {
+            if entry["operator_reply"] == true {
+                entry["reply_recovery"] = json!(recovery);
+            }
             if monitored && entry["operator_reply"] == true {
                 entry["monitored"] = true.into();
             }

@@ -65,6 +65,7 @@ class Watch:
         self.bound = self.final = False
         self.continuous = False
         self.advisory = False
+        self.event_owner = None
 
     def check(self):
         require(self.host.attached is self.attachment and self.host.thread == self.thread,
@@ -77,6 +78,9 @@ class Watch:
             require((self.deadline is None or time.monotonic() < self.deadline)
                     and self.host.exclusive_local is True,
                     "Local input ownership or grant expired")
+            if self.event_owner:
+                require(self.host.event_owner == self.event_owner,
+                        "Tool event authority changed")
 
     async def spawn(self, *args):
         self.check()
@@ -233,7 +237,8 @@ class Watch:
         info = json.loads(await self.command("inspect"))
         if self.continuous:
             require(info["mode"] == "continuous" and not info["suspended"]
-                    and info["transport"] == ("hint" if self.advisory else "client"),
+                    and info["transport"] == ("events" if self.event_owner else
+                                              "hint" if self.advisory else "client"),
                     "Continuous wake suspended or changed")
         # The last receipt releases the listener before the model necessarily
         # finishes. This exception cannot authorize another send or live proof.
@@ -245,6 +250,28 @@ class Watch:
 
     async def arm_continuous(self, *, epoch):
         await self.continuous_start(epoch)
+
+    async def arm_events(self, *, epoch):
+        """Only after separate ongoing paid tool-event consent on this owner."""
+        self.bind_events()
+        await self.continuous_start(epoch)
+
+    def bind_events(self):
+        key = getattr(self.host, "event_owner", None)
+        require(self.bound and self.phase == "new" and not self.advisory
+                and isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key)
+                and callable(getattr(self.host, "accepts_tool_output", None)),
+                "Need the original input coordinator and its private grant key")
+        self.event_owner = key
+
+    async def reconnect_events(self):
+        """Original client's startup hook. Never create a new grant here."""
+        self.bind_events()
+        self.env["PEFLEET_HOME"] = str(self.state)
+        info = json.loads(await self.command("attach", self.state))
+        require(info["mode"] == "bound" and info["transport"] == "events"
+                and not info["live"] and not info["suspended"], "Check original watch")
+        await self.continuous_start(info["epoch"], info["run"], info["generation"])
 
     async def resume_continuous(self, *, run, generation, epoch):
         await self.continuous_start(epoch, run, generation)
@@ -261,6 +288,8 @@ class Watch:
         if self.advisory:
             binding += (self.host.socket, self.host.binary, str(self.host.codex),
                         str(self.host.path), identity(Path(__file__).with_name("codex_hint.py")))
+        elif self.event_owner:
+            binding += ("events", self.event_owner)
         else:
             # A replacement attachment cannot inherit an integrated watch.
             binding += (os.getpid(), id(self.attachment))
@@ -275,7 +304,8 @@ class Watch:
         try:
             if run is None:
                 await self.start_reader("watch", "--bound", self.state, "--if-on", epoch,
-                                        "--continuous", "--hint" if self.advisory else "--client")
+                                        "--continuous", "--events" if self.event_owner else
+                                        "--hint" if self.advisory else "--client")
             else:
                 require(re.fullmatch("[0-9a-f]{32}", run)
                         and type(generation) is int and generation > 0, "Invalid restart")
@@ -536,10 +566,15 @@ class Watch:
                         self.dispatched_child = self.child
                         self.phase = "starting"
                         try:
-                            result = await self.rpc("turn/start", {
+                            request = {
                                 "threadId": self.thread, "clientUserMessageId": self.notice,
                                 "input": [{"type": "text", "text": NOTICE}],
-                            })
+                            }
+                            if self.event_owner:
+                                request = {"threadId": self.thread, "input": [],
+                                           "toolOutput": {"name": "pefleet", "output":
+                                                          "Check the original queue. No authorization."}}
+                            result = await self.rpc("turn/start", request)
                             self.check()
                             self.turn = result["turn"]["id"]
                             require(isinstance(self.turn, str) and self.turn
@@ -557,7 +592,8 @@ class Watch:
 
     def ready(self):
         return (self.host.ready is True and self.host.turn is None
-                and self.host.pending_input is False and self.host.pending_request is False)
+                and self.host.pending_input is False and self.host.pending_request is False
+                and (not self.event_owner or self.host.accepts_tool_output() is True))
 
     async def collect_active(self, thread, turn):
         """At a safe point in a human turn. This never submits input."""

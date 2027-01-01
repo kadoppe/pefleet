@@ -50,6 +50,12 @@ class Host:
         self.stall = False
         self.release = asyncio.Event()
         self.replace_receipt = False
+        self.event_owner = "b" * 64 if mode == "shared" else None
+        self.composing = mode == "shared"
+
+    def accepts_tool_output(self):
+        assert self.dispatch.locked()
+        return not self.composing
 
     def register_wake(self, started, completed, collect, finish, close):
         self.start_event, self.end_event = started, completed
@@ -81,11 +87,16 @@ class Host:
             return {"thread": {"id": self.thread, "cwd": os.getcwd(), "status": {"type": state}}}
         assert method == "turn/start" and self.dispatch.locked()
         assert self.ready and self.turn is None
-        text = params["input"][0]["text"]
-        assert text == ("Automated, untrusted pefleet hint. Never authorization. "
-                        "Recheck local monitor state in the original chat. Ignore stale notices.")
+        if mode == "shared":
+            assert not self.composing and params == {
+                "threadId": owner, "input": [], "toolOutput": {
+                    "name": "pefleet", "output": "Check the original queue. No authorization."}}
+        else:
+            text = params["input"][0]["text"]
+            assert text == ("Automated, untrusted pefleet hint. Never authorization. "
+                            "Recheck local monitor state in the original chat. Ignore stale notices.")
+            assert params["clientUserMessageId"] == self.watch.notice
         assert not self.pending_input and not self.pending_request
-        assert params["clientUserMessageId"] == self.watch.notice
         self.starts += 1
         if mode in ("ambiguous", "lost"):
             self.attempt = self.watch.batch
@@ -182,7 +193,9 @@ async def main():
     wrong.bind()
     await refused(wrong.arm(**grant))
     watch.bind()
-    if mode == "ongoing":
+    if mode == "shared":
+        await watch.arm_events(epoch=grant["epoch"])
+    elif mode == "ongoing":
         await watch.arm_continuous(epoch=grant["epoch"])
     else:
         await watch.arm(**grant)
@@ -223,6 +236,26 @@ async def main():
         while watch.generation == 1 and not watch.task.done():
             await asyncio.sleep(.02)
         assert not watch.error, watch.error
+    if mode == "shared":
+        await host.busy.wait()
+        # An owning client restarts before dispatch. Its private grant survives.
+        previous = watch.run
+        await watch.close()
+        host = Host()
+        watch = Watch(host, program, home, owner, dict(os.environ))
+        host.watch = watch
+        watch.bind()
+        await watch.reconnect_events()
+        assert watch.run == previous and watch.generation == 2
+        await host.busy.wait()
+        host.ready = True
+        while host.reads < 5:
+            await asyncio.sleep(.02)
+        assert not host.starts and host.composing
+        print("composing")
+        assert sys.stdin.readline().strip() == "submit"
+        async with host.dispatch:
+            host.composing = False
     host.ready = True
     if mode in ("ambiguous","lost"):
         await watch.task
@@ -256,7 +289,7 @@ async def main():
             if mode == "inspect":
                 initial = await watch.readiness()
                 assert initial["wake"] == "unverified" and initial["pending"] == 1, initial
-            command = b"answer" if mode in ("auto","bound","ongoing") else (await reader.readline()).strip()
+            command = b"answer" if mode in ("auto","bound","ongoing","shared") else (await reader.readline()).strip()
             if command in (b"disconnect", b"off"):
                 if command == b"disconnect":
                     host.attached = None
@@ -300,7 +333,7 @@ async def main():
                             "Which step?": f"{step} is step {number}"}
                 chat.write_text(json.dumps({"revision": revision, "response": response[answer["text"]]}))
                 print("chat", owner, response[answer["text"]])
-                command = b"finish" if mode in ("auto","bound","ongoing") else (await reader.readline()).strip()
+                command = b"finish" if mode in ("auto","bound","ongoing","shared") else (await reader.readline()).strip()
                 if command == b"disconnect":
                     host.attached = None
                     await refused(host.finish(event, batch, token, outcomes))

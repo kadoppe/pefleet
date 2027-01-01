@@ -186,7 +186,7 @@ fn load(home: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
     if !meta.is_file() {
         return Err(bad("expected a regular file".into()));
     }
-    if name == wake::FILE {
+    if name == wake::FILE || name == wake::recovery::FILE {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid has no preconditions.
         // A simultaneous atomic replacement can unlink the opened snapshot.
@@ -285,6 +285,10 @@ fn saved_epoch(home: &Path) -> Result<Option<String>, String> {
 
 pub fn binding(engine: &Engine) -> Result<serde_json::Value, String> {
     let _lock = engine.lock()?;
+    binding_locked(engine)
+}
+
+fn binding_locked(engine: &Engine) -> Result<serde_json::Value, String> {
     let home = &engine.settings.home;
     let id = match epoch(home)? {
         Some(id) => id,
@@ -309,7 +313,7 @@ pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
         (true, State::Off) => State::Ready,
         (true, state) => state,
     };
-    if after != before {
+    if after != before || !enabled {
         // Off already excludes guarded receipts. Discard the previous
         // epoch before re-enabling so even a damaged file cannot block off.
         if enabled && saved_epoch(&engine.settings.home)?.is_some() {
@@ -318,6 +322,9 @@ pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
             }
             fs::remove_file(engine.settings.home.join(BINDING))
                 .map_err(|error| format!("Cannot invalidate monitoring binding: {error}"))?;
+        }
+        if enabled {
+            wake::recovery::reset(engine)?;
         }
         save(engine, after)?;
     }

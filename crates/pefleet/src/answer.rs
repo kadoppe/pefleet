@@ -786,8 +786,7 @@ fn into_card(
         return Err("The card has changed. Read it, and answer again.".into());
     }
     if matches!(say, Say::Back) {
-        let at = |card: &Card| card.answers.last().map(|last| last.at);
-        if at(&card) != at(&shown) {
+        if !is_as_shown(&card) {
             return Err("There is another answer now. Look at that first.".into());
         }
         if card.waiting_answer().is_none() {
@@ -801,6 +800,11 @@ fn into_card(
         return Ok((Value::Null, false, None));
     }
     let mut answer = make_answer(&card, say, via)?;
+    if card.to.is_none() {
+        answer
+            .rest
+            .insert("reply_id".into(), json!(monitor::wake::id()?));
+    }
     // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
     // the same for a second time.
     if !is_as_shown(&card) {

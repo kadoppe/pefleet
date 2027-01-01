@@ -664,6 +664,7 @@ fn init(engine: &Engine) -> Done {
     let empty = "{\n  \"version\": 1,\n  \"goals\": []\n}\n";
     file.write_all(empty.as_bytes())
         .map_err(|error| cannot(path, error))?;
+    crate::monitor::wake::recovery::init(engine)?;
     say(&format!("Created {}", path.display()));
     if let Some(Obstacle { why, repair }) = place::not_ignored(&engine.settings, &[]) {
         say(&format!("{why}. Repair: {repair}"));
@@ -2046,6 +2047,15 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     let home = &engine.settings.home;
     need_queue(engine)?;
     let state = match words {
+        ["attach", expected, rest @ ..] => {
+            engine.need_own_home().map_err(failure)?;
+            need_sound_queue(engine)?;
+            if crate::card::worker(engine).is_some() {
+                return told("Only the original operator can attach");
+            }
+            say(&monitor::wake::recovery::attach(engine, expected, rest)?.to_string());
+            return Ok(());
+        }
         ["on" | "off"] => {
             engine.need_own_home().map_err(failure)?;
             monitor::set(engine, words[0] == "on")?

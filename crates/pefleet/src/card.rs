@@ -3,6 +3,7 @@
 //! then its worker writes one. With `--answer`, a worker says what it was asked about its work, which is no card.
 
 pub(crate) mod clarification;
+mod reconcile;
 use std::io::{IsTerminal, Write};
 
 use pefleet_kernel::cards::login::{KEY, Page};
@@ -107,6 +108,9 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 }
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
+    if let ["--reconcile", args @ ..] = words {
+        return reconcile::run(engine, args);
+    }
     if let ["--guidance", role] = words {
         return clarification::guidance(engine, role);
     }

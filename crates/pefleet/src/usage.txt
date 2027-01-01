@@ -144,6 +144,8 @@ Usage: pefleet <command> [arguments]
   card <name> --to PROGRAM [--with ID] [--from TEXT] FILE | --take <name> --to PROGRAM | --state <name>
                            for an extension that asks and reads the answer itself, so that no agent does. --with ends
                            the question with that goal. --state prints whether there is an answer, and uses nothing up
+  card --reconcile [--goal] NAME FILE
+                           compare submitted replies and reserve one operator response without granting approval
   card --take <name> [--again] | --take --goal ID [--again]
                            for the agent: print what the person has answered in `inbox`, as JSON. Once, or with --again
                            also if another session has had it
@@ -169,12 +171,14 @@ Usage: pefleet <command> [arguments]
   clarification --pending  list current decision and exchange handles in this queue
   clarification --record HANDLE LABEL...  record an operator assessment only
   monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
+  monitor attach STATE [GENERATION yes|no]
+                           recover inbox replies in the original chat without starting a turn
   monitor status --json STATE
                            check local access and report queue evidence for the original host
   monitor watch            wake the host with one short line per batch until monitoring stops
   monitor watch --bound STATE --if-on EPOCH --max-attempts N --minutes M [--client]
                            start one authorized watch in the original local conversation
-  monitor watch --bound STATE --if-on EPOCH --continuous [--client | --hint]
+  monitor watch --bound STATE --if-on EPOCH --continuous [--client | --hint | --events]
                            keep watching with explicit ongoing paid consent
   monitor recover RUN GENERATION transient|suspend|reconcile|resume
                            account for listener loss or recover a suspended continuous watch

@@ -85,6 +85,7 @@ pub fn id(card: &Card) -> String {
             "wait_park",
             "wait_history",
             "clarification_v1",
+            "operator_reconciliation",
         ] {
             card.shift_remove(key);
         }
@@ -141,6 +142,9 @@ pub fn key(card: &Card) -> String {
 
 /// The identity used by both the committed and the offered wait cursor.
 pub fn answer_key(card: &Card, answer: &Answer) -> String {
+    if let Some(id) = answer.rest.get("reply_id").and_then(|v| v.as_str()) {
+        return format!("{} {} {id}", key(card), answer.at);
+    }
     format!("{} {}", key(card), answer.at)
 }
 

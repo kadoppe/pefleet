@@ -70,6 +70,7 @@ pub enum Mode {
     Text,
     Json,
     Follow,
+    Foreground(u128),
     Watch,
     Bound(u128),
     Continuous(u128),
@@ -79,7 +80,7 @@ impl Mode {
     fn follows(self) -> bool {
         matches!(
             self,
-            Self::Follow | Self::Watch | Self::Bound(_) | Self::Continuous(_)
+            Self::Follow | Self::Foreground(_) | Self::Watch | Self::Bound(_) | Self::Continuous(_)
         )
     }
 }
@@ -90,6 +91,16 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, mode: Mode) -> Result<(), 
     let home = &engine.settings.home;
     let _waiting =
         flock::reader(&home.join(WAITING), follow).map_err(|e| format!("cannot listen: {e}"))?;
+    let mode = if let Some(epoch) = monitor::wake::recovery::foreground(engine)? {
+        if mode != Mode::Follow || limit.is_none() {
+            return Err("Use a bounded wait --follow --json in the original chat"
+                .to_string()
+                .into());
+        }
+        Mode::Foreground(u128::from_str_radix(&epoch, 16).map_err(|e| e.to_string())?)
+    } else {
+        mode
+    };
     if monitor::wake::exclusive(engine)? {
         return Err("Continuous watch owns collection. Check monitor inspect"
             .to_string()
@@ -193,7 +204,10 @@ fn scan(
             cards,
             place,
             author.as_deref(),
-            matches!(mode, Mode::Bound(_) | Mode::Continuous(_)),
+            matches!(
+                mode,
+                Mode::Bound(_) | Mode::Continuous(_) | Mode::Foreground(_)
+            ),
             &seen,
         ),
         _ => Vec::new(),

@@ -62,6 +62,8 @@ The kernel's monitor module decides whether new work can trigger another notice.
 
 The kernel also supplies the retry schedule. `monitor/wake/continuous.rs` persists consecutive failures and claims a suspension warning before notifying outside the lock. The daemon can report overdue work but cannot start a conversation. The adapters supervise their own reader and check input ownership.
 
+`monitor/wake/recovery.rs` stores the personal operator binding and migration decision. The command in `card/reconcile.rs` checks the queue and card under their locks. Kernel `cards/reconcile.rs` compares submitted choices and previous reservations. Neither reads composer state. Only the owning client can coordinate tool events with local submissions.
+
 ## The orchestrator
 
 | Module | Subject |

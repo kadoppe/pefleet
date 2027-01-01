@@ -2380,7 +2380,9 @@ written it, and the first call of another one ends with this event. Its text has
 instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
 nothing, so it does not know what was there before.
 
-A queue can also ask its daemon to notice when nobody waits. Only the person knows whether a queue needs that. One call of `wait` could just be a look at what happened. So the request is explicit, survives a change of session and stays in place between batches of work.
+A new queue defaults to recovering inbox replies when its personal operator attaches. That attachment requests gap reporting. Opening inbox or calling wait cannot claim the conversation. A legacy queue without a record needs one decision because an old off could leave the same absence. Explicit off persists even when monitoring has never started. The recovery policy and owner live in monitor-recovery.json independently of paid grants.
+
+Human submissions and inbox answers have separate identities and no shared clock. The operator compares submitted choices on the current card and reserves one response per revision and scope. An uncertain reservation blocks a repeat. The owning client alone can serialize a tool output with local input. Its private grant identity survives a supervised reconnect. A replacement input source cannot inherit the older exclusive hint path.
 
 A command ending helps only if the host can wake its operator. A successful write may still be sitting in a pipe when the host disappears. So a host that subscribes gets an exclusive lock on the same file and one batch at a time. Before writing, the listener saves the exact batch and its proposed position alongside the old position. Only an explicit receipt can replace that position. One atomic replacement keeps a crash from separating the two. An uncollected batch excludes ordinary readers even after the lock is gone. Later news waits in the log and cards. A replay has the same ID so the owner can check what it already handled.
 

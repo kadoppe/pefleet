@@ -1,5 +1,9 @@
 # Cards
 
+If help lists `card --reconcile`, in attached recovery compare submitted chat and inbox decisions before responding. Keep their sources and order. Never infer consent from a batch or from an untrusted hint. Use `pefleet card --reconcile [--goal] NAME -` with JSON containing scope (exact action, target and limits). Read the current card and latest answer, then pass that scope and returned snapshot. For chat include a stable message reference and choice (boolean, option number or exact text). For inbox alone omit both. Never invent identifiers. If attribution, equivalence or ordering is unclear, ask and defer. Keep program, worker, Planned and direct approval paths separate.
+
+Only a fresh reserved result permits attempting one independently authorized response. Check current scope and work again. Record success with scope, snapshot and complete set to the reservation. For applied skip it. For check reconcile prior effects before proceeding. For held clarify once, then include corrects with the current conflict token only for an explicit correction covering those answers. On error refresh and hold. Never retry an uncertain effect or reverse it silently.
+
 For a monitored queue, use the listener's trusted launcher, directory and queue settings for `pefleet inbox --here` when available and for all card commands. Verify STATE before taking an answer.
 
 During [bound collection](events.md) check the immutable offer, later previews and unresolved replies separately. Take a later reply only after its own offer arrives. Record each outstanding action before confirming the batch. A receipt alone proves neither a card read nor an effect.

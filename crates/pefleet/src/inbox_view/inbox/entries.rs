@@ -623,6 +623,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             "Operator: read the latest reply. It has not been taken yet."
         };
         pages.put(2, next, MID);
+        if let Some(reason) = value["reply_recovery"].as_str() {
+            pages.put(2, reason, MID);
+        }
         if value["monitored"] == true
             && reply["taken_at"].is_null()
             && matches!(reading, Reading::Open(_, false))

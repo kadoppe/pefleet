@@ -5,6 +5,7 @@
 //! a gate with `only_if_asked`, it matters whether the worker has written one, or has said that nothing is open.
 
 pub mod login;
+pub mod reconcile;
 pub mod until;
 use crate::json::Map;
 use crate::problems::is_id;
