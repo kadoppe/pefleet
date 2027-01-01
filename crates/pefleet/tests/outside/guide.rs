@@ -351,6 +351,14 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
         write(&dir.join(".gitignore"), "/target\n");
         s.git("add .gitignore AGENTS.md CLAUDE.md claude-plugin");
         write(&skill, "unstaged");
+        script(
+            &dir.join("mise"),
+            r#"#!/bin/bash
+[[ $* == "config get --file $4 "'tools."github:agent-sh/agnix"' ]] || exit 2
+git cat-file blob :mise.toml | cmp - "$4" || exit 2
+echo "$PIN"
+"#,
+        );
         let bin = dir.join("agnix");
         script(
             &bin,
@@ -363,10 +371,11 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         let mut path = dir.as_os_str().to_owned();
         path.push(":");
         path.push(crate::common::path());
-        let check = |count: &str, warnings: &str| {
+        let check = |version: &str, count: &str, warnings: &str| {
             let result = Command::new(root().join("tests/instructions.sh"))
                 .current_dir(&dir)
                 .env("PATH", &path)
+                .env("PIN", version)
                 .env("COUNT", count)
                 .env("WARN", warnings)
                 .output()
@@ -374,32 +383,21 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
             result.status.success()
         };
         let pin = dir.join("mise.toml");
-        assert!(!check("3", "0"));
+        assert!(!check("1.2.3", "3", "0"));
         for version in ["latest", "1.2", "1.2.3$(touch executed)", "1.2.4", "1.2.3"] {
             write(
                 &pin,
-                &format!("[tools]\n\"github:agent-sh/agnix\" = \"{version}\"\n"),
+                &format!("[tools]\n\n'github:agent-sh/agnix' = '{version}' # lint\n"),
             );
             s.git("add mise.toml");
-            let ci = Command::new(root().join("tests/instructions.sh"))
-                .current_dir(&dir)
-                .arg("--agnix-version")
-                .output()
-                .unwrap();
-            if matches!(version, "1.2.3" | "1.2.4") {
-                assert!(ci.status.success());
-                assert_eq!(ci.stdout, format!("{version}\n").as_bytes());
-            } else {
-                assert!(!ci.status.success());
-            }
-            assert_eq!(check("3", "0"), version == "1.2.3", "{version}");
+            assert_eq!(check(version, "3", "0"), version == "1.2.3", "{version}");
             assert!(!dir.join("executed").exists());
         }
         write(&pin, "unstaged");
-        assert!(check("3", "0"));
-        assert!(!check("0", "0"));
-        assert!(!check("2", "0"));
-        assert!(!check("3", "1"));
+        assert!(check("1.2.3", "3", "0"));
+        assert!(!check("1.2.3", "0", "0"));
+        assert!(!check("1.2.3", "2", "0"));
+        assert!(!check("1.2.3", "3", "1"));
         assert_eq!(read(&skill), "unstaged");
     });
 }
