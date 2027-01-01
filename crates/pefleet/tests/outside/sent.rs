@@ -55,6 +55,8 @@ fn routine_steps_need_no_card_template_or_installed_skill() {
                 "card --guidance worker",
                 "--guidance-used",
                 "without a stamp",
+                "private details",
+                "Requested repository artifacts",
                 "wait_only: true",
                 "only the person can end this",
                 "reason",
@@ -67,6 +69,10 @@ fn routine_steps_need_no_card_template_or_installed_skill() {
                 has(rules, part);
             }
             assert_eq!(rules.contains("--nothing-open"), step == "design");
+            assert_eq!(
+                rules.contains("Gate verdicts"),
+                matches!(step, "design" | "suite")
+            );
         }
     });
 }

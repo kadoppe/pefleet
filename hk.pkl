@@ -1,0 +1,15 @@
+amends "hk:/Config.pkl"
+
+min_hk_version = "2.19.0"
+
+steps {
+  ["instructions"] { check = "tests/instructions.sh" }
+}
+
+hooks {
+  ["pre-commit"] {
+    stash = "none"
+    fix = false
+    stage = false
+  }
+}

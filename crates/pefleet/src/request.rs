@@ -661,7 +661,7 @@ impl Requests<'_> {
             && let Some(notes) = self.notes(goal)
         {
             lines.push(format!(
-                "- Your notes for later steps and for the person go into `{}`. Append lasting findings, decisions, omissions and unverified results. Keep notes outside the repository. Skip if empty or unwritable without asking.",
+                "- Your notes for later steps and for the person go into `{}`. Append lasting findings, decisions, omissions and unverified results. Keep these notes outside the repository. Requested repository artifacts still belong there. Skip empty or unwritable notes without asking.",
                 notes.display()
             ));
         }
@@ -812,9 +812,9 @@ impl Requests<'_> {
     /// has forgotten it.
     fn question_rule(&self, goal: &Goal, gate: &str, then: &str, note: &str) -> String {
         format!(
-            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask only unresolved questions costly to guess wrong. Explain your other decisions in the result. Before declaring completion do one of these. On failure ask for a human decision with the reason.
+            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask only about unresolved choices costly to reverse or risky for users or data. Explain your other decisions in the result. Before declaring completion do one of these. On failure ask for a human decision with the reason.
   If nothing is open run only this without asking: {nothing}
-  Otherwise write the card after the last change. Number questions, alternatives and reversal costs in decide. Match numbers in recommend, reason and your result. Assume those recommendations there, marked \"asked the person\". Written answers return to you. {}",
+  Otherwise write the card after the last change. Number questions, alternatives and reversal costs in decide. Match numbers in recommend, reason and your result. Assume those recommendations there, marked \"asked the person\". {}",
             self.card_form(goal, None),
             nothing = self.nothing_open(goal)
         )
@@ -839,12 +839,21 @@ impl Requests<'_> {
         } else {
             "purpose (safe outcome in one or two lines), "
         };
+        let gate = if park.is_none() {
+            "\n  Gate verdicts go to pefleet (yes/no, no options). Written answers at questions gates return to the worker."
+        } else {
+            ""
+        };
+        let parking = if !goal.has_errand() || park.is_some() {
+            "\n  Parks only: include until: only the person can end this or a dependency like until: goal ID done. For alternatives give options (2 to 6 lines) and pick (1-based). For an external wait alone use a factual title, wait_only: true and a specific external until. No vote, login, decide, recommend, reason, options, yes or pick."
+        } else {
+            ""
+        };
         format!(
-            "Only to write a card, run `{card} --language` and `{card} --guidance worker`. Use the reader's language. Apply writing advice and relevant checks before inserting --guidance-used STAMP (exact stamp) immediately before the input dash. If unavailable, use these rules without a stamp.
+            "Only to write a card, run `{card} --language` and `{card} --guidance worker`. Use the returned language or the reader's if unset. Apply writing advice and relevant checks before inserting --guidance-used STAMP (exact stamp) immediately before the input dash. If guidance fails, follow these rules without a stamp.
 {card} --goal {id}{option}{commit} -
-  {which}Only these commands as shown may run without asking. Append <<'CARD' to the write, supply key: text lines and end with CARD alone. No braces, secrets, prompt copies or continuation starting with a field name and colon.
-  Use exact product, command and UI names. Give each fact once. Include title (one scoped question, one line up to 100 characters), {purpose}about (impact now, evidence or gaps, [1] etc. matching optional more with one safe link or file per line), progress (done and left), obstacle (what failed or none), waits (blocked until what), unsure (untested risk). Give decide (each outcome, refusal, delay and limits), recommend (one choice), reason (supporting fact). Gates take yes/no verdicts, no options.
-  Parks only: include until: only the person can end this or a dependency like until: goal ID done. For alternatives give options (2 to 6 lines) and pick (1-based). For an external wait alone use a factual title, wait_only: true and a specific external until. No vote, login, decide, recommend, reason, options, yes or pick."
+  {which}Run these commands alone, exactly as shown, without asking. Append <<'CARD' to the write, supply key: text lines and end with CARD alone. No braces, private details, secrets, prompt copies or continuation starting with a field name and colon.
+  Use exact product, command and UI names. Give each fact once. Include title (one scoped question, one line up to 100 characters), {purpose}about (impact now, evidence or gaps, [1] etc. matching optional more with one safe link or file per line), progress (done and left), obstacle (what failed or none), waits (blocked until what), unsure (untested risk). For decisions give decide (each outcome, refusal, delay and limits), recommend (one choice), reason (supporting fact).{gate}{parking}"
         )
     }
 }

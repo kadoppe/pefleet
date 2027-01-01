@@ -180,6 +180,8 @@ fn what_the_request_says_is_all_that_the_worker_needs() {
         asked(s);
         let request = s.last_request("search");
         check_card_writing(&request);
+        assert!(request.contains("Written answers at questions gates"));
+        assert!(!request.contains("wait_only"));
         assert_eq!(
             write_as_the_request_says(s, &tip(s)),
             format!("card \"{TITLE}\" is ready for the gate look\n")

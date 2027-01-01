@@ -333,3 +333,49 @@ fn local_rules_keep_private_examples_out_of_feedback() {
         }
     });
 }
+
+#[test]
+fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
+    use crate::common::{script, write};
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    play_on_one_terminal(|s| {
+        s.repository();
+        let dir = s.dir();
+        let skill = dir.join("claude-plugin/skills/demo/SKILL.md");
+        write(&skill, "staged");
+        write(&dir.join("CLAUDE.md"), "Rules");
+        symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
+        write(&dir.join(".gitignore"), "/target\n");
+        s.git("add .gitignore AGENTS.md CLAUDE.md claude-plugin");
+        write(&skill, "unstaged");
+        let bin = dir.join("agnix");
+        script(
+            &bin,
+            r#"#!/bin/bash
+if [[ $1 == --version ]]; then echo 'agnix 0.69.0'; exit; fi
+[[ $(cat claude-plugin/skills/demo/SKILL.md) == staged ]] || exit 2
+echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
+"#,
+        );
+        let check = |count: &str, warnings: &str| {
+            let result = Command::new(root().join("tests/instructions.sh"))
+                .current_dir(&dir)
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                )
+                .env("COUNT", count)
+                .env("WARN", warnings)
+                .output()
+                .unwrap();
+            result.status.success()
+        };
+        assert!(check("3", "0"));
+        assert!(!check("0", "0"));
+        assert!(!check("2", "0"));
+        assert!(!check("3", "1"));
+        assert_eq!(read(&skill), "unstaged");
+    });
+}

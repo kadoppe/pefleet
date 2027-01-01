@@ -119,6 +119,27 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 **Never use `pkill` or `killall`,** and end only processes that you started, by their PID. macOS takes options after the pattern as more patterns, and one such call ended programs all over a machine.
 
+### Checking instructions
+
+Run `tests/instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put [agnix v0.69.0](https://github.com/agent-sh/agnix/releases/tag/v0.69.0) on PATH from the verified archive for your platform. The check needs Bash, Git and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
+
+For a one-off check with mise use `mise exec hk@2.19.0 github:agent-sh/agnix@0.69.0 -- hk check --all`. This also checks the index. No separate Pkl installation is needed.
+
+For optional local [hk](https://hk.jdx.dev/cli/install.html) hooks, check existing hooks and `core.hooksPath` first. Global hk may already run this configuration. Git 2.54+ supports local hk alongside existing hooks. If hook paths conflict on older Git, leave them intact and check manually. Never force replacement.
+
+In a trusted clone, install once. Put the pinned executables ahead of shims in every environment that starts Git, including editors. A one-time `mise exec` alone does not select versions for later commits.
+
+```bash
+mise install hk@2.19.0 github:agent-sh/agnix@0.69.0
+hk_bin=$(mise which hk --tool hk@2.19.0)
+agnix_bin=$(mise which agnix --tool github:agent-sh/agnix@0.69.0)
+export PATH="$(dirname "$hk_bin"):$(dirname "$agnix_bin"):$PATH"
+hk install
+git hook run pre-commit
+```
+
+The hook does no installation, fixing, staging or stashing. To remove local hk hooks run `hk uninstall` in that clone. This affects all local hk hooks there. Leave shared installations to their owner.
+
 ### Trying it by hand
 
 Do that in a [sandbox](docs/REFERENCE.md#trying-things-in-a-sandbox), so that neither your queues nor your `inbox` notice it. Take a new directory for each try, and call the program that you have built by its full path, because an older one ignores the variable:
@@ -134,7 +155,7 @@ A sandbox does not replace the terminal. To start workers, name a stand-in from 
 
 ## What a change needs
 
-For [instruction changes](CLAUDE.md#minimum-instructions), compare what an ordinary task and each affected action require reading, including fetched text. Test the failure path. Optional lint from the repository root with [agnix v0.69.0](https://github.com/agent-sh/agnix/releases/tag/v0.69.0) uses `agnix --format json claude-plugin/skills`. Check `files_checked` against the Markdown inventory (currently 17). Ignored directories can yield zero. Token counts are estimates. Check marketplace layouts separately as described in [Changing the skills](claude-plugin/README.md#changing-the-skills).
+For [instruction changes](CLAUDE.md#minimum-instructions), compare what an ordinary task and each affected action require reading, including fetched text. Test the failure path. Run the [instruction check](#checking-instructions).
 
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.

@@ -1,6 +1,6 @@
 # Working on pefleet
 
-Before changing pefleet, read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant [design rationale](docs/PATTERN.md). Read [the architecture](docs/ARCHITECTURE.md) before changing Rust. Update the [user guide for your subject](README.md#documentation). Rarely change the README.
+pefleet runs coding agents from a queue of goals. Before changing it, read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant [design rationale](docs/PATTERN.md). Read [the architecture](docs/ARCHITECTURE.md) before changing Rust. Update the [user guide for your subject](README.md#documentation). Rarely change the README.
 
 ## Minimum instructions
 
@@ -8,7 +8,7 @@ Keep a skill or rule only for a pefleet requirement or a failure it prevents. Pr
 
 ## The rule that matters most
 
-Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-kernel`) does no input or output. What differs between tools, projects or people goes behind a trait, into an extension or into a setting. Build no extension point without two real cases. If your change does not fit, say so instead of working around it.
+Keep the layers in code and review. Dependencies point inwards, and the kernel (`crates/pefleet-kernel`) does no input or output. What differs between tools, projects or people goes behind a trait, into an extension or into a setting. Build no extension point without two real cases. If your change does not fit, say so instead of working around it.
 
 ## While you work
 
@@ -21,7 +21,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
 - Try things by hand only in a sandbox ([how](CONTRIBUTING.md#trying-it-by-hand)).
 - Keep builds, logs and clones under `target/scratch/`. Leave `TMPDIR` at its system default for tests ([how](CONTRIBUTING.md#building-and-testing)).
-- Never use `pkill` or `killall` ([why](CONTRIBUTING.md#building-and-testing)).
+- Stop only your own processes by recorded PID. Never use `pkill` or `killall` ([why](CONTRIBUTING.md#building-and-testing)).
 - Write everything in the repository in English ([more](CONTRIBUTING.md#code-and-scripts)).
 - Put nothing private into files or commit messages ([more](CONTRIBUTING.md#commits)).
 - If an agent should use what you add, update the skills in `claude-plugin/skills/` in the same change ([how](CONTRIBUTING.md#what-a-change-needs)).
