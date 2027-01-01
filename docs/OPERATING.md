@@ -535,11 +535,11 @@ What you answer goes into the card, and the agent that looks after the queue get
 | `p` | [Pause](#pausing-a-goal-at-its-gate) the goal at its gate, or end the pause. This takes effect at once, also without a daemon |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question. If the chosen entry still waits for you, it is your [last answer](#answering) |
 
-After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
+After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Press Enter alone to send. For the first 0.3 seconds and until pefleet has read the keys already waiting, no key confirms. If the machine was busy and the question is still there, read it again before pressing Enter.
 
 **Writing a text.** The lines at the bottom are for a few words, and enter sends them.
 
-- Ctrl-J or Alt-enter begins a new line. What you paste can have several lines, and its line ends send nothing. Most terminals mark what is pasted. In one that does not, pefleet can only go by the time between keys.
+- Ctrl-J or Alt-enter begins a new line. What you paste can have several lines. Most terminals mark what is pasted. In one that does not, pefleet can only go by the time between keys. Enter within 50 milliseconds of other text starts a new line. A line end arriving by itself after a pause can still look like Enter.
 - Left and right, Ctrl-A, Ctrl-E, Ctrl-W and Ctrl-U do what they do in a shell. Up and down scroll the card.
 - Ctrl-G opens the text in your editor, from `VISUAL` or `EDITOR`, or else `vi`. When you leave it, the text is at the bottom again. Only enter sends it.
 - Esc closes the place and keeps what you have written until you leave `inbox`.

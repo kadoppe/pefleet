@@ -145,13 +145,52 @@ fn a_text_typed_in_the_view_reaches_the_agent_and_its_report_comes_back() {
     });
 }
 
+// Only the view is stalled. The terminal can still receive input.
+fn while_stopped(s: &Scene, inbox: &mut crate::scene::Daemon, write: impl FnOnce()) {
+    struct Resume<'a>(&'a mut crate::scene::Daemon);
+    impl Drop for Resume<'_> {
+        fn drop(&mut self) {
+            if self.0.is_running() {
+                self.0.signal(libc::SIGCONT);
+            }
+        }
+    }
+    let resume = Resume(inbox);
+    stop_child(s, resume.0);
+    write();
+}
+
+// The guard starts after the first picture. Request another to know it has started,
+// then get a redraw after its deadline, even if the view was stalled in the meantime.
+fn after_guard(view: &mut super::Pty, shown: &str) {
+    view.wait_until_it_shows(shown);
+    assert!(view.screen().contains(shown));
+    thread::sleep(Duration::from_millis(300));
+    let screen = view.screen();
+    assert!(screen.contains(shown), "{screen}");
+}
+
 #[test]
 fn keys_that_come_in_one_piece_answer_nothing() {
     play_on_one_terminal(|s| {
-        let (mut view, _inbox) = view_with_question(s);
-        for paste in ["y\r", "yes\r", "a\rall of this\r", "\x1b[200~y\r\x1b[201~"] {
-            send_later(&mut view, paste);
-            thread::sleep(Duration::from_millis(500));
+        let (mut view, mut inbox) = view_with_question(s);
+
+        for (paste, shown) in [
+            ("y\r", "Answer yes to"),
+            ("yes\r", "Answer yes to"),
+            ("a\rall of this\r", "To the agent, about"),
+            ("\x1b[200~y\r\x1b[201~", "y yes"),
+        ] {
+            if paste == "y\r" {
+                while_stopped(s, &mut inbox, || {
+                    send(&mut view, paste);
+                    // The old test already sent Escape by the time the view could read the paste.
+                    thread::sleep(Duration::from_millis(500));
+                });
+            } else {
+                send(&mut view, paste);
+            }
+            after_guard(&mut view, shown);
             send(&mut view, "\x1b");
             view.wait_until_it_shows("y yes");
             assert!(
@@ -161,12 +200,22 @@ fn keys_that_come_in_one_piece_answer_nothing() {
             );
         }
         // Also not in two pieces, if the second one comes before anybody could have read the question.
-        send(&mut view, "y");
-        view.wait_for_times("Answer yes to", 2);
-        send(&mut view, "\r");
-        thread::sleep(Duration::from_millis(500));
+        while_stopped(s, &mut inbox, || {
+            send(&mut view, "y");
+            send(&mut view, "\r");
+        });
+        after_guard(&mut view, "Answer yes to");
         send(&mut view, "\x1b");
         view.wait_until_it_shows("  y yes");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        // Even after the guard, an enter at the start of a paste cannot confirm.
+        send(&mut view, "y");
+        after_guard(&mut view, "Answer yes to");
+        send(&mut view, "\rX");
+        view.wait_until_it_shows("Nothing was answered.");
         assert!(
             s.refused("card --take release")
                 .contains("nobody has answered")
@@ -174,12 +223,11 @@ fn keys_that_come_in_one_piece_answer_nothing() {
         // While somebody writes, only an enter that comes alone sends, and not right after the place has opened.
         for parts in [&["one\rtwo\r"][..], &["\r\r"], &["one\r", "two\r"]] {
             send(&mut view, "a");
-            view.wait_until_it_shows("To the agent, about");
-            thread::sleep(Duration::from_millis(500));
+            after_guard(&mut view, "To the agent, about");
             for part in parts {
                 send(&mut view, part);
             }
-            thread::sleep(Duration::from_millis(500));
+            assert!(view.screen().contains("To the agent, about"), "{parts:?}");
             let refused = s.refused("card --take release");
             assert!(refused.contains("nobody has answered"), "{parts:?}");
             send(&mut view, "\x1b");
@@ -187,11 +235,13 @@ fn keys_that_come_in_one_piece_answer_nothing() {
         }
         // A paste in pieces, of which one is only the end of a line
         send(&mut view, "a");
-        view.wait_until_it_shows("To the agent, about");
-        send_later(&mut view, "one");
-        send_later(&mut view, "\r");
-        thread::sleep(Duration::from_millis(5));
-        send(&mut view, "two");
+        after_guard(&mut view, "To the agent, about");
+        send(&mut view, "one");
+        after_guard(&mut view, "│ one");
+        while_stopped(s, &mut inbox, || {
+            send(&mut view, "\r");
+            send(&mut view, "two");
+        });
         view.wait_until_it_shows("two");
         assert!(
             s.refused("card --take release")
@@ -201,11 +251,10 @@ fn keys_that_come_in_one_piece_answer_nothing() {
         view.wait_until_it_shows("  y yes");
         // A long paste without marks. What is behind it presses no keys either.
         send(&mut view, "a");
-        view.wait_until_it_shows("To the agent, about");
-        thread::sleep(Duration::from_millis(500));
+        after_guard(&mut view, "To the agent, about");
         send(&mut view, &format!("{}n", "xxx\r".repeat(700)));
-        thread::sleep(Duration::from_millis(700));
-        let screen = view.wait_until_it_shows("To the agent, about");
+        let screen = view.wait_until_it_shows("│ n");
+        assert!(screen.contains("To the agent, about"), "{screen}");
         assert!(!screen.contains("Answer no to"), "{screen}");
         assert!(
             s.refused("card --take release")
@@ -215,8 +264,8 @@ fn keys_that_come_in_one_piece_answer_nothing() {
         view.wait_until_it_shows("  y yes");
         // Something has written over the view. That says nothing about the answer.
         send(&mut view, "y\x0c");
-        view.wait_until_it_shows("Answer yes to");
-        send_later(&mut view, "\r\x0c");
+        after_guard(&mut view, "Answer yes to");
+        send(&mut view, "\r\x0c");
         view.wait_until_it_shows("Not read yet.");
         assert_eq!(taken(s)["answer"], "yes");
     });
@@ -572,6 +621,10 @@ fn without_a_daemon_nothing_is_answered_at_a_gate() {
 // Keep the daemon out of that section until it has actually stopped.
 pub(super) fn stop_between_card_writes(s: &Scene, daemon: &mut crate::scene::Daemon) {
     let _guard = pefleet::flock::hold(&s.stage.dir.join("state/cards/.lock")).unwrap();
+    stop_child(s, daemon);
+}
+
+fn stop_child(s: &Scene, daemon: &mut crate::scene::Daemon) {
     daemon.signal(libc::SIGSTOP);
     let pid = daemon.pid().cast_signed();
     let mut status = 0;

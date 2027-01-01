@@ -490,7 +490,8 @@ impl Reader {
                 }
                 _ => {}
             },
-            Mode::Ask(..) if key == Key::Enter => return Act::Give(false),
+            Mode::Ask(..) if key == Key::Enter && may_send => return Act::Give(false),
+            Mode::Ask(..) if key == Key::Enter => return Act::Nothing,
             Mode::Ask(..) => {
                 self.mode = Mode::Look;
                 self.note = Some("Nothing was answered.".into());

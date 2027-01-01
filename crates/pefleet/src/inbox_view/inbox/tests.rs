@@ -86,10 +86,14 @@ impl View {
 
     /// Press a key, and return what has to be done outside of the view.
     fn act(&mut self, key: Key) -> Act {
+        self.act_with(key, true)
+    }
+
+    fn act_with(&mut self, key: Key, may_send: bool) -> Act {
         let objects: Vec<&Value> = self.objects.iter().collect();
         let names = queue_names(&objects);
         let entries = self.reader.divide(entries(&objects, &names));
-        self.reader.press(key, &entries, true)
+        self.reader.press(key, &entries, may_send)
     }
 
     /// Press these, look at the picture after each, and carry out what they lead to. Returns what was answered: the name
@@ -927,6 +931,90 @@ fn the_keys_of_vim_move_and_those_that_answer_are_others() {
     assert_eq!(view.say("1\ru", None), []);
     let text = view.press(Key::Char('\u{ff4a}'));
     assert!(text.contains("without an input method"), "{text}");
+}
+
+#[test]
+fn a_slow_read_cannot_turn_an_early_enter_into_an_answer() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    let mut view = View::at_question((140, 40));
+    view.press(Key::Char('y'));
+    let shown = Instant::now();
+    let mut until = Some(shown + super::GUARD);
+    let now = Cell::new(shown + Duration::from_millis(299));
+    let mut read = |view: &mut View, pieces: &[(u64, Vec<Key>)]| {
+        let mut pieces = pieces.iter();
+        let input = super::read_keys(
+            &mut until,
+            || now.get(),
+            1000,
+            &view.reader.mode,
+            |ms| {
+                let (expected, keys) = pieces.next().unwrap();
+                assert_eq!(ms, *expected);
+                now.set(shown + Duration::from_millis(500));
+                Some(keys.clone())
+            },
+        )
+        .unwrap();
+        assert!(pieces.next().is_none());
+        for key in input.keys {
+            let act = view.act_with(key, input.may_send);
+            if act != Act::Nothing {
+                return act;
+            }
+        }
+        Act::Nothing
+    };
+    // Enter wakes the read before the deadline. The view runs again only after it.
+    assert_eq!(
+        read(&mut view, &[(1, vec![Key::Enter]), (0, vec![Key::Escape])]),
+        Act::Nothing
+    );
+    // Another fragment was waiting behind Escape.
+    assert_eq!(
+        read(&mut view, &[(0, vec![Key::Enter]), (0, vec![])]),
+        Act::Nothing
+    );
+    assert!(matches!(view.reader.mode, Mode::Ask(..)));
+    assert_eq!(
+        read(&mut view, &[(1000, vec![Key::Enter]), (50, vec![])]),
+        Act::Give(false)
+    );
+}
+
+#[test]
+fn an_enter_split_from_either_side_of_a_paste_does_not_send() {
+    use std::time::Instant;
+
+    for key in ['a', 'y'] {
+        let mut view = View::at_question((140, 40));
+        view.press(Key::Char(key));
+        let mut until = None;
+        let now = Instant::now();
+        let mut pieces = [vec![Key::Enter], vec![Key::Char('x')]].into_iter();
+        let input = super::read_keys(
+            &mut until,
+            || now,
+            1000,
+            &view.reader.mode,
+            |_| pieces.next(),
+        )
+        .unwrap();
+        assert_eq!(input.keys, [Key::Enter, Key::Char('x')]);
+        for key in input.keys {
+            assert_eq!(view.act_with(key, input.may_send), Act::Nothing);
+        }
+        if key == 'a' {
+            let mut tail = [vec![Key::Enter], vec![]].into_iter();
+            let input =
+                super::read_keys(&mut until, || now, 1000, &view.reader.mode, |_| tail.next())
+                    .unwrap();
+            assert_eq!(view.act_with(Key::Enter, input.may_send), Act::Nothing);
+            assert!(view.text().contains("To the agent"));
+        }
+    }
 }
 
 #[test]

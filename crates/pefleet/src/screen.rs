@@ -1370,6 +1370,15 @@ mod tests {
             (Key::Char('a'), Some(&Key::Char('j')))
         );
         assert!(left.is_empty());
+        // Neither marker has to arrive in one read.
+        for cut in 0..bytes.len() {
+            let (first, last) = bytes.as_bytes().split_at(cut);
+            let (mut split, mut rest) = keys(first, false);
+            rest.extend(last);
+            split.extend(take_keys(&mut rest, false));
+            assert_eq!(split, found, "cut at {cut}");
+            assert!(rest.is_empty());
+        }
         // Without its end, it stays.
         let begun = &bytes.as_bytes()[..12];
         assert_eq!(

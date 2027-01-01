@@ -33,8 +33,66 @@ use reader::{Act, Mode, Reader};
 /// How long after a question has appeared no key counts. A text that is pasted or meant for another window can have an
 /// enter in it, and that must not answer anything.
 const GUARD: Duration = Duration::from_millis(300);
-/// How many milliseconds after an enter nothing may come, so that it sends a text
+/// How many milliseconds after Enter to listen for the next piece of a paste
 const PIECE: u64 = 50;
+
+struct Input {
+    keys: Vec<Key>,
+    may_send: bool,
+    redraw: bool,
+}
+
+/// A key that wakes a guarded read may wait in the terminal while we are descheduled.
+/// End the guard only after the deadline and an empty poll of the terminal.
+fn read_keys(
+    until: &mut Option<Instant>,
+    now: impl Fn() -> Instant,
+    wait: u64,
+    mode: &Mode,
+    mut read: impl FnMut(u64) -> Option<Vec<Key>>,
+) -> Option<Input> {
+    let early = until.is_some();
+    let wait = match *until {
+        Some(end) => wait.min(end.saturating_duration_since(now()).as_millis() as u64),
+        None => wait,
+    };
+    let mut keys = read(wait)?;
+    if until.is_some_and(|end| now() >= end) {
+        let pending = read(0)?;
+        if pending.is_empty() {
+            *until = None;
+        } else {
+            keys.extend(pending);
+        }
+    }
+    // A paste without marks can come in pieces, and one can end at the end of a line.
+    if matches!(mode, Mode::Write(..) | Mode::Ask(..)) && !early {
+        while keys.iter().rev().find(|key| **key != Key::Char('\u{c}')) == Some(&Key::Enter) {
+            let more = read(PIECE)?;
+            if more.is_empty() {
+                break;
+            }
+            keys.extend(more);
+        }
+    }
+    // Ctrl-L asks for a redraw, and does not count as another key.
+    let before = keys.len();
+    keys.retain(|key| *key != Key::Char('\u{c}'));
+    let redraw = keys.len() < before;
+    if early && mode.asks() {
+        keys.retain(|key| *key == Key::Char('\u{3}'));
+    }
+    let may_send = keys.len() == 1 && !early;
+    // The last piece can also be just Enter, split from the text before it.
+    if matches!(mode, Mode::Write(..)) && !keys.is_empty() {
+        *until = (*until).max(Some(now() + Duration::from_millis(PIECE)));
+    }
+    Some(Input {
+        keys,
+        may_send,
+        redraw,
+    })
+}
 
 /// What the person has answered
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,8 +188,8 @@ fn show(
         can_answer: answering.is_some(),
         ..Reader::default()
     };
-    // Since when the person sees what the keys are for now. `None` if that is not on the screen yet
-    let mut seen_since = Some(Instant::now());
+    let mut new_mode = false;
+    let mut until = Some(Instant::now() + GUARD);
     loop {
         if source.read_again() {
             screen.forget();
@@ -151,40 +209,37 @@ fn show(
             return Ok(why_gone(&screen));
         }
         if choosing && !matches!(reader.mode, Mode::Landing(..)) {
-            seen_since = None;
+            new_mode = true;
         }
-        let since = *seen_since.get_or_insert_with(Instant::now);
+        if new_mode {
+            until = Some(Instant::now() + GUARD);
+            new_mode = false;
+        }
         // Nothing moves here, so a picture each second is enough, a bit after the looks at the queues. Keys come at once.
         let wait = until_the_next_second() + Duration::from_millis(150);
-        let keys = screen.keys(wait.as_millis() as u64);
+        let keys = read_keys(
+            &mut until,
+            Instant::now,
+            wait.as_millis() as u64,
+            &reader.mode,
+            |ms| screen.keys(ms),
+        );
         if screen.is_told_to_end() {
             return Ok(End::Signal);
         }
-        let Some(mut keys) = keys else {
+        let Some(Input {
+            keys,
+            may_send,
+            redraw,
+        }) = keys
+        else {
             return Ok(End::Left);
         };
-        let is_early = since.elapsed() < GUARD;
-        // A paste without marks can come in pieces, and one can end at the end of a line.
-        while matches!(reader.mode, Mode::Write(..)) && keys.last() == Some(&Key::Enter) {
-            match screen.keys(PIECE) {
-                Some(more) if more.is_empty() => break,
-                Some(more) => keys.extend(more),
-                None => return Ok(End::Left),
-            }
-        }
-        // Ctrl-L, as elsewhere: something has written over the view. It has nothing to do with the other keys.
-        let before = keys.len();
-        keys.retain(|key| *key != Key::Char('\u{c}'));
-        if keys.len() < before {
+        if redraw {
             screen.forget();
-        }
-        if is_early && reader.mode.asks() {
-            keys.retain(|key| *key == Key::Char('\u{3}'));
         }
         let names = queue_names(&objects);
         let entries = reader.divide(entries(&objects, &names));
-        // A person presses enter alone. Together with something else, it is from a paste.
-        let may_send = keys.len() == 1 && !is_early;
         if let Some(selection) = &mut reader.selection {
             for key in keys {
                 if matches!(key, Key::Char('q' | '\u{3}')) {
@@ -203,7 +258,7 @@ fn show(
                         }
                     }
                 }
-                seen_since = None;
+                new_mode = true;
                 break;
             }
             continue;
@@ -224,7 +279,7 @@ fn show(
                             Err(why) => reader.note = Some(why),
                         }
                     }
-                    seen_since = None;
+                    new_mode = true;
                     break;
                 }
                 Act::Diff => {
@@ -257,14 +312,14 @@ fn show(
                     if is_gone {
                         return Ok(why_gone(&screen));
                     }
-                    seen_since = None;
+                    new_mode = true;
                     break;
                 }
                 Act::PreviewLand => {
                     if let Some(answering) = answering {
                         reader.preview_land(answering.preview_land);
                     }
-                    seen_since = None;
+                    new_mode = true;
                     break;
                 }
                 Act::Give(back) => {
@@ -272,7 +327,7 @@ fn show(
                         reader.give(&entries, back, answering.give);
                     }
                     // After a refusal, an enter that was already on its way must not send.
-                    seen_since = None;
+                    new_mode = true;
                     break;
                 }
                 Act::Pause(on) => {
@@ -281,7 +336,7 @@ fn show(
                         let said = (answering.pause)(entry.value, on);
                         reader.note = Some(said.unwrap_or_else(|why| why));
                     }
-                    seen_since = None;
+                    new_mode = true;
                     break;
                 }
                 Act::Edit => {
@@ -298,13 +353,13 @@ fn show(
                         return Ok(why_gone(&screen));
                     }
                     reader.take_text(written);
-                    seen_since = None;
+                    new_mode = true;
                     break;
                 }
             }
             // The rest was typed for what was there before, or is from a paste.
             if mem::discriminant(&reader.mode) != mode {
-                seen_since = None;
+                new_mode = true;
                 break;
             }
         }
