@@ -121,6 +121,9 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         "Only the indented lines are sent. Those with # say whose words follow.".into(),
     ]);
     lines.append(&mut notes);
+    if what == What::Step {
+        lines.extend(crate::request::overlap::preview(settings, &goal, &parts));
+    }
     let is_empty = what == What::Step && !parts.iter().any(|part| part.layer == Layer::Step);
     if let Some(path) = files::find(settings, "prompts", &file).filter(|_| is_empty) {
         let file = prompt(settings, &path, &file);

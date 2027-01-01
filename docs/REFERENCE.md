@@ -155,6 +155,8 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 | It looks at | `queue.json`, pipelines, prompts, checks, watchers and `pefleet.conf` | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 
+`doctor` also [points out repeated worker instructions](PIPELINES.md#what-a-worker-reads) in available pipelines and the saved steps of unfinished goals, even between updates. This advice has no effect on the exit code.
+
 `doctor` changes nothing and starts no agent and no server. It ends with 1 if something would stop a goal, and with 0 otherwise.
 
 - What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. A pipeline there that is [on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline) is shown with where each step comes from, or with why it does not fit its base any more. One that nothing here needs is never mentioned.

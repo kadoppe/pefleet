@@ -1,5 +1,12 @@
 //! What a worker is sent: the request itself, and the rules that pefleet adds to it.
 
+pub(crate) mod overlap;
+
+const FIXED: [&str; 2] = [
+    "- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.",
+    "- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.",
+];
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -457,49 +464,22 @@ impl Requests<'_> {
         repo.target_from(goal.text("base").unwrap_or(&self.settings.base))
     }
 
-    /// Select the testing item in the shipped implementation request. Only a later
-    /// shipped request tells us what its worker will be asked to do.
-    fn testing_item(&self, goal: &Goal) -> &'static str {
-        let shipped = self.settings.dir.join("prompts");
-        let later = (goal.step_idx() + 1..)
-            .map_while(|i| goal.step(i))
-            .filter(Step::is_work)
-            .find_map(|step| {
-                let name = step.get("prompt_file").as_str()?;
-                let path = files::find(self.settings, "prompts", name)?;
-                if path == shipped.join("suite.md") {
-                    Some("<!-- suite --> ")
-                } else if path == shipped.join("land.md") {
-                    Some("<!-- land --> ")
-                } else {
-                    None
-                }
-            });
-        later.unwrap_or("<!-- full --> ")
-    }
-
-    /// These alternatives belong only to the shipped files. A different queue
-    /// may share the home, so never direct its worker to the default queue.
     fn shipped_step(&self, goal: &Goal, path: &Path, text: String) -> String {
-        let selected = if path == self.settings.dir.join("prompts/impl.md") {
-            self.testing_item(goal)
-        } else if path == self.settings.dir.join("prompts/land.md") {
-            if self.settings.queue == self.settings.home.join("queue.json") {
-                "<!-- local --> "
-            } else {
-                "<!-- separate --> "
-            }
-        } else {
+        let shipped = self.settings.dir.join("prompts");
+        let Ok(name) = path.strip_prefix(&shipped) else {
+            return text;
+        };
+        let selected = alternative(self.settings, name, || {
+            testing_item(goal, goal.step_idx(), |file| {
+                let path = files::find(self.settings, "prompts", file)?;
+                Some(path.strip_prefix(&shipped).ok()?.to_owned())
+            })
+        });
+        let Some(selected) = selected else {
             return text;
         };
         text.lines()
-            .filter_map(|line| {
-                if line.starts_with("<!-- ") {
-                    line.strip_prefix(selected)
-                } else {
-                    Some(line)
-                }
-            })
+            .filter_map(|line| selected_line(line, Some(selected)))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -561,8 +541,8 @@ impl Requests<'_> {
                 "- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `{HUMAN_MARK}`, a colon and a space, then `{token}` and the reason. Plain text, no backticks."
             ),
             // A step, a rule or another ground rule can say itself what to do then, and this must not go before it.
-            "- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.".to_string(),
-            "- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.".to_string(),
+            FIXED[0].to_string(),
+            FIXED[1].to_string(),
         ];
         let what = if goal.has_errand() { "errand" } else { "step" };
         if goal.has_errand() {
@@ -961,4 +941,53 @@ fn tidied(parts: Vec<Part>) -> Vec<Part> {
         }
     }
     tidied
+}
+
+/// Only a later effective shipped prompt tells us what tests another worker will run.
+fn testing_item(
+    goal: &Goal,
+    at: usize,
+    mut shipped: impl FnMut(&str) -> Option<PathBuf>,
+) -> &'static str {
+    (at + 1..)
+        .map_while(|i| goal.step(i))
+        .filter(Step::is_work)
+        .find_map(|step| {
+            let name = step.get("prompt_file").as_str()?;
+            let path = shipped(name)?;
+            if path == Path::new("suite.md") {
+                Some("<!-- suite --> ")
+            } else if path == Path::new("land.md") {
+                Some("<!-- land --> ")
+            } else {
+                None
+            }
+        })
+        .unwrap_or("<!-- full --> ")
+}
+
+/// A separate queue can share the home but must not get directions to the default queue.
+fn alternative(
+    settings: &Settings,
+    name: &Path,
+    testing: impl FnOnce() -> &'static str,
+) -> Option<&'static str> {
+    if name == Path::new("impl.md") {
+        Some(testing())
+    } else if name == Path::new("land.md") {
+        Some(if settings.queue == settings.home.join("queue.json") {
+            "<!-- local --> "
+        } else {
+            "<!-- separate --> "
+        })
+    } else {
+        None
+    }
+}
+
+fn selected_line<'a>(line: &'a str, selected: Option<&str>) -> Option<&'a str> {
+    match selected {
+        Some(prefix) if line.starts_with("<!-- ") => line.strip_prefix(prefix),
+        _ => Some(line),
+    }
 }

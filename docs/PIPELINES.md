@@ -106,6 +106,12 @@ If a worker is only reminded that it has stopped, it gets a short text of peflee
 
 **To see a request before a worker gets it,** use `pefleet preview search --step impl`, or without any goal `pefleet preview --pipeline full-pr --step impl`. It shows all layers with whose words they are, from which file they come, and whether a file takes the place of another one. For a gate with `watch`, it shows the errand that its first watcher would send. It changes nothing, and does not look for contradictions.
 
+**Before adding a rule**, check for a setting, a built-in or project instructions that already cover it. If only one step needs it, keep it there. During ordinary maintenance, `pefleet doctor` points out the same paragraph or list item in different rules of one start request, or in a rule and the selected shipped prompt or fixed ground instructions. Common means `rules/all.md`, step means `rules/STEP.md`. Lines count from one in each source, including the heading for ground rules. For private names, count pipelines in name order, unfinished goals in queue order and steps including gates. Substitute their names in the suggested command.
+
+Compare the same `preview` before and after an edit. On a match it gives the bytes of each rule layer in request order, including substitutions and line breaks. The worker still gets every copy. Check the surrounding conditions, other users and stricter permissions before changing anything. Keep both commands' full output private.
+
+The comparison ignores outer whitespace and list markers. It skips headings, single words, fenced examples and unsafe inputs such as links. It can miss paraphrases, rewrapped paragraphs and matches that depend on substitution. It does not compare errands, goal text, dynamically generated instructions or files read by the agent. A match cannot tell you whether instructions conflict or a rule is obsolete.
+
 **Who runs all the checks?** The shipped `impl.md` asks for affected tests and any checks due during implementation. Look at the next worker that uses pefleet's own `suite.md` or `land.md`, whatever the step is called.
 
 - With `suite.md` next, that worker runs the full set.

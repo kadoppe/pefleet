@@ -169,11 +169,15 @@ pub fn places_of(settings: &Settings, kind: &str, name: &str) -> Vec<PathBuf> {
     paths
 }
 
+pub(crate) fn rule_names(step: &str) -> [String; 2] {
+    ["all", step].map(|name| format!("{name}.md"))
+}
+
 /// The files with rules for a step, those of the project and those of the user. All of them count.
 pub fn rules(settings: &Settings, step: &str) -> Result<[Vec<PathBuf>; 2], String> {
     places(settings)?;
     let of = |place: Option<&Path>| {
-        let paths = ["all", step].map(|name| Some(place?.join("rules").join(format!("{name}.md"))));
+        let paths = rule_names(step).map(|name| Some(place?.join("rules").join(name)));
         paths
             .into_iter()
             .flatten()

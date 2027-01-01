@@ -587,3 +587,118 @@ fn user_outcome_reaches_review_even_without_a_design_or_manual_trial() {
         }
     });
 }
+
+#[test]
+fn repeated_rules_before_an_update() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let rules = s.home().join("rules");
+        let instruction = "Keep synthetic-private-314 outside the build directory.";
+        write(
+            &rules.join("all.md"),
+            &format!("# Instructions\n\n- {instruction}"),
+        );
+        write(&rules.join("impl.md"), &format!("1. {instruction}"));
+        let first = s.run("doctor");
+        let finding = |text: &str| {
+            text.lines()
+                .filter(|l| l.contains("Repeated instruction"))
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let found = finding(&first);
+        assert_eq!(found.len(), 1);
+        has(&found[0], "personal common line 3");
+        has(&found[0], "personal step line 1");
+        has(&found[0], "preview --pipeline full-pr --step impl");
+        assert!(!first.contains("synthetic-private"));
+        assert_eq!(found, finding(&s.run("doctor")));
+        s.steps(&json!([{"name":"impl","prompt":"Build it"},{"name":"approve","type":"gate"}]));
+        s.run("add a Build --steps-file steps.json");
+        let queue = s.home().join("queue.json");
+        let before = fs::read(&queue).unwrap();
+        let saved = finding(&s.run("doctor"));
+        assert_eq!(saved.len(), 1);
+        has(&saved[0], "unfinished goal 1");
+        let preview = s.run("preview a");
+        assert_eq!(fs::read(&queue).unwrap(), before);
+        has(&preview, "Repeated instruction");
+        has(&preview, "rule bytes");
+        s.behave("a", "working");
+        s.run("tick");
+        assert_eq!(sent(&preview), got(s, "a"));
+        assert_eq!(s.last_request("a").matches(instruction).count(), 2);
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        write(&rules.join("impl.md"), "Keep the build directory private.");
+        assert!(finding(&s.run("doctor")).is_empty());
+    });
+}
+
+#[test]
+fn repeated_rules_only_in_the_same_request() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let rules = s.home().join("rules");
+        let different = "Only publish after explicit permission.";
+        write(&rules.join("impl.md"), different);
+        write(&rules.join("design.md"), different);
+        write(
+            &rules.join("all.md"),
+            &format!(
+                "# Instructions\nNever publish even after explicit permission.\n\n{}",
+                "A long legitimate rule. ".repeat(4000)
+            ),
+        );
+        assert!(!s.run("doctor").contains("Repeated instruction"));
+        let copied = "Work out how to do it. Do not write code yet.";
+        write(&rules.join("design.md"), copied);
+        let report = s.run("doctor");
+        has(&report, "shipped design.md line 1");
+        assert!(!report.contains(copied));
+        write(&s.home().join("prompts/design.md"), "Plan this work.");
+        assert!(!s.run("doctor").contains("Repeated instruction"));
+        std::os::unix::fs::symlink(rules.join("all.md"), rules.join("suite.md")).unwrap();
+        let report = s.run("doctor");
+        assert!(!report.contains("Repeated instruction"));
+        has(&report, "Rule comparison incomplete");
+        fs::remove_file(rules.join("suite.md")).unwrap();
+        let saved = s.home().join("saved-rules");
+        fs::rename(&rules, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &rules).unwrap();
+        let report = s.run("doctor");
+        has(&report, "Rule comparison incomplete");
+        assert!(!report.contains("Repeated instruction"));
+        fs::remove_file(&rules).unwrap();
+        fs::rename(&saved, &rules).unwrap();
+
+        let script = "touch synthetic-marker";
+        write(&rules.join("impl.md"), script);
+        let common = fs::read_to_string(rules.join("all.md")).unwrap();
+        write(&rules.join("all.md"), &format!("{common}\n\n{script}"));
+        commit_text(&s.dir(), ".pefleet-project/rules/impl.md", script);
+        let shown = s.refused("allow");
+        s.run(&format!(
+            "allow {}",
+            shown.split("allow ").last().unwrap().trim()
+        ));
+        let report = s.run("doctor");
+        assert_eq!(report.matches("Repeated instruction").count(), 1);
+        has(&report, "project step line 1");
+        has(&report, "personal common line 6");
+        assert!(!report.contains(script));
+        assert!(!s.dir().join("synthetic-marker").exists());
+
+        let prompt = fs::read_to_string(s.shipped().join("prompts/impl.md")).unwrap();
+        let suite = prompt
+            .lines()
+            .find_map(|l| l.strip_prefix("<!-- suite --> "))
+            .unwrap();
+        write(&rules.join("impl.md"), suite);
+        let trunk = s.run("preview --pipeline quick-trunk --step impl");
+        has(&trunk, "shipped impl.md line");
+        let pr = s.run("preview --pipeline quick-pr --step impl");
+        assert!(!pr.contains("shipped impl.md line"));
+    });
+}

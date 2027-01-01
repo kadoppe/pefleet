@@ -45,7 +45,7 @@ On return use `pefleet recap --since TIME [--until TIME]` if listed in `pefleet 
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
-| [update.md](update.md) | Update, handoff, repeated trouble or proposed workaround or rule |
+| [update.md](update.md) | Queue maintenance, update, handoff, repeated trouble or proposed workaround or rule |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
 
 If asked for a private review, suggest `pefleet retro --follow` if `pefleet help` lists it.

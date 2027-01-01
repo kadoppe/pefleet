@@ -93,6 +93,8 @@ Note the start time. If Claude Code sessions are allowed after the checks below,
 
 ### Local rules
 
+Use any safe summary of a repeated instruction from ordinary maintenance as a lead. Count independent recurrences of a product gap, never repeated doctor runs. Leave possible cleanup to the update review.
+
 On every collection, even without an update or recent incident, [compare local rules](../operate/update.md#compare-local-rules) in this queue. Look for repeated corrections in the evidence already allowed and for local instructions or settings that fill a gap. Use only redacted facts already available or supplied by the person. Never open raw inputs or start commands for this comparison. If the guidance or evidence is unavailable, report the gap. Unattended, use only what you have. Ask and fetch nothing.
 
 For sections 3 and 4, match the underlying problem and remedy against shared findings across hosts. A standing rule seen again is no new event. Count only independently dated incidents in the period. Reuse the original time and source across a rule, log, session and inbox about one incident. If unsure, do not increment or infer another project. A rule alone can explain a `seen` finding but supplies no timestamp or draft. Keep declined and filed findings closed. Before writing, recheck shared findings for another run's changes. If access fails or you see signs of concurrent edits, report the gap and skip writing this finding or drafting it.

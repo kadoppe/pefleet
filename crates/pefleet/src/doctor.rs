@@ -195,6 +195,9 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let unfinished = |goal: &&Goal| !matches!(goal.status(), Status::Done { .. });
     let unfinished: Vec<&Goal> = goals.iter().filter(unfinished).collect();
 
+    report
+        .about
+        .extend(crate::request::overlap::doctor(settings, &unfinished));
     if let Some(obstacle) = allow::stops(settings) {
         report.add(Scope::Every, obstacle);
     }
