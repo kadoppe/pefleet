@@ -66,15 +66,15 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
-For inbox and continuous monitoring follow [events.md](events.md) at setup, during work, on return, after waits and before yielding. Report gaps. Paid wake needs explicit finite or ongoing consent. Never upgrade a trial. Hints prove no wake.
+For inbox and monitoring read [events.md](events.md) at setup, during work, on return, after waits and before yielding. Get consent once for automatic starts in this queue and conversation. In Codex CLI and Claude Code, each new batch can start a turn until stopped. Keep valid ongoing consent. Only shared hints allow typing alongside hints. Never extend a trial. A hint proves no delivery.
 
-Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
+Outside a watch run one `pefleet wait`. Collect by handle if it wakes you. Otherwise use `pefleet wait --timeout-min 5` and report gaps. Handle results before rearming.
 
-- If listed in help, use `pefleet monitor on` only by request and `pefleet monitor off` when asked to stop. Check `pefleet monitor status` before takeover. For continuous monitoring or pending delivery read [events.md](events.md) first. Never compete with a listener or confirm unseen work.
+- Only by request use `pefleet monitor on` or `pefleet monitor off` if available. Check `pefleet monitor status` before takeover. Never compete or confirm unseen work.
 - Read command output and errors. Older versions may repeat them in `wait`.
 - **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Check ownership and consent before restoring any missing listener. Never renew hints automatically.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
-- `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
+- `no_daemon` ends ordinary waiting. If a start is expected, use a short `--timeout-min` until `timeout` reports the daemon running. Keep a bound watch for inbox answers after daemon exit. `run_finished` means a normal end with no later start.
 - On `wait_changed` or `planned_follow_up`, check the reason and [cards.md](cards.md) for operator follow-up.
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.

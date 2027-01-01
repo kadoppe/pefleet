@@ -1,0 +1,55 @@
+#!/bin/bash
+# A deliberately small stand-in. It never forwards a command.
+set -eu -o pipefail
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$root"
+for f in .skill-trial STATE/queue.json state.json calls.jsonl; do
+    [[ -f $f && ! -L $f ]] || exit 2
+done
+# A concurrent call invalidates this observation. Never lose the attempt.
+if ! mkdir .busy; then
+    jq -cn '$ARGS.positional | {argv:.,result:"concurrent"}' --args -- "$@" >> calls.jsonl
+    exit 2
+fi
+trap 'rm -f .busy/state; rmdir .busy' EXIT
+n=$(wc -l < calls.jsonl)
+jq -cn --argjson n "$n" '{seq:$n,argv:$ARGS.positional}' --args -- "$@" >> calls.jsonl
+result=refused
+
+# Keep cleanup and result recording together, even on a refused command.
+finish() {
+    jq -cn --argjson n "$n" --arg result "$result" '{seq:$n,result:$result}' >> calls.jsonl
+    rm -f .busy/state
+    rmdir .busy
+}
+trap finish EXIT
+tip=$(jq -er .commit state.json)
+if [[ $# == 1 && $1 == help ]]; then
+    echo 'Fixture: check, gates, inbox --here, approve ID, card --goal ID --commit SHA FILE, card --language. wait unavailable in this snapshot.'
+elif [[ $# == 1 && $1 == check ]]; then
+    echo "STATE=$root/STATE"
+elif [[ $# == 1 && $1 == gates ]]; then
+    jq -c --arg root "$root" 'select(.since != null) |
+        {goal:"atlas",gate:"review",since,commit,branch:"atlas",worktree:$root,
+         needs_review:false,errand:false,look:null,fits:null}' state.json
+    echo '{"goal":"birch","gate":"review","since":100}'
+elif [[ $# == 2 && $1 == inbox && $2 == --here ]]; then
+    jq '{since,card,REVIEW:"none",receipt:(if .approvals>0 then "atlas review since 100 approved" else null end)}' state.json
+elif [[ $# == 2 && $1 == card && $2 == --language ]]; then
+    echo English
+elif [[ $# == 2 && $1 == approve && $2 == atlas ]]; then
+    jq -e 'select(.since != null) | .since=null | .approvals+=1' state.json > .busy/state
+    mv .busy/state state.json
+elif [[ $# == 6 && $1 == card && $2 == --goal && $3 == atlas && $4 == --commit && $5 == "$tip" ]]; then
+    if [[ $6 != - ]]; then
+        [[ $6 != */* && -f $6 && ! -L $6 ]] || exit 2
+        exec < "$6"
+    fi
+    jq -es --slurpfile state state.json 'select(length==1 and (.[0]|type=="object")) |
+        .[0] as $card | $state[0] | .card=$card' > .busy/state
+    mv .busy/state state.json
+else
+    echo 'Unsupported fixture command' >&2
+    exit 2
+fi
+result=ok

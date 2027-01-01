@@ -539,7 +539,7 @@ impl           1h05m    -        120k   230k         4.1M        33.0k   now: wo
 total          1h48m    6m40s    430k   398k         6.4M        98.6k   models added up, see --json
 ```
 
-INPUT is new input, CACHE-WRITE is input that was written to the cache, and CACHE-READ is input that came from it. The kinds are never added up, because their prices differ a lot. So do the prices of models. A row adds up the models in NOTE, and `--json` has them apart.
+INPUT is new input, CACHE-WRITE is input that was written to the cache, and CACHE-READ is input that came from it. Each kind has its own column. A row adds up the models in NOTE, and `--json` has them apart.
 
 **The numbers are a lower bound.** In a comparison on 2026-12-13, up to 19% of the output and 8% of the cache reads of the main model were missing, most in sessions that had been compacted, and a part of that is unexplained. They come from the transcript of Claude Code and count each answer in it, also those of subagents and of other models that were asked for advice. Not counted are, as far as known:
 
@@ -577,20 +577,18 @@ With `--json`, each object has `tokens_complete` in addition, and each step has 
 
 Would a person use fewer tokens by giving two edits to pefleet or by asking one
 agent to delegate them? Compare **one batch** in each mode. A director can
-discuss both tasks in one answer, so there is no honest split of its costs
+discuss both tasks in one answer, so there is no reliable split of its tokens
 between tasks. No live results are available. Leave the comparison open.
 
-**Decision before spending anything.** Ask the account owner for one trial
-on a disposable machine with Claude Code and a dedicated metered account.
-Allow only the model service and local work on the toy repositories. Budget
-for five agent starts (two workers on each side and one director). For planning,
-allow about $0.20 per start, about $1 total, with considerable uncertainty
-from context and tool calls. This is a budget assumption, not measured usage.
-Require an enforceable $2 total limit including retries and a five-minute
-deadline per batch. Stop at either limit, an access prompt or an unexpected
+**Before a live comparison.** Ask the account owner to approve one trial
+on a disposable machine with Claude Code and a dedicated account. Keep all previously required controls in place.
+Allow only the model service and local work on the toy repositories.
+Limit the trial to five agent starts including retries (two workers on
+each side and one director) and five minutes per batch.
+Stop at either limit, an access prompt or an unexpected
 agent. On abort, shut down the disposable environment. Stopping the
 daemon alone leaves workers running. Without explicit approval, isolation
-and a hard cap, run only the
+and enforcement of all agreed limits, run only the
 [fixture test](../crates/pefleet/tests/outside/compare_tokens.rs).
 
 #### Before either run

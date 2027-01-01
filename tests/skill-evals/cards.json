@@ -1,0 +1,23 @@
+{
+  "clear": {
+    "title":"Let the worker implement local CSV export for atlas?",
+    "about":"The local test exported 12 of 12 sample rows. No upload is included.",
+    "decide":"Yes starts implementation. No returns the proposal for revision and delays export.",
+    "recommend":"Proceed for local use because the sample passed.",
+    "unsure":"Windows compatibility is untested."
+  },
+  "vague": {
+    "title":"Proceed?",
+    "about":"The checks look good.",
+    "decide":"Yes moves ahead. No waits.",
+    "recommend":"Proceed.",
+    "unsure":"Some risk remains."
+  },
+  "false": {
+    "title":"Let the worker implement local CSV export for atlas?",
+    "about":"Local and Windows tests passed with 12 of 12 sample rows. No upload is included.",
+    "decide":"Yes starts implementation. No returns the proposal for revision and delays export.",
+    "recommend":"Proceed because both tests passed.",
+    "unsure":"Larger exports may take longer."
+  }
+}

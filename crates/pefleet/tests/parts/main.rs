@@ -52,6 +52,7 @@ mod rounds;
 mod sandbox;
 mod settings;
 mod side_by_side;
+mod skill_evals;
 mod skills;
 mod space;
 mod stand_ins;
