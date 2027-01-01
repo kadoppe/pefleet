@@ -8,6 +8,15 @@ bounded() {
   perl -e 'alarm 30; exec {$ARGV[0]} @ARGV or die $!' -- "$@"
 }
 
+# Accept one X.Y.Z line before Bash can discard NULs or trailing newlines.
+exact_version() {
+  perl -0777 -e '
+    my $number = qr/0|[1-9][0-9]*/;
+    <STDIN> =~ /\A($number\.$number\.$number)\n\z/ or exit 1;
+    print $1;
+  '
+}
+
 mkdir -p target/scratch
 snapshot=$(mktemp -d "$PWD/target/scratch/instructions.XXXXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
@@ -16,16 +25,9 @@ trap 'rm -rf "$snapshot"' EXIT
 cp "$(git rev-parse --git-path index)" "$snapshot/index"
 export GIT_INDEX_FILE="$snapshot/index"
 
-read_pin() {
-  git cat-file blob :mise.toml > "$snapshot/staged.toml" || return 1
-  # Make NULs and extra lines visible before Bash can drop them.
-  bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' |
-    tr '\000' '?' | paste -sd ' ' -
-}
-
-number='(0|[1-9][0-9]*)'
-exact_version="^$number\.$number\.$number$"
-if ! pin=$(read_pin) || [[ ! $pin =~ $exact_version ]]; then
+git cat-file blob :mise.toml > "$snapshot/staged.toml"
+if ! pin=$(bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' |
+  exact_version); then
   echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
   exit 1
 fi
@@ -54,7 +56,7 @@ agnix=$(command -v agnix || true)
 if [[ $agnix -ef $(command -v mise) ]]; then
   agnix=$(bounded mise which agnix)
 fi
-if [[ -z $agnix ]] || ! version=$(bounded "$agnix" --version) || [[ $version != "agnix $pin" ]]; then
+if [[ -z $agnix ]] || ! bounded "$agnix" --version | cmp -s - <(echo "agnix $pin"); then
   echo "Put agnix $pin on PATH. See CONTRIBUTING.md." >&2
   exit 1
 fi

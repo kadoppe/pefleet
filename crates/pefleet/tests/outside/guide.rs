@@ -369,7 +369,7 @@ printf '%b\n' "$PIN"
             &bin,
             r#"#!/bin/bash
 [[ $(cat claude-plugin/skills/demo/SKILL.md) == '$Id$' ]] || exit 2
-if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
+if [[ $1 == --version ]]; then cat "$0.version"; exit; fi
 echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
 "#,
         );
@@ -391,6 +391,8 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
             result.status.success()
         };
         let pin = dir.join("mise.toml");
+        let reported = dir.join("agnix.version");
+        write(&reported, "agnix 1.2.3\n");
         assert!(!check("1.2.3", "3", "0"));
         for version in [
             "",
@@ -415,6 +417,9 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         assert!(!check("1.2.3", "0", "0"));
         assert!(!check("1.2.3", "2", "0"));
         assert!(!check("1.2.3", "3", "1"));
+        write(&reported, "agnix 1.2.3\n\n");
+        assert!(!check("1.2.3", "3", "0"));
+        write(&reported, "agnix 1.2.3\n");
         write(&dir.join("restage"), "");
         assert!(check("1.2.3", "3", "0"));
         assert!(!check("1.2.3", "3", "0"));
