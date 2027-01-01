@@ -355,7 +355,7 @@ fn instruction_hook_checks_the_index_and_rejects_incomplete_lint() {
         script(
             &bin,
             r#"#!/bin/bash
-if [[ $1 == --version ]]; then echo 'agnix 0.69.0'; exit; fi
+if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
 [[ $(cat claude-plugin/skills/demo/SKILL.md) == '$Id$' ]] || exit 2
 echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
 "#,
@@ -373,6 +373,29 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
                 .unwrap();
             result.status.success()
         };
+        let pin = dir.join("mise.toml");
+        assert!(!check("3", "0"));
+        for version in ["latest", "1.2", "1.2.3$(touch executed)", "1.2.4", "1.2.3"] {
+            write(
+                &pin,
+                &format!("[tools]\n\"github:agent-sh/agnix\" = \"{version}\"\n"),
+            );
+            s.git("add mise.toml");
+            let ci = Command::new(root().join("tests/instructions.sh"))
+                .current_dir(&dir)
+                .arg("--agnix-version")
+                .output()
+                .unwrap();
+            if matches!(version, "1.2.3" | "1.2.4") {
+                assert!(ci.status.success());
+                assert_eq!(ci.stdout, format!("{version}\n").as_bytes());
+            } else {
+                assert!(!ci.status.success());
+            }
+            assert_eq!(check("3", "0"), version == "1.2.3", "{version}");
+            assert!(!dir.join("executed").exists());
+        }
+        write(&pin, "unstaged");
         assert!(check("3", "0"));
         assert!(!check("0", "0"));
         assert!(!check("2", "0"));

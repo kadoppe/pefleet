@@ -2,13 +2,34 @@
 # Lint the index in both CI and hk. Never stage, stash or install anything.
 set -euo pipefail
 
+# Accept only our flat [tools] list of exact versions, also for the CI download.
+if ! pin=$(git cat-file blob :mise.toml | perl -e '
+  my $number = qr/0|[1-9][0-9]*/;
+  <STDIN> =~ /^\[tools\]\r?$/ or exit 1;
+  while (<STDIN>) {
+    m{^("github:agent-sh/agnix"|[\w-]+)[ \t]*=[ \t]*"($number\.$number\.$number)"\r?$} or exit 1;
+    exit 1 if exists $tools{$1};
+    $tools{$1} = $2;
+  }
+  my $pin = $tools{q("github:agent-sh/agnix")} // exit 1;
+  print $pin;
+'); then
+  echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
+  exit 1
+fi
+if [[ ${1:-} == --agnix-version ]]; then
+  echo "$pin"
+  exit 0
+fi
+
 # Bound both calls on macOS and Linux, including the version probe.
+export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
 lint() {
   perl -e 'alarm 30; exec "agnix", @ARGV or die $!' -- "$@"
 }
 
-if ! version=$(lint --version) || [[ $version != 'agnix 0.69.0' ]]; then
-  echo 'Put agnix 0.69.0 on PATH. See CONTRIBUTING.md.' >&2
+if ! version=$(lint --version) || [[ $version != "agnix $pin" ]]; then
+  echo "Put agnix $pin on PATH. See CONTRIBUTING.md." >&2
   exit 1
 fi
 

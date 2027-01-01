@@ -124,19 +124,17 @@ For a repeatable check of operator decisions and inbox cards, see
 
 ### Checking instructions
 
-Run `tests/instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put [agnix v0.69.0](https://github.com/agent-sh/agnix/releases/tag/v0.69.0) on PATH from the verified archive for your platform. The check needs Bash, Git, Perl (30-second timeout per agnix call) and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
+Run `tests/instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put the exact agnix version in [mise.toml](mise.toml) on PATH from a verified archive for your platform, or use mise as below. The check needs Bash, Git, Perl (30-second timeout per agnix call) and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
 
-For a one-off check with mise use `mise exec hk@2.19.0 github:agent-sh/agnix@0.69.0 -- hk check --all`. This also checks the index. No separate Pkl installation is needed.
+In a trusted clone, optionally install just the tools you need with `mise install hk github:agent-sh/agnix` and `mise install shellcheck cargo-deny`. Run `mise exec -- hk check --all` for a one-off check. No separate Pkl installation is needed. These pins are for contributors only. Running pefleet needs no mise. Rust stays on your toolchain, Bash comes from the system for macOS compatibility, and actionlint stays separate because the workflows specify no version for it.
+
+To upgrade agnix, keep the flat `[tools]` list of exact `X.Y.Z` versions in `mise.toml`. Change the `"github:agent-sh/agnix"` entry and replace the Linux x86_64 GNU archive SHA-256 in [CI](.github/workflows/ci.yml) with the verified release digest. Stage both files, rerun `mise install github:agent-sh/agnix` and check with `mise exec -- hk check --all`. CI gets the release version from `tests/instructions.sh --agnix-version`. Both checks read the staged pin, so an unstaged change that selects another binary fails the version check.
 
 For optional local [hk](https://hk.jdx.dev/cli/install.html) hooks, check existing hooks and `core.hooksPath` first. Global hk may already run this configuration. Git 2.54+ supports local hk alongside existing hooks. If hook paths conflict on older Git, leave them intact and check manually. Never force replacement.
 
-In a trusted clone, install once. Put the pinned executables ahead of shims in every environment that starts Git, including editors. A one-time `mise exec` alone does not select versions for later commits.
+After installing the tools, put mise shims on PATH in every environment that starts Git, including editors. From the repository root, check `hk --version` and `agnix --version`. The project selects both without global versions. A matching binary on PATH works without mise too. Only if you want local hooks, run:
 
 ```bash
-mise install hk@2.19.0 github:agent-sh/agnix@0.69.0
-hk_bin=$(mise which hk --tool hk@2.19.0)
-agnix_bin=$(mise which agnix --tool github:agent-sh/agnix@0.69.0)
-export PATH="$(dirname "$hk_bin"):$(dirname "$agnix_bin"):$PATH"
 hk install
 git hook run pre-commit
 ```
@@ -258,11 +256,11 @@ Use `play_only_on("rex", |s| { ... })` for a test specific to Rex, and likewise 
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) checks the packages in `Cargo.lock`: their licences, known advisories, where they come from, and whether one is there in two versions. [`deny.toml`](deny.toml) has the rules. The workflow "Dependencies" runs it once a week, and when `Cargo.lock` or the check itself changes. It is not a part of CI, so that a new advisory does not make an unrelated change fail. Run it yourself if you add or update a dependency:
 
 ```bash
-cargo install --locked cargo-deny   # once
+mise install cargo-deny   # or install the same version from its release
 cargo deny --all-features --locked check
 ```
 
-It needs a newer Rust than pefleet. If yours is too old, take an executable from [its releases](https://github.com/EmbarkStudios/cargo-deny/releases) and not the older version that cargo suggests: `deny.toml` needs 0.22.1 or later.
+Keep the mise pin in sync with the Dockerfile of the cargo-deny-action revision in [Dependencies](.github/workflows/dependencies.yml). Building cargo-deny from source needs a newer Rust than pefleet. If yours is too old, take an executable from [its releases](https://github.com/EmbarkStudios/cargo-deny/releases) and not the older version that cargo suggests: `deny.toml` needs 0.22.1 or later.
 
 **If it reports an advisory,** read it, and find out whether pefleet uses the part that it is about. `cargo tree -i <package>` shows what brings the package in.
 
