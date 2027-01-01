@@ -4,7 +4,7 @@ How to put a gate into a pipeline is in [Steps, pipelines and landing](PIPELINES
 
 ## Approving and rejecting
 
-Read the [decision and evidence](OPERATING.md#writing-a-card) and REPLIES in `inbox`. A required review can come before approval. A written reply to an ordinary card leaves the gate closed. At a gate for questions, it sends the answers back to the worker.
+Read the [decision and evidence](OPERATING.md#writing-a-card) and REPLIES in `inbox`. A required review can come before approval. Saving a [written reply](OPERATING.md#yes-and-no-at-a-gate) leaves an ordinary gate closed until the operator acts. A clear decision needs no second confirmation in chat. At a gate for questions, it sends the answers back to the worker.
 
 ```bash
 # Go on to the next step

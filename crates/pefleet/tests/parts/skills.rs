@@ -911,15 +911,15 @@ fn card_context_survives_the_brief_and_revisions() {
 }
 
 #[test]
-fn inbox_replies_and_gate_reviews_use_the_same_landing_rule() {
+fn inbox_replies_and_gate_reviews_use_the_same_ordinary_gate_rule() {
     let operate = root().join("claude-plugin/skills/operate");
     let cards = read(&operate.join("cards.md"));
     let gate = read(&operate.join("gate.md"));
-    let rule = "(gate.md#written-consent-to-land-locally)";
+    let rule = "(gate.md#written-decisions-at-ordinary-gates)";
     assert!(cards.contains(rule));
-    assert!(gate.contains("(#written-consent-to-land-locally)"));
+    assert!(gate.contains("(#written-decisions-at-ordinary-gates)"));
     let section = gate
-        .split_once("## Written consent to land locally")
+        .split_once("## Written decisions at ordinary gates")
         .unwrap()
         .1
         .split("\n## ")
@@ -932,9 +932,17 @@ fn inbox_replies_and_gate_reviews_use_the_same_landing_rule() {
         "commit",
         "REVIEW",
         "later",
+        "card.decide",
+        "without asking again in chat",
+        "pending or applied",
+        "--from-answer",
+        "Never invent feedback",
+        "local landing",
     ] {
         assert!(section.contains(check), "missing {check} in {rule}");
     }
+    assert!(!cards.contains("keep the chat confirmation"));
+    assert!(!cards.contains("Never infer approval from a wake or free text"));
     assert!(!cards.contains("the yes or no still comes in the chat"));
     assert!(!cards.contains("then replace it with your own card"));
 }
