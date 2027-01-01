@@ -65,6 +65,7 @@ class Watch:
         self.bound = self.final = False
         self.continuous = False
         self.advisory = False
+        self.shared_hint = False
         self.event_owner = None
         self.transport_lost = False
 
@@ -239,12 +240,16 @@ class Watch:
             params = {"cursor": page["nextCursor"]}
         raise Unavailable("Original thread not loaded")
 
+    def transport(self):
+        if self.advisory:
+            return "shared_hint" if self.shared_hint else "hint"
+        return "events" if self.event_owner else "client"
+
     async def inspect(self):
         info = json.loads(await self.command("inspect"))
         if self.continuous:
             require(info["mode"] == "continuous" and not info["suspended"]
-                    and info["transport"] == ("events" if self.event_owner else
-                                              "hint" if self.advisory else "client"),
+                    and info["transport"] == self.transport(),
                     "Continuous wake suspended or changed")
         # The last receipt releases the listener before the model necessarily
         # finishes. This exception cannot authorize another send or live proof.
@@ -258,7 +263,7 @@ class Watch:
         await self.continuous_start(epoch)
 
     async def arm_events(self, *, epoch):
-        """Only after separate ongoing paid tool-event consent on this owner."""
+        """Only after separate consent to ongoing automatic tool events on this owner."""
         self.bind_events()
         await self.continuous_start(epoch)
 
@@ -294,6 +299,8 @@ class Watch:
         if self.advisory:
             binding += (self.host.socket, self.host.binary, str(self.host.codex),
                         str(self.host.path), identity(Path(__file__).with_name("codex_hint.py")))
+            if self.shared_hint:
+                binding += ("shared_hint",)
         elif self.event_owner:
             binding += ("events", self.event_owner)
         else:
@@ -310,8 +317,7 @@ class Watch:
         try:
             if run is None:
                 await self.start_reader("watch", "--bound", self.state, "--if-on", epoch,
-                                        "--continuous", "--events" if self.event_owner else
-                                        "--hint" if self.advisory else "--client")
+                                        "--continuous", "--" + self.transport().replace("_", "-"))
             else:
                 require(re.fullmatch("[0-9a-f]{32}", run)
                         and type(generation) is int and generation > 0, "Invalid restart")
@@ -341,7 +347,8 @@ class Watch:
         info = json.loads(await self.command("inspect"))
         require(info["run"] == self.run and info["generation"] == self.generation
                 and info["valid"] and not info["live"] and not info["suspended"]
-                and info["mode"] == "continuous", "Unsafe listener restart")
+                and info["mode"] == "continuous" and info["transport"] == self.transport(),
+                "Unsafe listener restart")
         if info["retry_at"] is None:
             await self.command("recover", self.run, str(self.generation), "transient")
             info = json.loads(await self.command("inspect"))

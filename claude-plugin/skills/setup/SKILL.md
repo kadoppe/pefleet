@@ -38,7 +38,7 @@ Run `pefleet doctor`. It changes nothing, and works without a queue. Look also f
 
 ## 2. The machine
 
-If asked for continuous monitoring, check the original conversation's access with `pefleet check`, `pefleet list` and, if help lists it, `pefleet monitor status`. Check for `monitor watch --bound STATE --if-on EPOCH --continuous` and `monitor recover` in help. Check the matching operate helper's help, local Codex CLI `codex queue --help` or Claude Code Monitor availability and a separate warning route. Send nothing. Leave activation to the original operator following operate/events.md. An ongoing watch can start paid turns indefinitely and Codex CLI cannot see drafts. Never extend a trial or install a watcher during setup.
+If asked for continuous monitoring, check the original conversation's access with `pefleet check`, `pefleet list` and, if help lists it, `pefleet monitor status`. Check for `monitor watch --bound STATE --if-on EPOCH --continuous` and `monitor recover` in help. Check the matching operate helper's help, local Codex CLI `codex queue --help` or Claude Code Monitor availability and a separate warning route. Send nothing. Leave activation to the original operator following operate/events.md. The operator needs explicit agreement to automatic starts in that queue and conversation before activation. An ongoing watch can start a turn for each new batch until stopped. Use `pefleet monitor off` to stop monitoring. Shared Codex CLI hints need their own opt-in and may arrive while typing. Never extend a trial or install a watcher during setup.
 
 - Pass on what `doctor` says would stop a goal, with its repairs. A login and the question about trust are for the person.
 - If `doctor` says that another pefleet is in the `PATH`, tell the person. Workers reach the right one, but a command that you or the person types can reach the other, so propose to update or remove that one.
@@ -64,7 +64,7 @@ Only on request and if `pefleet help` lists `add --from-card`, point the owner t
 
 If their version documents “Answers from the last review” in GATES.md and they want replies in `review/crit`, show them examples/crit-answers.md. The worker saves answers and the extension posts them locally on opening the next review. Check the thread in crit before retiring custom scripts. Ask before changing queue rules.
 
-If the person wants automatic retries of unrelated CI failures and `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS` is among the settings in the documentation of their version, read “Retrying failed jobs” in EXTENSIONS.md. Ask which workflows they authorize after reviewing dependent jobs and costs. Leave it off without explicit permission.
+If the person wants automatic retries of unrelated CI failures and `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS` is among the settings in the documentation of their version, read “Retrying failed jobs” in EXTENSIONS.md. Ask which workflows they authorize after reviewing dependent jobs and retry limits. Leave it off without explicit permission.
 
 If `pefleet help` lists `--project-sync` and the owner asks for Project updates, follow “Mirror progress to a Project” in ISSUES.md. Before enabling intake check for umbrella issues and follow “Split independent outcomes before intake”. Stage the mirror disabled and show `pefleet issues --project-sync`. Only the owner enables writes. Never change account permissions or infer a grant from intake.
 

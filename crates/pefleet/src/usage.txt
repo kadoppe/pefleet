@@ -178,8 +178,8 @@ Usage: pefleet <command> [arguments]
   monitor watch            wake the host with one short line per batch until monitoring stops
   monitor watch --bound STATE --if-on EPOCH --max-attempts N --minutes M [--client]
                            start one authorized watch in the original local conversation
-  monitor watch --bound STATE --if-on EPOCH --continuous [--client | --hint | --events]
-                           keep watching with explicit ongoing paid consent
+  monitor watch --bound STATE --if-on EPOCH --continuous [--client | --hint | --shared-hint | --events]
+                           allow automatic starts until stopped, with explicit consent
   monitor recover RUN GENERATION transient|suspend|reconcile|resume
                            account for listener loss or recover a suspended continuous watch
   monitor watch --continue RUN GENERATION --if-on EPOCH
