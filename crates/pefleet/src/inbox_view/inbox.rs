@@ -49,17 +49,17 @@ fn read_keys(
     now: impl Fn() -> Instant,
     wait: u64,
     mode: &Mode,
-    mut read: impl FnMut(u64) -> Option<Vec<Key>>,
+    mut read: impl FnMut(u64) -> Option<(Vec<Key>, bool)>,
 ) -> Option<Input> {
     let early = until.is_some();
     let wait = match *until {
         Some(end) => wait.min(end.saturating_duration_since(now()).as_millis() as u64),
         None => wait,
     };
-    let mut keys = read(wait)?;
+    let (mut keys, mut partial) = read(wait)?;
     if until.is_some_and(|end| now() >= end) {
-        let pending = read(0)?;
-        if pending.is_empty() {
+        let (pending, incomplete) = read(0)?;
+        if pending.is_empty() && !incomplete {
             *until = None;
         } else {
             keys.extend(pending);
@@ -67,8 +67,11 @@ fn read_keys(
     }
     // A paste without marks can come in pieces, and one can end at the end of a line.
     if matches!(mode, Mode::Write(..) | Mode::Ask(..)) && !early {
-        while keys.iter().rev().find(|key| **key != Key::Char('\u{c}')) == Some(&Key::Enter) {
-            let more = read(PIECE)?;
+        while !partial
+            && keys.iter().rev().find(|key| **key != Key::Char('\u{c}')) == Some(&Key::Enter)
+        {
+            let (more, begun) = read(PIECE)?;
+            partial = begun;
             if more.is_empty() {
                 break;
             }
@@ -82,7 +85,7 @@ fn read_keys(
     if early && mode.asks() {
         keys.retain(|key| *key == Key::Char('\u{3}'));
     }
-    let may_send = keys.len() == 1 && !early;
+    let may_send = keys.len() == 1 && !early && !partial;
     // The last piece can also be just Enter, split from the text before it.
     if matches!(mode, Mode::Write(..)) && !keys.is_empty() {
         *until = (*until).max(Some(now() + Duration::from_millis(PIECE)));
@@ -222,7 +225,7 @@ fn show(
             Instant::now,
             wait.as_millis() as u64,
             &reader.mode,
-            |ms| screen.keys(ms),
+            |ms| screen.input_keys(ms),
         );
         if screen.is_told_to_end() {
             return Ok(End::Signal);

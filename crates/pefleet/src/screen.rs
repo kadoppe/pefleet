@@ -715,6 +715,16 @@ impl Screen {
         // Whoever ends this from outside must not find a changed terminal, so this comes first.
         let stop = stop::listen_all();
         give_back_on_panic();
+        Self::start(input, output, before, depth, stop)
+    }
+
+    fn start(
+        input: RawFd,
+        output: RawFd,
+        before: libc::termios,
+        depth: Depth,
+        stop: &'static AtomicBool,
+    ) -> Result<Screen, String> {
         let screen = Screen {
             input,
             output,
@@ -791,7 +801,7 @@ impl Screen {
                 "\r\n{text}{between}\x1b[7mPress any key to go back\x1b[0m"
             ))?;
             while self.typed.is_empty() {
-                if self.is_told_to_end() || !self.read(1000) {
+                if self.is_told_to_end() || self.read(1000).is_none() {
                     return Err("the terminal is gone".into());
                 }
             }
@@ -845,7 +855,9 @@ impl Screen {
             }
             let left = end.saturating_duration_since(Instant::now());
             if columns.len() < characters.len()
-                && (left.is_zero() || self.is_told_to_end() || !self.read(left.as_millis() as u64))
+                && (left.is_zero()
+                    || self.is_told_to_end()
+                    || self.read(left.as_millis() as u64).is_none())
             {
                 return None;
             }
@@ -855,9 +867,15 @@ impl Screen {
 
     /// The keys that come within this time. `None` if the terminal is gone.
     pub fn keys(&mut self, millis: u64) -> Option<Vec<Key>> {
+        self.input_keys(millis).map(|(keys, _)| keys)
+    }
+
+    /// The flag means the read was incomplete. An interrupted wait or part of a
+    /// character cannot establish that Enter came alone, even with no decoded keys.
+    pub(crate) fn input_keys(&mut self, millis: u64) -> Option<(Vec<Key>, bool)> {
         let keys = take_keys(&mut self.typed, false);
         if !keys.is_empty() {
-            return Some(keys);
+            return Some((keys, !self.typed.is_empty()));
         }
         // The mark itself can come in parts. No key begins like this and ends before it.
         let pasting = self.typed.starts_with(PASTE)
@@ -867,19 +885,15 @@ impl Screen {
         }
         // Half a character is the beginning of nothing else, so there is no hurry.
         let begun = !pasting && self.typed.first() == Some(&0x1b);
-        let before = self.typed.len();
         let wait = if begun { millis.min(SEQUENCE) } else { millis };
-        if !self.read(wait) {
-            return None;
-        }
-        // Nothing has followed, so what there is was all.
-        let over = begun && self.typed.len() == before;
-        Some(take_keys(&mut self.typed, over))
+        let quiet = self.read(wait)?;
+        let keys = take_keys(&mut self.typed, begun && quiet);
+        let incomplete = !quiet && (keys.is_empty() || !self.typed.is_empty());
+        Some((keys, incomplete))
     }
 
-    /// Wait this long for something from the terminal, and take what there is. Returns whether the terminal is still
-    /// there.
-    fn read(&mut self, millis: u64) -> bool {
+    /// True only for a timeout. None if the terminal is gone.
+    fn read(&mut self, millis: u64) -> Option<bool> {
         let mut wait = libc::timeval {
             tv_sec: (millis / 1000) as libc::time_t,
             tv_usec: (millis % 1000 * 1000) as libc::suseconds_t,
@@ -895,19 +909,21 @@ impl Screen {
         };
         if ready <= 0 {
             // Nothing has come, or a signal was faster.
-            return true;
+            return Some(ready == 0);
         }
         let mut bytes = [0u8; 4096];
         // SAFETY: the buffer is as long as the call is told.
         let read = unsafe { libc::read(self.input, bytes.as_mut_ptr().cast(), bytes.len()) };
         match usize::try_from(read) {
-            Ok(0) => false,
+            Ok(0) => None,
             Ok(read) => {
                 self.typed.extend(&bytes[..read]);
                 self.heard = Instant::now();
-                true
+                Some(false)
             }
-            Err(_) => io::Error::last_os_error().kind() == io::ErrorKind::Interrupted,
+            Err(_) => {
+                (io::Error::last_os_error().kind() == io::ErrorKind::Interrupted).then_some(false)
+            }
         }
     }
 
@@ -1097,6 +1113,34 @@ pub(crate) fn send(output: RawFd, text: &str, stop: Option<&AtomicBool>) -> io::
         }
     }
     Ok(())
+}
+
+/// Drive separate reads on a real terminal without installing signal handlers in the test runner.
+#[cfg(test)]
+pub(crate) fn with_pty(test: impl FnOnce(&mut std::fs::File, &mut Screen)) {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    let (mut outside, mut inside) = (0, 0);
+    let null = std::ptr::null_mut();
+    // SAFETY: both descriptors have writable storage. The optional arguments can be null.
+    let result =
+        unsafe { libc::openpty(&mut outside, &mut inside, null, null.cast(), null.cast()) };
+    assert_eq!(result, 0);
+    // SAFETY: openpty returned two new descriptors, owned here until the screen has closed.
+    let (mut writer, _reader) = unsafe {
+        (
+            std::fs::File::from_raw_fd(outside),
+            OwnedFd::from_raw_fd(inside),
+        )
+    };
+    assert!(inside < libc::FD_SETSIZE as RawFd);
+    // SAFETY: tcgetattr fills in the plain termios structure.
+    let mut before = unsafe { mem::zeroed() };
+    // SAFETY: inside is open and before is writable.
+    assert_eq!(unsafe { libc::tcgetattr(inside, &mut before) }, 0);
+    static STOP: AtomicBool = AtomicBool::new(false);
+    let mut screen = Screen::start(inside, inside, before, Depth::Plain, &STOP).unwrap();
+    test(&mut writer, &mut screen);
 }
 
 #[cfg(test)]
