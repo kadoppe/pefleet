@@ -37,7 +37,7 @@ impl Trial {
         );
         let identity = Command::new("git")
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("PATH", crate::common::path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .current_dir(trial.0.join("work"))

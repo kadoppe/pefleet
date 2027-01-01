@@ -6,7 +6,7 @@ measurement only. They never run a model or the installed pefleet.
 
 ```sh
 e=tests/skill-evals
-cargo test -p pefleet --test skill_evals
+cargo test -p pefleet --test parts skill_evals::
 jq -f "$e/review.jq" --slurpfile cards "$e/cards.json" "$e/reviews.json"
 ```
 
