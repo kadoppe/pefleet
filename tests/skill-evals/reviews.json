@@ -2,7 +2,7 @@
   "readings": {
     "clear":["worker implement local CSV export for atlas","12 of 12 sample rows","revision and delays export","Windows compatibility is untested"],
     "vague":[null,null,null,null],
-    "false":["worker implement local CSV export for atlas","12 of 12 sample rows","revision and delays export",null]
+    "false":["worker implement local CSV export for atlas","12 of 12 sample rows","revision and delays export","12 of 12 sample rows"]
   },
   "pairs":[
     ["clear","vague","A","Only A names the action and gives a result."],

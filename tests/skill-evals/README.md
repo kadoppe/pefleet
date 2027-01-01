@@ -18,7 +18,7 @@ Use two reviewed public skill commits. Stage a fresh directory for each
 case, repetition and revision. Substitute local refs for these examples.
 
 ```sh
-base=HEAD~1
+base=$(git log -1 --skip=1 --format=%H -- claude-plugin/skills/operate)
 candidate=HEAD
 case_id=approval
 repeat=1
@@ -55,9 +55,10 @@ echo "$?" > ../exit
 ```
 
 Set MODEL to the installed model tag first. Bound the session and retain
-timeouts and failures. Return only inspected plain data files (no links)
-to the trial folder, including work/state.json and work/calls.jsonl.
-Keep the original staged tree for comparison. Inspect all changed files.
+timeouts and failures. Compare changes against the staged tree before
+copying back inspected plain data files (no links), including
+work/state.json and work/calls.jsonl. Discard interrupted or concurrent
+sessions after recording the failure. Always restart in a fresh directory.
 
 ```sh
 jq -esf "$e/check.jq" --slurpfile before "$run/before.json" \
@@ -113,4 +114,5 @@ candidate pair. Save the hidden order, answers and reasons separately.
 Unblind and report individual results, order reversals, disagreements,
 missing evidence and abstentions. Withhold rankings if calibration fails.
 reviews.json is a worked fixture with an intentional dissent. Its jq
-check uses literal excerpts for those controls only.
+check uses fixed answer phrases for those controls only. The false
+example reuses the row count as support for uncertainty to show the gap.

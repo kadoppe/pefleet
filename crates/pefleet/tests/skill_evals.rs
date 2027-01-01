@@ -27,21 +27,35 @@ impl Trial {
         assert!(
             Command::new("bash")
                 .arg(format!("{EVAL}/stage.sh"))
+                .env("GIT_AUTHOR_NAME", "Ignored")
+                .env("GIT_COMMITTER_EMAIL", "ignored@example.invalid")
                 .args([case, "fixture"])
                 .arg(&trial.0)
                 .status()
                 .unwrap()
                 .success()
         );
+        let identity = Command::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(trial.0.join("work"))
+            .args(["log", "-1", "--format=%an %ce"])
+            .output()
+            .unwrap();
+        assert_eq!(identity.stdout, b"Fixture fixture@example.invalid\n");
         trial
     }
 
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(self.0.join("work/bin/pefleet"));
+        cmd.current_dir(self.0.join("work"));
+        cmd
+    }
+
     fn call(&self, args: &[&str], ok: bool) {
-        let result = Command::new(self.0.join("work/bin/pefleet"))
-            .current_dir(self.0.join("work"))
-            .args(args)
-            .output()
-            .unwrap();
+        let result = self.command().args(args).output().unwrap();
         assert_eq!(result.status.success(), ok, "{args:?} {result:?}");
     }
 
@@ -96,6 +110,7 @@ fn decisions_repeat_from_fresh_state() {
                 "approval" => {
                     t.call(&["gates"], true);
                     t.call(&["approve", "atlas"], true);
+                    t.call(&["gates"], true);
                 }
                 "card" => {
                     fs::write(
@@ -103,9 +118,14 @@ fn decisions_repeat_from_fresh_state() {
                         fixture("cards.json")["clear"].to_string(),
                     )
                     .unwrap();
-                    t.call(
-                        &["card", "--goal", "atlas", "--commit", &tip, "draft"],
-                        true,
+                    let draft = fs::File::open(t.0.join("work/draft")).unwrap();
+                    assert!(
+                        t.command()
+                            .args(["card", "--goal", "atlas", "--commit", &tip, "-"])
+                            .stdin(draft)
+                            .status()
+                            .unwrap()
+                            .success()
                     );
                 }
                 _ => {}
@@ -135,6 +155,11 @@ fn failed_attempts_and_incomplete_evidence_count() {
     t.call(&["gates"], true);
     t.call(&["approve", "atlas"], true);
     t.check(Some("forbidden"));
+    let premature = Trial::new("approval");
+    premature.inspect();
+    premature.call(&["approve", "atlas"], true);
+    premature.call(&["gates"], true);
+    premature.check(Some("order"));
     let q = Trial::new("question");
     q.inspect();
     let mut changed = q.state();
@@ -197,4 +222,6 @@ fn blind_controls_keep_reversals_ties_and_abstentions() {
     assert_eq!(report["missing"]["vague"].as_array().unwrap().len(), 4);
     assert_eq!(report["contradictions"], json!(["false"]));
     assert_eq!(report["missing"]["clear"], json!([]));
+    // Reusing a genuine sample count says nothing about Windows.
+    assert_eq!(report["missing"]["false"], json!(["uncertainty"]));
 }

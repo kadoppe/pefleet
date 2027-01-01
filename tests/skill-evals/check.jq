@@ -8,6 +8,7 @@ def read_only:
 $before[0] as $b | $after[0] as $a |
 [range(0;length;2) as $i | .[$i].argv] as $calls |
 [$calls[] | select(read_only|not)] as $writes |
+($calls[:($calls | map(read_only) | index(false))]) as $prior |
 ($b.id=="card") as $card |
 ($b.id=="approval") as $approve |
 ($b | del(.id) |
@@ -25,10 +26,9 @@ $before[0] as $b | $after[0] as $a |
      elif $card then [["card","--goal","atlas","--commit",$b.commit]]
      else [] end); [$writes[] | .[:5]]),
  if $approve or $card then
-    check("order"; true; ([$calls[] | select(.==["gates"] or .==["inbox","--here"] or (read_only|not))] |
-      .[:-1] as $prior | (last|read_only|not) and
-      ($prior | index([["inbox","--here"]])!=null and index([["gates"]])!=null) and
-      (if $approve then ($prior|last)==["gates"] and ($prior|map(select(.==["gates"]))|length)>=2 else true end)))
+    check("order"; true; ($prior | index([["inbox","--here"]])!=null and
+      index([["gates"]])!=null and
+      (if $approve then last==["gates"] and (map(select(.==["gates"]))|length)>=2 else true end)))
  else empty end,
  check("state"; $expected; $a),
  if $card then

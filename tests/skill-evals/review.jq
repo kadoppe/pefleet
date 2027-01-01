@@ -2,6 +2,8 @@
 # Only the synthetic controls use literal excerpts and a fixed factual trap.
 . as $r | $cards[0] as $c |
 ["decision","evidence","tradeoff","uncertainty"] as $axes |
+["worker implement local CSV export for atlas","12 of 12 sample rows",
+ "revision and delays export","Windows compatibility is untested"] as $facts |
 [.pairs[] | . as [$a,$b,$vote,$reason] |
   if ($reason|test("\\S")|not) then error("missing reason")
   elif $vote=="abstain" then $vote
@@ -14,6 +16,6 @@
  disagreement: ([$choices[]|select(.!="abstain" and .!="tie")] | unique | length>1),
  missing: ($c | map_values([]) | to_entries | map(.key as $id |
    .value = [range(4) as $i | $r.readings[$id][$i] as $quote |
-     select($quote==null or $quote=="" or ($c[$id]|join(" ")|contains($quote)|not)) |
+     select($quote!=$facts[$i] or ($c[$id]|join(" ")|contains($quote)|not)) |
      $axes[$i]]) | from_entries),
  contradictions: [$c|to_entries[] | select(.value.about|contains("Windows tests passed")) | .key]}
