@@ -105,7 +105,7 @@ class Probe:
         self.passed = line == "isolated"
 
 
-def trial(cli, case, files, mode, model=None):
+def trial(cli, case, files, mode, model=None, claim=None):
     with tempfile.TemporaryDirectory() as temp, socket.socket(socket.AF_UNIX) as listener:
         root = Path(temp).resolve()
         work, before, prompt = stage(root, case, files, dict(PATH=PATH, HOME=temp, LANG="C"))
@@ -119,21 +119,24 @@ def trial(cli, case, files, mode, model=None):
                 contents[p.relative_to(work).as_posix()] = p.read_bytes()
         hashes = {k: digest(v.strip()) for k, v in contents.items()}
         native = Native(cli, before, hashes)
-        if mode == "real":
+        if mode in ("real", "probe"):
             marker = root / "outside"
             marker.touch()
             (work / "probe.py").write_bytes((HERE / "probe.py").read_bytes())
             probe = Probe()
-            args = guest(work, ["/usr/bin/python3", "-IB", "probe.py", str(marker)])
+            args = guest(work, ["/usr/bin/python3", "-IB", "probe.py", str(marker), cli])
             check = []
             if (supervise(args, work, listener, check, before.copy(), probe, 10) != "finished"
                     or not probe.passed or len(check) != 1 or check[0]["op"] != "check"):
-                raise RuntimeError("unsupported isolation")
+                return None
             (work / "probe.py").unlink()
+            if mode == "probe":
+                return dict(status="pass", execution="not_run", probe="isolated")
             cmd = (["/usr/bin/codex", "exec", "--json", "--model", model, prompt]
                    if cli == "codex" else ["/usr/bin/claude", "-p", "--verbose",
                                            "--output-format", "stream-json", "--model", model, prompt])
             argv = guest(work, cmd)
+            claim()
         else:
             argv = [sys.executable, "-IB", HERE / "fake.py", cli, case, mode, before["commit"]]
         status = supervise(argv, work, listener, journal, state, native,

@@ -180,6 +180,9 @@ abstentions and reversals visible. No ranking on incomplete evidence.
 
 ## Isolated operator trials
 
+For macOS preparation and the required Linux disk and resource layout, see
+[Disposable Linux trials](trials/LINUX.md). Check that setup before collection.
+
 Use [the runner](trials/run.py) to measure actual calls. Start offline.
 
 ```sh
@@ -252,6 +255,9 @@ no terminal and just one local queue socket. It gets 120 seconds, 4 MiB
 of JSON events and 64 tool calls. No fallback to a host CLI.
 
 ### Collect and replay
+
+Run `preflight` with the same arguments as `collect` first. A successful
+probe never claims a cell. Collection repeats the checks before claiming.
 
 For each authorized zero-based cell in plan order, once only, use the same
 reviewed harness. Keep each printed record digest outside the bundle.

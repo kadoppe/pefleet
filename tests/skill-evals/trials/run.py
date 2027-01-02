@@ -1,6 +1,7 @@
 """Explicit offline controls, isolated collection and paired replay."""
 import argparse
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -8,12 +9,14 @@ import re
 import secrets
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from collect import BWRAP, LIMIT, PROFILE, trial
 from fixture import CASES, SKILLS, SUITE, WRITTEN
+from isolation import blocker, dedicated, host
 from trace import digest, replay, wire
 
 ROOT = SUITE.parents[1]
@@ -30,6 +33,8 @@ def matched(a, b):
 
 
 def controls():
+    from unittest.mock import patch
+
     files = {k: (ROOT / "claude-plugin/skills" / k).read_bytes() for k in SKILLS}
     report = {"real": "not_run"}
     for cli in CLIS:
@@ -89,6 +94,42 @@ def controls():
         if not same_conditions(a, a) or same_conditions(a, dict(a, settings=2)):
             raise RuntimeError("settings")
         row["settings"] = "incomplete"
+    mount = "1 0 1:0 / /opt/pefleet-trial/root ro - squashfs /dev/vdb ro"
+    if (not dedicated(mount, ["lo"]) or dedicated(mount, ["lo", "eth0"])
+            or any(dedicated(bad, ["lo"]) for bad in (
+                "", mount.replace("root ro", "root rw"), mount.replace("vdb", "vda"),
+                mount + "\n" + mount.replace("root ro", "root/tmp ro"),
+                mount + "\n2 0 2:0 / /host rw - virtiofs home rw"))):
+        raise RuntimeError("isolation")
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        data = {"a" * 40: {name: value.decode() for name, value in files.items()}}
+        sha = write(directory / "skills.json", data)
+        if snapshot(directory, sha, "a" * 40) != files:
+            raise RuntimeError("snapshot")
+        for bad in (data, {"a" * 40: {**data["a" * 40], "../escape": "x"}}):
+            raw = wire(bad).encode()
+            (directory / "skills.json").write_bytes(raw)
+            try:
+                snapshot(directory, sha if bad == data else digest(raw), "a" * 40)
+            except ValueError:
+                continue
+            raise RuntimeError("unsafe snapshot")
+    # Exercise the actual probe boundary, replacing only the bwrap process.
+    def isolated(argv, work, listener, journal, state, probe, seconds):
+        if "probe.py" not in argv:
+            raise RuntimeError("unexpected launch")
+        journal.append(dict(op="check"))
+        probe.feed("isolated")
+        return "finished"
+
+    with patch("collect.supervise", isolated):
+        if trial("codex", "question", files, "probe")["execution"] != "not_run":
+            raise RuntimeError("probe launched agent")
+    with patch("collect.supervise", return_value="timeout"):
+        if trial("claude", "question", files, "real") is not None:
+            raise RuntimeError("failed probe claimed cell")
+    report["preflight"] = "checked"
     return report
 
 
@@ -98,10 +139,13 @@ def inspect(record):
     return replay(record)
 
 
+def sources():
+    return [*sorted(HERE.glob("*.py")), *(SUITE / n for n in
+            ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet"))]
+
+
 def harness():
-    inputs = [*sorted(HERE.glob("*.py")), *(SUITE / n for n in
-              ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet"))]
-    return digest(wire({p.name: digest(p.read_bytes()) for p in inputs}).encode())
+    return digest(wire({p.name: digest(p.read_bytes()) for p in sources()}).encode())
 
 
 def skills(commit):
@@ -133,18 +177,55 @@ def hashes(files):
     return {k: digest(v.strip()) for k, v in files.items()}
 
 
+def snapshot(root, expected, rev):
+    raw = (root / "skills.json").read_bytes()
+    if digest(raw) != expected:
+        raise ValueError("snapshot drift")
+    files = json.loads(raw)[rev]
+    if not set(SKILLS) <= files.keys() or not all(
+            re.fullmatch(r"operate/[\w-]+\.md", name) for name in files):
+        raise ValueError("snapshot paths")
+    return {name: body.encode() for name, body in files.items()}
+
+
+def prepare(directory, args):
+    # Explicit list: never copy Git metadata, extra modules or user configuration.
+    modules = {"client", "collect", "fake", "fixture", "isolation", "probe", "run", "trace"}
+    if {p.stem for p in HERE.glob("*.py")} != modules:
+        raise ValueError("review modules")
+    arms = {rev: skills(rev) for rev in (args.base, args.candidate)}
+    if hashes(arms[args.base]) == hashes(arms[args.candidate]):
+        raise ValueError("identical instructions")
+    data = {rev: {k: v.decode() for k, v in files.items()} for rev, files in arms.items()}
+    payload = {"skills.json": wire(data).encode()}
+    for path in sources() + [ROOT / "claude-plugin/skills" / name for name in SKILLS]:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("nonregular source")
+        payload[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    directory.mkdir(parents=True)
+    archive = directory / "inputs.tar"
+    with tarfile.open(archive, "x") as out:
+        for name, body in sorted(payload.items()):
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            out.addfile(info, io.BytesIO(body))
+    return dict(archive=digest(archive.read_bytes()), snapshot=digest(payload["skills.json"]),
+                harness=harness())
+
+
 def plan(args):
     if args.base == args.candidate:
         raise ValueError("two distinct commits required")
     arms = [args.base, args.candidate]
-    inputs = {rev: hashes(skills(rev)) for rev in arms}
+    inputs = {rev: hashes(snapshot(ROOT, args.snapshot, rev) if args.snapshot is not None
+                          else skills(rev)) for rev in arms}
     cells = []
     for cli in dict.fromkeys(args.cli or CLIS):
         for i, case in enumerate(dict.fromkeys(args.case or CASES)):
             for rev in (arms[::-1] if i % 2 else arms):
                 cells.append(dict(cli=cli, case=case, rev=rev))
     return dict(version=1, trial=secrets.token_hex(16), harness=harness(), inputs=inputs, base=args.base,
-                candidate=args.candidate, cells=cells)
+                candidate=args.candidate, cells=cells, snapshot=args.snapshot)
 
 
 def write(path, data):
@@ -166,9 +247,11 @@ def profile(cli, plan_id):
     root = PROFILE / "root"
     if not path.is_file() or not root.is_mount() or not os.statvfs(root).f_flag & os.ST_RDONLY:
         return None
-    for p in (PROFILE, path, root, BWRAP):
+    for p in (PROFILE.parent, PROFILE, path, root, BWRAP):
         if p.is_symlink() or p.stat().st_uid or p.stat().st_mode & 0o022:
             return None
+    if BWRAP.stat().st_mode & 0o6000 or not os.access(BWRAP, os.X_OK):
+        return None
     data = json.loads(path.read_bytes())
     if (set(data) != {"plan", "model", "version", "image", "approved"}
             or data["plan"] != plan_id or data["approved"] is not True
@@ -187,28 +270,27 @@ def claim(directory, manifest, plan_id, index):
     write(directory / f"{index}.started", dict(plan=plan_id, order=index))
 
 
-def collect(directory, manifest, plan_id, index):
+def collect(directory, manifest, plan_id, index, probe_only):
     cell = manifest["cells"][index]
     cli, case = cell["cli"], cell["case"]
-    settings = profile(cli, plan_id)
+    if cli not in CLIS or case not in CASES:
+        raise ValueError("invalid cell")
+    reason = blocker(cli)
+    settings = None if reason else profile(cli, plan_id)
     if settings is None:
-        reason = "isolation_or_authorization"
-        if sys.platform != "linux":
-            reason = "requires_linux"
-        elif not BWRAP.is_file():
-            reason = "missing_bwrap"
-        return dict(status="unsupported", reason=reason, execution="not_run")
-    files = skills(cell["rev"])
+        return dict(status="unsupported", reason=reason or "invalid_profile", execution="not_run")
+    files = (snapshot(ROOT, manifest["snapshot"], cell["rev"])
+             if manifest.get("snapshot") is not None else skills(cell["rev"]))
     if hashes(files) != manifest["inputs"][cell["rev"]]:
         raise ValueError("source drift")
     controls()
     path = directory / f"{index}.json"
-    claim(directory, manifest, plan_id, index)
-    try:
-        record = trial(cli, case, files, "real", settings["model"])
-    except RuntimeError:
-        write(directory / f"{index}.unsupported", plan_id)
+    record = trial(cli, case, files, "probe" if probe_only else "real", settings["model"],
+                   lambda: claim(directory, manifest, plan_id, index))
+    if record is None:
         return dict(status="unsupported", reason="probe", execution="not_run")
+    if probe_only:
+        return record
     record.update(settings=settings, cell=cell, plan=plan_id, order=index)
     checksum = write(path, record)
     write(directory / f"{index}.digest", checksum)
@@ -247,19 +329,26 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("controls")
-    for name in ("plan", "collect", "replay", "compare"):
+    commands.add_parser("host")
+    for name in ("prepare", "plan", "preflight", "collect", "replay", "compare"):
         p = commands.add_parser(name)
         p.add_argument("--out", type=Path, required=True)
-        if name == "plan":
+        if name in ("prepare", "plan"):
             p.add_argument("--base", required=True)
             p.add_argument("--candidate", required=True)
+            if name == "prepare":
+                continue
+            p.add_argument("--snapshot")
             p.add_argument("--case", action="append", choices=CASES)
             p.add_argument("--cli", action="append", choices=CLIS)
         else:
             p.add_argument("--digest", required=True)
-        if name in ("collect", "replay"):
+        if name in ("preflight", "collect", "replay"):
             p.add_argument("--cell", type=int, required=True)
     args = parser.parse_args()
+    if args.command == "host":
+        print(wire(host()))
+        return 1
     if args.command == "controls":
         print(wire(controls()))
         return 0
@@ -267,6 +356,9 @@ def main():
     if not directory.is_relative_to(ROOT / "target/scratch"):
         raise ValueError("outside scratch")
     path = directory / "plan.json"
+    if args.command == "prepare":
+        print(wire(prepare(directory, args)))
+        return 0
     if args.command == "plan":
         manifest = plan(args)
         directory.mkdir(parents=True)
@@ -280,12 +372,12 @@ def main():
     cells = manifest["cells"]
     if hasattr(args, "cell") and not 0 <= args.cell < len(cells):
         raise ValueError("cell")
-    if args.command == "collect":
+    if args.command in ("preflight", "collect"):
         with path.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if digest(lock.read()) != args.digest or manifest["directory"] != binding(directory):
                 raise ValueError("plan changed")
-            result = collect(directory, manifest, args.digest, args.cell)
+            result = collect(directory, manifest, args.digest, args.cell, args.command == "preflight")
     elif args.command == "replay":
         _, result = read_cell(directory, manifest, args.digest, args.cell)
     else:
