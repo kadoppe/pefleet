@@ -30,6 +30,7 @@ mod limits;
 mod mentions;
 mod orca;
 mod orchestrate;
+mod pilot;
 mod pipelines;
 mod policy;
 mod promised;

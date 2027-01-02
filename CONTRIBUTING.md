@@ -36,7 +36,7 @@ If nothing got in the way, write “none” for the obstacle. Otherwise, fix it 
 
 ## Building and testing
 
-You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
+You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The landing experiment's outside tests also use Python 3.9 or later. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
 
 Leave `TMPDIR` at its system default for these directories, or choose a short path outside checkouts. A test can find a parent repository or pick up its shipped files. Even a symlink into a checkout has this problem. If the tests warn about `TMPDIR`, unset it for the run or choose another directory. Long paths can also push text off a simulated screen.
 
@@ -121,6 +121,51 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 For a repeatable check of operator decisions and inbox cards, see
 [Evaluating the operate skill](tests/skill-evals/README.md). Model runs are optional.
+
+### Timing a local landing
+
+This experiment is for developing pefleet on a Mac. All normal checks still apply. Try
+`cargo test --locked -p pefleet --test outside pilot::` after building. It uses disposable
+repositories, a real gate and stand-ins for the worker and the checks.
+
+To time the actual checks without landing, use a clean worktree one commit ahead of local
+`main`. Rewrap one plain paragraph at the start of `docs/PATTERN.md`, keeping the words and
+spaces between them the same. Run `time python3 tests/landing.py quick`. This checks the
+diff, formatting, Clippy, the debug build and the document tests. Keep its output and the
+printed log directory. For the comparison, time the ordinary full procedure on the same
+commit in a separate idle window with the same cache conditions. Measure the time holding
+`land` separately from the wait for it and the wait for the next verified base.
+
+**An opt-in rehearsal.** Use a disposable clone first. This needs a trusted checkout with
+`main` checked out, one writer, one outstanding change and a supervised verifier. Nobody
+else may switch branches, rewrite history, run a suite or start work outside the guard.
+If you cannot ensure this, use the ordinary full procedure. The pilot has no effect on CI
+or on the mandatory release checks.
+
+1. Use absolute paths to the reviewed helper and the private programs. In the main checkout,
+   run `python3 HELPER verify SUITE` once to establish a full pass. SUITE is the existing
+   local `suite.sh DIR` program that writes results and a summary. Keep its output private.
+   Use `python3 HELPER guard` before admitting work and as the first part of setup in every
+   new worktree. Drain prior work first. Setup does not repeat on an existing worktree.
+2. Only with separate permission to defer the suite for new trial goals, use private steps
+   with the existing review and history checks and a personal gate. In the primary checkout
+   run `python3 HELPER watch pefleet/ID SUITE` in the foreground. Wait for ready with the
+   exact proposed commit, then approve that commit with `pefleet approve ID`.
+3. The private land step holds `land`, checks `trunk/merged` and the local public-history
+   safeguard, then runs a final check marked `# pefleet-changes: advances local main` that
+   calls `python3 HELPER land PUBLIC` from the goal worktree. PUBLIC names that safeguard.
+   Allow enough time for the checks within the extension timeout. Keep the normal steps,
+   prompts, `suite/ran` and `trunk/land` intact for strict work. A quick run never earns
+   `tested`. On refusal inspect the reason and return to the full procedure before landing.
+4. After the fast-forward the verifier runs SUITE on a detached copy of the approved commit.
+   Check `python3 HELPER status`. The slot is free but new work waits for a full pass.
+   After interruption check Git and any surviving processes, then run `python3 HELPER resume SUITE`
+   for pending work. If the watcher stopped before reservation, start it again.
+5. On failure the goal owner inspects the logs and the proposed inverse diff against today's
+   main. Repair separately under full review. Nothing reverts automatically. Run
+   `python3 HELPER verify SUITE` on the repaired tip. To disable, stop selecting the private
+   steps, drain pending work and require a passing guard before retiring the guard and verifier.
+   Keep `.git/landing-pilot` and the evidence under `target/scratch/` until then.
 
 ### Checking instructions
 
