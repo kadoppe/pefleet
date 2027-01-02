@@ -4,6 +4,21 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.32.0 - 2027-01-02
+
+### Added
+
+- A new private trial can send a review and its authorized decision history
+  to pehq. Existing inboxes and subscriptions keep their current behavior.
+- Rehearse moving synthetic cards to pehq in a fresh sandbox. Preview the
+  transfer, freeze local writes, confirm removal and check delivery records.
+- In new `quick-trunk` and `full-trunk` goals, a worker can send a reproducible defect in the approved change back to implementation once during landing. The goal releases its resources and needs fresh checks and approval. See “Return to implementation” in `docs/PIPELINES.md` for existing queues and custom pipelines.
+
+### Fixed
+
+- Continuous CLI monitoring can recover in the original chat after a disconnect or uncertain hint without asking again. An unread answer can trigger one additional hint after two minutes. Check the recovery stage with `pefleet monitor inspect`.
+- The add-goals filing helper now accepts gh under a Git checkout, including a Homebrew prefix. Use only trusted absolute directories on PATH.
+
 ## 0.31.0 - 2027-01-02
 
 ### Added
