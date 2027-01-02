@@ -222,3 +222,62 @@ pub fn recovery_delay(failures: u8) -> Option<i64> {
         _ => None,
     }
 }
+
+/// The original dispatch deadline survives reader and process replacement.
+/// Both clocks must agree that the minimum interval elapsed.
+#[derive(Debug, Deserialize)]
+pub struct Reminder {
+    pub attempts: u8,
+    pub elapsed: i64,
+    pub remaining_ms: u64,
+    pub unread: bool,
+    pub settled_process: bool,
+}
+
+impl Reminder {
+    pub fn due(&self) -> bool {
+        self.attempts == 1
+            && self.unread
+            && self.settled_process
+            && (120..600).contains(&self.elapsed)
+            && (1..=480_000).contains(&self.remaining_ms)
+    }
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Restore {
+    Quiet,
+    Confirm,
+    Offer,
+    Collect,
+    Stop,
+}
+
+/// Compare the sole cursor with the private run before replacing a reader.
+#[derive(Debug, Deserialize)]
+pub struct Evidence {
+    pub phase: Phase,
+    pub pending_matches: bool,
+    pub receipt_matches: bool,
+    pub recorded: bool,
+    pub confirmed: bool,
+}
+
+impl Evidence {
+    pub fn restore(&self) -> Restore {
+        use Restore::*;
+        match self.phase {
+            _ if self.receipt_matches && self.pending_matches => Stop,
+            Phase::Quiet if self.confirmed && !self.pending_matches => Quiet,
+            Phase::Reading | Phase::Uncertain if self.receipt_matches && self.recorded => Confirm,
+            Phase::Offered if self.pending_matches => Offer,
+            Phase::Reserved | Phase::Reading | Phase::Sent | Phase::Uncertain
+                if self.pending_matches =>
+            {
+                Collect
+            }
+            _ => Stop,
+        }
+    }
+}

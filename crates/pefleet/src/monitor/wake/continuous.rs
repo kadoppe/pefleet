@@ -1,6 +1,6 @@
 //! Persistent incident and restart state, independent of a listener's lifetime.
 use super::{Engine, GAP, Phase, Run, current, delivery, digest, now, previous};
-use pefleet_kernel::monitor::recovery_delay;
+use pefleet_kernel::monitor::{Evidence, Reminder, Restore, recovery_delay};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -26,6 +26,8 @@ pub(super) enum Cause {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Continuous {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints: Option<Hints>,
     pub transport: Transport,
     host: String,
     pub failures: u8,
@@ -35,6 +37,30 @@ pub(super) struct Continuous {
     healthy_since: Option<i64>,
     last_scan: Option<i64>,
     pub revisions: std::collections::BTreeSet<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Hints {
+    pub attempts: u8,
+    pub settled_process: bool,
+    pub warned: bool,
+    pub manual: bool,
+    pub disconnected: bool,
+    pub stage: Option<Stage>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Stage {
+    Reader,
+    Connect,
+    Status,
+    Ready,
+    Scan,
+    Reserve,
+    Submit,
+    Receipt,
 }
 
 fn host(transport: Transport) -> Result<String, String> {
@@ -61,6 +87,8 @@ impl Continuous {
         Ok(Self {
             transport,
             host: host(transport)?,
+            hints: matches!(transport, Transport::Hint | Transport::SharedHint)
+                .then(Hints::default),
             failures: 0,
             retry_at: None,
             suspended: None,
@@ -73,6 +101,10 @@ impl Continuous {
 
     pub fn consistent(&self, s: &Run) -> bool {
         s.client == (self.transport != Transport::Native)
+            && match &self.hints {
+                Some(h) => s.version == 3 && self.hint() && h.attempts <= 2,
+                None => s.version == 2,
+            }
             && s.limit == 0
             && s.remaining == 0
             && self.failures <= 3
@@ -85,6 +117,27 @@ impl Continuous {
 
     pub fn hint(&self) -> bool {
         matches!(self.transport, Transport::Hint | Transport::SharedHint)
+    }
+
+    pub fn due(&self, s: &Run) -> bool {
+        let Some(h) = &self.hints else { return false };
+        let Some(clock) = crate::asleep::sample() else {
+            return false;
+        };
+        Reminder {
+            attempts: h.attempts,
+            elapsed: now().saturating_sub(s.sent),
+            remaining_ms: s.deadline_ms.saturating_sub(clock.total),
+            unread: s.phase == Phase::Sent
+                && !s.records.contains_key(&s.batch)
+                && !h.warned
+                && !h.manual
+                && self.suspended.is_none()
+                && clock.total >= s.began_ms
+                && s.sent != 0,
+            settled_process: h.settled_process,
+        }
+        .due()
     }
 
     pub fn host_check(&self) -> Result<(), String> {
@@ -114,10 +167,43 @@ impl Continuous {
 }
 
 impl Run {
+    fn evidence(&self, d: &delivery::Delivery) -> Restore {
+        let receipt = d.collected.as_ref().map(|r| &r.id);
+        Evidence {
+            phase: self.phase,
+            pending_matches: d.pending.as_ref().is_some_and(|p| p.id == self.batch),
+            receipt_matches: receipt == Some(&self.batch),
+            recorded: self.records.get(&self.batch).is_some_and(|items| {
+                !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|v| matches!(v.as_str(), "handled" | "pending" | "obsolete"))
+            }),
+            confirmed: self.batch.is_empty()
+                || (self.batch == self.confirmed
+                    && self.records.contains_key(&self.batch)
+                    && receipt == Some(&self.batch)),
+        }
+        .restore()
+    }
+
+    fn repair(&mut self) {
+        self.confirmed.clone_from(&self.batch);
+        self.token.clear();
+        self.covered.clear();
+        self.progress();
+    }
+
     pub(super) fn progress(&mut self) {
         self.phase = Phase::Quiet;
         if let Some(c) = &mut self.continuous {
             self.sent = 0;
+            if let Some(h) = &mut c.hints {
+                h.attempts = 0;
+                h.warned = false;
+                h.disconnected = false;
+                h.settled_process = false;
+            }
             self.turn.clear();
             c.reconciling = false;
             if c.suspended.is_none() {
@@ -173,6 +259,9 @@ pub fn checkpoint(e: &Engine, run: u128) -> Result<(), String> {
         c.last_scan = Some(at);
         if c.healthy_since.is_some_and(|start| at - start >= 60) {
             c.failures = 0;
+            if let Some(h) = &mut c.hints {
+                h.disconnected = false;
+            }
         }
         s.save(e)?;
     }
@@ -197,9 +286,9 @@ fn alert(e: &Engine, cause: Cause) {
 /// Also used on listener exit when there may be no daemon.
 pub fn overdue(e: &Engine) -> Result<(), String> {
     let due = |s: &Run| {
-        s.continuous
-            .as_ref()
-            .is_some_and(|c| c.suspended.is_none() && c.overdue(s))
+        s.continuous.as_ref().is_some_and(|c| {
+            c.suspended.is_none() && c.overdue(s) && !c.hints.as_ref().is_some_and(|h| h.warned)
+        })
     };
     if !previous(e)?.as_ref().is_some_and(due) {
         return Ok(());
@@ -209,7 +298,20 @@ pub fn overdue(e: &Engine) -> Result<(), String> {
         return Ok(());
     };
     if due(&s) && s.valid(e)? {
-        s.continuous.as_mut().ok_or(GAP)?.suspended = Some(Cause::Overdue);
+        if s.continuous.as_ref().is_some_and(Continuous::hint) {
+            let d = delivery::load(&e.settings.home)?.1;
+            if s.evidence(&d) == Restore::Confirm {
+                s.repair();
+                return s.save(e);
+            }
+        }
+        let c = s.continuous.as_mut().ok_or(GAP)?;
+        if let Some(h) = &mut c.hints {
+            h.warned = true;
+            h.stage = Some(Stage::Receipt);
+        } else {
+            c.suspended = Some(Cause::Overdue);
+        }
         s.save(e)?;
         drop(lock);
         alert(e, Cause::Overdue);
@@ -227,6 +329,57 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
     }
     let live = super::bound(&e.settings.home)?;
     let d = delivery::load(&e.settings.home)?.1;
+    let failed = action.strip_prefix("failed-");
+    if let Some(stage) = failed.or_else(|| action.strip_prefix("auto-")) {
+        if live || super::super::listener_kind(&e.settings.home)? != "absent" {
+            return Err("Reader conflict".into());
+        }
+        super::recovery::guard(e)?;
+        let stage: Stage =
+            serde_json::from_value(serde_json::Value::String(stage.into())).map_err(|_| GAP)?;
+        let c = s.continuous.as_ref().ok_or(GAP)?;
+        c.host_check()?;
+        if !c.hint()
+            || c.reconciling
+            || c.hints.as_ref().is_some_and(|h| h.manual)
+            || matches!(c.suspended, Some(Cause::Failures))
+        {
+            return Err(GAP.into());
+        }
+        match s.evidence(&d) {
+            Restore::Stop => return Err("Receipt evidence conflicts".into()),
+            Restore::Confirm => s.repair(),
+            Restore::Collect => {
+                s.phase = Phase::Sent;
+                s.token.clear();
+            }
+            Restore::Offer | Restore::Quiet => {}
+        }
+        let c = s.continuous.as_mut().ok_or(GAP)?;
+        s.version = 3;
+        let h = c.hints.get_or_insert_with(Hints::default);
+        h.stage = Some(stage);
+        h.warned |= c.suspended.is_some() && s.sent != 0;
+        c.suspended = None;
+        let warn = failed.is_some() && !h.disconnected;
+        h.disconnected |= failed.is_some();
+        if c.retry_at.is_none() || (failed.is_some() && c.retry_at.is_some_and(|at| now() >= at)) {
+            c.failures = c.failures.saturating_add(1).min(3);
+            c.retry_at = recovery_delay(c.failures).map(|delay| now().saturating_add(delay));
+            if c.retry_at.is_none() {
+                c.suspended = Some(Cause::Failures);
+            }
+        }
+        let exhausted = c.suspended.is_some();
+        s.save(e)?;
+        drop(lock);
+        if exhausted {
+            alert(e, Cause::Failures);
+        } else if warn {
+            alert(e, Cause::Unavailable);
+        }
+        return Ok(());
+    }
     let elapsed = s.continuous.as_ref().ok_or(GAP)?.overdue(&s);
     let c = s.continuous.as_mut().ok_or(GAP)?;
     let mut cause = None;
@@ -246,6 +399,13 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
         }
         "suspend" if c.suspended.is_some() => return Ok(()),
         "suspend" => {
+            if c.hint() {
+                s.version = 3;
+                c.hints.get_or_insert_with(Hints::default);
+            }
+            if let Some(h) = &mut c.hints {
+                h.manual = true;
+            }
             cause = Some(if elapsed {
                 Cause::Overdue
             } else if matches!(
@@ -284,6 +444,9 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
             if !live && c.suspended.is_some() && s.phase == Phase::Quiet && d.pending.is_none() =>
         {
             c.suspended = None;
+            if let Some(h) = &mut c.hints {
+                h.manual = false;
+            }
             c.failures = 0;
             c.retry_at = Some(now());
         }

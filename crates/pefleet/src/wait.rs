@@ -415,6 +415,33 @@ fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
     ))
 }
 
+/// A reminder needs positive evidence that every offered answer is still
+/// waiting at the same revision. Other events remain available on return.
+pub fn unread(engine: &Engine) -> Result<Option<String>, String> {
+    let Some(p) = delivery::load(&engine.settings.home)?.1.pending else {
+        return Ok(None);
+    };
+    let cards = Cards::of(engine.settings.given.as_ref())?;
+    let place = Place::of(&engine.settings)?;
+    let open = cards.all();
+    let unchanged = p.events.iter().all(|event| {
+        open.iter().any(|card| {
+            let Some(answer) = card.waiting_answer() else {
+                return false;
+            };
+            place.has(card)
+                && answered(engine, card).is_some_and(|a| a.json() == *event)
+                && p.next.answers.contains_key(&format!(
+                    "{} revision {} {}",
+                    cards::answer_key(card, answer),
+                    card.asked_at,
+                    card.answers.len()
+                ))
+        })
+    });
+    Ok(unchanged.then_some(p.id))
+}
+
 pub fn collect(engine: &Engine, run: &str, notice: &str) -> Result<Value, String> {
     let p = delivery::load(&engine.settings.home)?
         .1

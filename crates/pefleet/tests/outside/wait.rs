@@ -2075,3 +2075,56 @@ fn decision_results_page_through_a_log_replacement() {
         assert!(poll(s)["batch"].is_null());
     });
 }
+
+#[test]
+fn continuous_hint_repairs_interrupted_finish_only_for_the_original_host() {
+    crate::scene::play_with_fake_clock(|s| {
+        let (finite, epoch) = bound_watch(s, 1);
+        let command = finite.replace("--max-attempts 1 --minutes 5", "--continuous --shared-hint");
+        let host = "a".repeat(64);
+        s.set("PEFLEET_WAKE_HOST", &host);
+        let (listener, path) = s.in_background_to(&command, "reader");
+        s.wait_until("reader ready", || read(&path).starts_with("pefleet ready"));
+        write(
+            &s.home().join("pefleet.log"),
+            "2026-12-13 10:00:00 PARK first: why\n",
+        );
+        let ids = bound_line(s, &path, 1);
+        let run = ids.split_whitespace().next().unwrap();
+        let recover = format!("monitor recover {run} 1 auto-reader");
+        s.refused(&recover);
+        let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        let record = s.home().join("monitor-wake.json");
+        let mut reading: Value = serde_json::from_str(&read(&record)).unwrap();
+        s.run(&format!(
+            "monitor finish {ids} {} pending",
+            offer["token"].as_str().unwrap()
+        ));
+        drop(listener);
+        // Recreate the crash window after ack_locked but before the final save.
+        let done: Value = serde_json::from_str(&read(&record)).unwrap();
+        reading["records"] = done["records"].clone();
+        write(&record, &reading.to_string());
+        s.set("PEFLEET_WAKE_HOST", &"b".repeat(64));
+        s.refused(&recover);
+        assert_eq!(read(&record), reading.to_string());
+        s.set("PEFLEET_WAKE_HOST", &host);
+        s.run(&recover);
+        let repaired: Value = serde_json::from_str(&s.run("monitor inspect")).unwrap();
+        assert_eq!(repaired["confirmed"], offer["batch"]);
+        assert_eq!(repaired["phase"], "quiet");
+        assert_eq!(repaired["records"], done["records"]);
+        assert_eq!(repaired["failures"], 1);
+        s.run(&recover);
+        s.ahead(5);
+        let resume = format!("monitor watch --continue {run} 1 --if-on {epoch}");
+        let (reader, path) = s.in_background_to(&resume, "replacement");
+        s.wait_until("continued", || read(&path).starts_with("pefleet ready"));
+        s.refused(&recover);
+        s.refused("monitor watch");
+        s.run("monitor off");
+        drop(reader);
+        s.run("monitor on");
+        s.refused(&format!("monitor recover {run} 2 auto-reader"));
+    });
+}

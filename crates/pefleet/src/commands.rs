@@ -2148,7 +2148,19 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
                 ["finish", run, notice, token, items @ ..] => {
                     say(wake::finish(engine, run, notice, token, items)?)
                 }
-                ["dispatch", run, notice, action] | ["dispatch", run, notice, action, _] => {
+                ["dispatch", run, notice, "verify"] => {
+                    let batch = wait::unread(engine)?;
+                    wake::dispatch(
+                        engine,
+                        run,
+                        notice,
+                        "verify",
+                        batch.as_deref().unwrap_or_default(),
+                    )?;
+                }
+                ["dispatch", run, notice, action] | ["dispatch", run, notice, action, _]
+                    if *action != "verify" =>
+                {
                     wake::dispatch(
                         engine,
                         run,

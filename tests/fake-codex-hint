@@ -18,7 +18,7 @@ if sys.argv[1] == "queue":
         sys.exit()
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as delivery:
         delivery.sendto(json.dumps(sys.argv[1:]).encode(), Path("recipient").read_text())
-    sys.exit()
+    sys.exit(int(Path("ambiguous").exists()))
 
 program, state, mode = sys.argv[1:]
 owner = os.environ["CODEX_THREAD_ID"]
@@ -168,7 +168,15 @@ def serve(server):
                     emit("expired")
                 if mode.startswith("keep") or mode == "shared":
                     Path("reads").write_text(str(reads))
+                    if Path("interrupt").exists():
+                        Path("interrupt").unlink()
+                        threading.Thread(target=serve, args=(server,), daemon=True).start()
+                        emit("interrupted")
+                        return
                     if Path("disconnect").exists():
+                        if not Path("lost").exists():
+                            Path("lost").touch()
+                            threading.Thread(target=serve, args=(server,), daemon=True).start()
                         return
                 if reads == 1 and mode == "cycle":
                     for switch in ("off", "on"):

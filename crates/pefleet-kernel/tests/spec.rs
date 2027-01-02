@@ -179,6 +179,7 @@ fn rule_data() {
             "views.json",
             "monitor.json",
             "wake.json",
+            "reminder.json",
             "problems.json",
             "insights.json",
             "issues.json",
@@ -1525,5 +1526,15 @@ fn bound_wake_data() {
     assert!(!cases.is_empty());
     for (wake, expected) in cases {
         assert_eq!(wake.decide(), expected, "{wake:?}");
+    }
+}
+
+#[test]
+fn reminder_data() {
+    use pefleet_kernel::monitor::Reminder;
+    let text = std::fs::read_to_string(format!("{SPEC}/reminder.json")).unwrap();
+    let cases: Vec<(Reminder, bool)> = serde_json::from_str(&text).unwrap();
+    for (case, expected) in cases {
+        assert_eq!(case.due(), expected, "{case:?}");
     }
 }

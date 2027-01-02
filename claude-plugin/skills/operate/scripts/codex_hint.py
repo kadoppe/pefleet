@@ -1,4 +1,4 @@
-"""Advisory hints for a local Codex CLI. Never collect, confirm or retry a batch."""
+"""Advisory hints for a local Codex CLI. Only the original operator can confirm a batch."""
 import argparse
 import asyncio
 import base64
@@ -50,6 +50,7 @@ class Local:
         self.reply = None
         self.checking_offer = False
         self.activity = 0
+        self.stopping = False
 
     async def connect(self):
         self.reader, self.writer = await asyncio.open_unix_connection(str(self.socket[0]))
@@ -132,6 +133,7 @@ class Local:
                 and identity(self.codex) == self.binary, "Local connection changed")
 
     def detach(self):
+        self.stopping = True
         self.attached = None
         if hasattr(self, "writer"):
             self.writer.close()
@@ -450,15 +452,18 @@ class Advisory(Watch):
     async def start(self, args):
         self.shared_hint = (args.allow_shared_paid_notices is not None
                             or args.resume_shared is not None)
+        self.stage = "capability"
         usage = await capability(self.program, "help")
         require(all(word in usage for word in (
             "monitor watch --bound STATE --if-on EPOCH --continuous",
             "--shared-hint" if self.shared_hint else "--hint",
-            "monitor recover RUN GENERATION", "monitor finish RUN NOTICE",
+            "monitor recover RUN GENERATION", "auto-STAGE", "monitor finish RUN NOTICE",
             "monitor status --json STATE")), "Update pefleet and the operate skill together")
         queue = await capability(self.host.codex, "queue", "--help")
         require("--thread" in queue and "--message" in queue, "No local CLI queue support")
+        self.stage = "connect"
         await asyncio.wait_for(self.host.connect(), 5)
+        self.stage = "status"
         self.advisory = True
         if args.resume_continuous or args.resume_shared:
             run, generation, epoch = args.resume_continuous or args.resume_shared
@@ -466,9 +471,35 @@ class Advisory(Watch):
         else:
             await self.arm_continuous(epoch=args.allow_shared_paid_notices
                                       or args.allow_continuous_paid_notices)
-        print("Continuous hints ready. Wake unverified.", flush=True)
-        await self.task
-        require(not self.error, self.error or "Continuous hints stopped")
+        while True:
+            print("Continuous hints ready. Wake unverified.", flush=True)
+            await self.task
+            require(self.error and not self.host.stopping, "Continuous hints stopped")
+            print(f"{self.stage}: {self.error}", file=sys.stderr, flush=True)
+            try:
+                await self.restart()
+            except Exception:
+                await self.stop()
+                await self.report_loss("failed-" + self.stage)
+                raise
+
+    async def restart(self):
+        # The listener has been reaped. Reporting loss grants no input authority.
+        host = self.host
+        require(await self.report_loss("auto-" + self.stage), "Recovery blocked. Check monitor inspect")
+        if not host.attached or host.pump.done():
+            host.writer.close()
+            host.pump.cancel()
+            await asyncio.gather(host.pump, return_exceptions=True)
+            require(not host.stopping and socket_identity(host.path) == host.socket
+                    and identity(host.codex) == host.binary, "Host identity changed")
+            host.attached = self.attachment = object()
+            self.stage = "connect"
+            await asyncio.wait_for(host.connect(), 5)
+        self.phase = "listening"
+        self.batch = self.error = None
+        await self.replace_reader()
+        self.task = asyncio.create_task(self.listen())
 
     async def settled(self, state=None):
         if state is None:
@@ -502,7 +533,8 @@ class Advisory(Watch):
             # Only the queue knows when the reservation began, including
             # time spent writing the durable marker. Older exclusive helpers
             # can run against versions without this field.
-            require(state.get("overdue", self.shared_hint) is False, "Receipt overdue")
+            if state["overdue"]:
+                return False
             if idle and self.host.activity == sequence:
                 return True
             require(self.shared_hint, "Input changed during reservation")
@@ -510,60 +542,63 @@ class Advisory(Watch):
             sequence = self.host.activity
 
     async def hint(self):
-        while not await self.settled():
-            sequence = self.host.activity
-            await self.loaded()
-            if await self.status() != "idle" or sequence != self.host.activity:
-                await asyncio.sleep(1)
-                continue
+        while True:
+            self.stage = "receipt"
             state = await self.inspect()
             if await self.settled(state):
                 return
-            if state["phase"] == "reading":
-                break
-            require(state["phase"] == "offered", "Unexpected dispatch state")
+            retry = state["hint_due"]
+            self.stage = "status"
+            sequence = self.host.activity
+            await self.loaded()
+            idle = await self.status() == "idle"
+            if (not idle or sequence != self.host.activity
+                    or (not retry and state["phase"] != "offered")):
+                await asyncio.sleep(1)
+                continue
+            self.stage = "reserve"
             try:
                 await self.pending()
                 if sequence != self.host.activity:
                     continue
-                await self.command("dispatch", self.run, self.notice, "reserve")
+                await self.command("dispatch", self.run, self.notice, "retry" if retry else "reserve")
             except Unavailable:
-                # A foreground turn can collect between any two reads.
                 state = await self.inspect()
                 if await self.settled(state):
                     return
-                if state["phase"] == "reading":
-                    break
+                if state["phase"] == "reading" or retry and not state["hint_due"]:
+                    continue
                 raise
-            reserve(self.state, self.batch, self.identities[1])
+            reserve(self.state, self.batch + ("-2" if retry else ""), self.identities[1])
             if not await self.ready_to_send(sequence):
-                break
+                continue
+            if retry:
+                try:
+                    await self.command("dispatch", self.run, self.notice, "verify")
+                except Unavailable:
+                    # A changed or already taken answer consumes the reminder.
+                    continue
+                if sequence != self.host.activity:
+                    continue
+            self.stage = "submit"
             guard = asyncio.create_task(self.guard())
             try:
-                submitted = await submit(self, self.host, guard)
-            except Exception:
-                if await self.settled():
-                    return
-                raise Unavailable("Submission unknown. Reconcile before resuming")
+                result = "submitted" if await submit(self, self.host, guard) else None
+            except Unavailable:
+                # submit has reaped its process. Only Rust can allow another ordinal.
+                result = "unknown"
             finally:
                 guard.cancel()
                 await asyncio.gather(guard, return_exceptions=True)
-            if not submitted or await self.settled():
+            if not result or await self.settled():
                 return
             try:
-                await self.command("dispatch", self.run, self.notice, "submitted")
+                await self.command("dispatch", self.run, self.notice, result)
             except Unavailable:
                 state = await self.inspect()
                 if await self.settled(state):
                     return
                 require(state["phase"] == "reading", "Submission unknown")
-            break
-        until = time.monotonic() + RECEIPT_LIMIT
-        while not await self.settled():
-            require(time.monotonic() < until, "Receipt overdue")
-            await asyncio.sleep(1)
-            await self.loaded()
-            await self.status()
 
 
 def decimal(value):
@@ -618,7 +653,14 @@ async def main():
         asyncio.get_running_loop().add_signal_handler(sig, host.detach)
     try:
         if ongoing:
-            await watch.start(args)
+            try:
+                await watch.start(args)
+            except asyncio.TimeoutError:
+                raise Unavailable(f"{watch.stage} timeout")
+            except Unavailable:
+                raise
+            except Exception:
+                raise Unavailable(f"{watch.stage} failed")
         elif args.allow_paid_notice:
             await one_offer(watch, host)
             print("Hint attempted. Delivery unverified. Check the original chat and monitor status.")

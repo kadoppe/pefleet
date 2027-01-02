@@ -93,7 +93,7 @@ fn previous(engine: &Engine) -> Result<Option<Run>, String> {
         .join(FILE)
         .symlink_metadata()
         .map_err(|e| e.to_string())?;
-    let state: Run = serde_json::from_value(value).map_err(|_| GAP)?;
+    let state: Run = serde_json::from_value(value).map_err(|_| "Invalid wake record format")?;
     if !meta.is_file()
         || meta.mode() & 0o077 != 0
         || meta.uid() != home.metadata().map_err(|e| e.to_string())?.uid()
@@ -103,17 +103,17 @@ fn previous(engine: &Engine) -> Result<Option<Run>, String> {
                     || state.remaining > state.limit
                     || !(1..=100).contains(&state.limit)
             }
-            Some(c) => state.version != 2 || !c.consistent(&state),
+            Some(c) => !c.consistent(&state),
         }
     {
-        return Err(GAP.into());
+        return Err("Unsafe or inconsistent wake record".into());
     }
     Ok(Some(state))
 }
 fn current(engine: &Engine) -> Result<Run, String> {
     let state = previous(engine)?.ok_or(GAP)?;
     if state.owner != owner(engine)? {
-        return Err(GAP.into());
+        return Err("Wake owner or local identity changed".into());
     }
     Ok(state)
 }
@@ -155,7 +155,7 @@ impl Run {
             || self
                 .continuous
                 .as_ref()
-                .is_some_and(|c| c.suspended.is_some() || c.overdue(self))
+                .is_some_and(|c| c.suspended.is_some() || !c.hint() && c.overdue(self))
         {
             return Err(GAP.into());
         }
@@ -199,7 +199,10 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), Stri
                     s.phase,
                     Phase::Reserved | Phase::Accepted | Phase::Uncertain
                 )
-                || s.continuous.is_some() && !matches!(s.phase, Phase::Offered | Phase::Quiet)
+                || s.continuous.as_ref().is_some_and(|c| {
+                    !matches!(s.phase, Phase::Offered | Phase::Quiet)
+                        && !(c.hint() && s.phase == Phase::Sent)
+                })
                 || s.client && s.phase == Phase::Reading
             {
                 return Err(GAP.into());
@@ -207,6 +210,9 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), Stri
             s.generation = s.generation.checked_add(1).ok_or(GAP)?;
             if let Some(c) = &mut s.continuous {
                 c.restart()?;
+                if c.hint() && s.phase == Phase::Sent {
+                    s.notice.clear();
+                }
             }
             s.token.clear();
             if s.phase == Phase::Offered {
@@ -260,7 +266,13 @@ pub fn begin(e: &Engine, args: &[&str]) -> Result<(u128, File, bool, bool), Stri
             }
             let began_ms = crate::asleep::sample().ok_or(GAP)?.total;
             Run {
-                version: if continuous.is_some() { 2 } else { 1 },
+                version: if continuous.as_ref().is_some_and(Continuous::hint) {
+                    3
+                } else if continuous.is_some() {
+                    2
+                } else {
+                    1
+                },
                 continuous,
                 run: id()?,
                 owner: who,
@@ -331,6 +343,15 @@ pub fn offer(
     if s.batch != batch && s.phase != Phase::Quiet {
         return Err(GAP.into());
     }
+    if s.phase == Phase::Sent
+        && s.notice.is_empty()
+        && s.continuous.as_ref().is_some_and(Continuous::hint)
+    {
+        // Repeat only the private pipe notification. Keep the dispatch budget.
+        s.notice = id()?;
+        s.save(e)?;
+        return Ok(Some(format!("pefleet wake {} {}\n", s.run, s.notice)));
+    }
     let new_work = s.batch != batch || keys.iter().any(|key| !s.covered.contains(key));
     let decision = Wake {
         valid: true,
@@ -380,14 +401,22 @@ pub fn inspect(e: &Engine) -> Result<Value, String> {
     let s = current(e)?;
     let live = s.live(e);
     let valid = s.valid(e).unwrap_or(false);
-    let pending = delivery::load(&e.settings.home)?
-        .1
+    let delivery = delivery::load(&e.settings.home)?.1;
+    let matches = delivery.pending.as_ref().is_some_and(|p| p.id == s.batch)
+        && delivery.collected.as_ref().is_none_or(|r| r.id != s.batch);
+    let pending = delivery
         .pending
         .map(|p| json!({"id":p.id,"count":p.events.len()}));
     let c = s.continuous.as_ref();
+    let hints = c.and_then(|c| c.hints.as_ref());
     Ok(
         json!({"run":s.run,"generation":s.generation,"live":live,"valid":valid,"phase":s.phase,
         "pending":pending,"records":s.records,
+        "attempts":hints.map(|h|h.attempts),"stage":hints.and_then(|h|h.stage),
+        "hint_due":matches && valid && live && c.is_some_and(|c|c.due(&s)),
+        "hint_held":hints.is_some_and(|h|h.warned || h.manual || h.attempts >= 2),
+        "collectible":valid && live && c.is_some_and(|c| c.hint() && c.suspended.is_none())
+            && matches && !s.notice.is_empty() && s.phase != Phase::Uncertain,
         "mode":if c.is_some() {"continuous"} else {"finite"},
         "transport":c.map(|c| c.transport),"overdue":c.is_some_and(|c| c.overdue(&s)),
         "failures":c.map(|c| c.failures),"retry_at":c.and_then(|c| c.retry_at),
@@ -436,7 +465,12 @@ pub fn dispatch(
             s.progress();
             return s.save(e);
         }
-        if c.hint() && !matches!(action, "reserve" | "submitted" | "uncertain") {
+        if c.hint()
+            && !matches!(
+                action,
+                "reserve" | "submitted" | "uncertain" | "retry" | "unknown" | "verify"
+            )
+        {
             return Err(GAP.into());
         }
     }
@@ -451,8 +485,41 @@ pub fn dispatch(
                 s.remaining -= 1;
             }
             s.sent = now();
+            if let Some(h) = s.continuous.as_mut().and_then(|c| c.hints.as_mut()) {
+                h.attempts = 1;
+                h.settled_process = false;
+            }
         }
-        (Phase::Reserved, "submitted") if s.continuous.as_ref().is_some_and(Continuous::hint) => {
+        (Phase::Sent, "retry") if s.continuous.as_ref().is_some_and(|c| c.due(&s)) => {
+            let h = s
+                .continuous
+                .as_mut()
+                .and_then(|c| c.hints.as_mut())
+                .ok_or(GAP)?;
+            h.attempts = 2;
+            h.settled_process = false;
+            s.phase = Phase::Reserved;
+        }
+        (Phase::Reserved, "verify")
+            if s.batch == turn
+                && s.continuous.as_ref().is_some_and(|c| {
+                    c.hints
+                        .as_ref()
+                        .is_some_and(|h| h.attempts == 2 && !h.warned)
+                        && !c.overdue(&s)
+                }) =>
+        {
+            return Ok(());
+        }
+        (Phase::Reserved, "submitted" | "unknown")
+            if s.continuous.as_ref().is_some_and(Continuous::hint) =>
+        {
+            if let Some(h) = s.continuous.as_mut().and_then(|c| c.hints.as_mut()) {
+                h.settled_process = true;
+                if action == "unknown" {
+                    h.stage = Some(continuous::Stage::Submit);
+                }
+            }
             s.phase = Phase::Sent
         }
         (Phase::Reserved, "accepted") if !turn.is_empty() => {
@@ -484,6 +551,9 @@ pub fn collect(e: &Engine, run: &str, notice: &str, batch: &str) -> Result<Value
                 && matches!(s.phase, Phase::Offered | Phase::Reserved))
     {
         return Err(GAP.into());
+    }
+    if let Some(h) = s.continuous.as_mut().and_then(|c| c.hints.as_mut()) {
+        h.settled_process = false;
     }
     s.token = id()?;
     if s.sent == 0 {

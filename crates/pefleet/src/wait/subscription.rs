@@ -112,6 +112,9 @@ pub(super) fn send(
     if let Mode::Bound(run) | Mode::Continuous(run) = mode {
         loop {
             connected(engine)?;
+            if matches!(mode, Mode::Continuous(_)) {
+                monitor::wake::overdue(engine)?;
+            }
             // Only a finite native watch can emit again for preview changes.
             // Continuous recipients see later work when they collect.
             let keys = if matches!(mode, Mode::Continuous(_)) {

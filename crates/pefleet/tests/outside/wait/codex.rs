@@ -556,6 +556,7 @@ fn sample(s: &Scene) -> Value {
     .unwrap()
 }
 
+#[track_caller]
 fn inspect(s: &Scene) -> Value {
     serde_json::from_str(&s.run("monitor inspect")).unwrap()
 }
@@ -686,16 +687,17 @@ fn shared_cli_rechecks_the_original_deadline_before_submitting() {
         crate::inbox::answer_in_the_file(s);
         host.hear("expired");
         assert!(inspect(s)["overdue"].as_bool().unwrap());
-        assert!(!host.0.wait().unwrap().success());
-        assert!(host.1.try_recv().is_err());
-        assert!(inspect(s)["suspended"].is_string());
+        s.wait_until("warning", || inspect(s)["hint_held"] == true);
+        assert_eq!(inspect(s)["collectible"], true);
         assert!(sample(s)["pending"].is_object());
         s.run("monitor off");
+        assert!(!host.0.wait().unwrap().success());
+        assert!(host.1.try_recv().is_err());
     });
 }
 
 #[test]
-fn shared_cli_dropped_hint_cannot_confirm_or_resend_after_disconnect() {
+fn shared_cli_dropped_hint_remains_collectible_after_concurrent_restart() {
     play_on_one_terminal(|s| {
         let mut host = shared_cli(s);
         write(&s.dir().join("drop"), "");
@@ -706,11 +708,17 @@ fn shared_cli_dropped_hint_cannot_confirm_or_resend_after_disconnect() {
         write(&s.dir().join("disconnect"), "");
         host.hear("disconnected");
         let lost = inspect(s);
-        assert!(lost["suspended"].is_string());
+        assert_eq!(lost["live"], false);
         assert_ne!(lost["confirmed"], pending["id"]);
         assert_eq!(sample(s)["pending"], pending);
         let run = lost["run"].as_str().unwrap();
-        s.run(&format!("monitor recover {run} 1 reconcile"));
+        fs::remove_file(s.dir().join("disconnect")).unwrap();
+        write(&s.dir().join("restart"), "");
+        host.hear("exited");
+        s.wait_until("one collecting reader", || {
+            assert!(host.0.try_wait().unwrap().is_none(), "both helpers exited");
+            inspect(s)["collectible"] == true
+        });
         let ids = format!("{run} {}", inspect(s)["notice"].as_str().unwrap());
         let replay: Value =
             serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
@@ -722,11 +730,7 @@ fn shared_cli_dropped_hint_cannot_confirm_or_resend_after_disconnect() {
         ));
         assert_eq!(sample(s)["collected"]["id"], pending["id"]);
         fs::remove_file(s.dir().join("drop")).unwrap();
-        fs::remove_file(s.dir().join("disconnect")).unwrap();
-        s.run(&format!("monitor recover {run} 1 resume"));
         correct(s, "During the gap");
-        write(&s.dir().join("restart"), "");
-        host.hear("exited");
         assert_eq!(host.hear("hint"), OWNER);
         assert_eq!(host.hear("answer"), "During the gap");
         assert_ne!(host.hear("receipt"), pending["id"]);
@@ -770,22 +774,14 @@ fn continuous_cli_defers_input_and_reconciles_exit_one_without_resending() {
         ));
         write(&s.dir().join("ambiguous"), "");
         correct(s, "Fresh answer");
-        let result = child.wait_with_output().unwrap();
-        assert!(!result.status.success());
-        assert_eq!(
-            read(&calls).lines().count(),
-            10,
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        s.wait_until("ambiguous attempt", || inspect(s)["stage"] == "submit");
         let lost = inspect(s);
-        assert_eq!(lost["phase"], "uncertain");
-        assert!(lost["suspended"].is_string());
+        assert_eq!(lost["phase"], "sent");
+        assert_eq!(lost["collectible"], true);
         assert!(!sample(s)["pending"].is_null());
         assert!(!hint(s, "keep-continuous").wait().unwrap().success());
         assert_eq!(read(&calls).lines().count(), 10);
         let run = lost["run"].as_str().unwrap();
-        s.run(&format!("monitor recover {run} 1 reconcile"));
         let ids = format!("{run} {}", inspect(s)["notice"].as_str().unwrap());
         let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
         s.run(&format!(
@@ -794,6 +790,7 @@ fn continuous_cli_defers_input_and_reconciles_exit_one_without_resending() {
         ));
         assert_eq!(sample(s)["collected"]["id"], offer["batch"]);
         s.run("monitor off");
+        child.wait().unwrap();
     });
 }
 
@@ -1481,5 +1478,61 @@ fn shared_chat_an_unknown_reader_blocks_the_response() {
         s.run("card --take --goal search");
         s.set("CODEX_THREAD_ID", OWNER);
         s.refused(command);
+    });
+}
+
+#[test]
+fn shared_cli_recovers_after_confirmed_quiet_disconnect() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        write(&s.dir().join("ambiguous"), "");
+        crate::inbox::answer_in_the_file(s);
+        host.hear("hint");
+        host.hear("answer");
+        let receipt = host.hear("receipt");
+        write(&s.dir().join("interrupt"), "");
+        host.hear("interrupted");
+        assert_eq!(sample(s)["collected"]["id"], receipt);
+        correct(s, "During recovery");
+        host.hear("hint");
+        assert_eq!(host.hear("answer"), "During recovery");
+        assert_ne!(host.hear("receipt"), receipt);
+        assert_eq!(inspect(s)["generation"], 2);
+        s.run("monitor off");
+        host.0.wait().unwrap();
+    });
+}
+
+#[test]
+fn shared_cli_retries_only_one_unread_hint() {
+    play_on_one_terminal(|s| {
+        let mut host = shared_cli(s);
+        write(&s.dir().join("ambiguous"), "");
+        write(&s.dir().join("drop"), "");
+        crate::inbox::answer_in_the_file(s);
+        host.hear("hint");
+        s.wait_until("ambiguous send accounted", || inspect(s)["phase"] == "sent");
+        assert_eq!(inspect(s)["hint_due"], false);
+        let path = s.home().join("monitor-wake.json");
+        let mut saved: Value = serde_json::from_str(&read(&path)).unwrap();
+        saved["sent"] = json!(now() - 121);
+        saved["deadline_ms"] = json!(saved["deadline_ms"].as_u64().unwrap() - 121000);
+        let replacement = path.with_extension("new");
+        fs::copy(&path, &replacement).unwrap();
+        write(&replacement, &saved.to_string());
+        fs::rename(replacement, &path).unwrap();
+        host.hear("hint");
+        s.wait_until("last attempt", || inspect(s)["phase"] == "sent");
+        let state = inspect(s);
+        assert_eq!(state["attempts"], 2);
+        assert_eq!(state["hint_due"], false);
+        assert!(state["pending"].is_object());
+        s.run(&format!(
+            "monitor revoke {}",
+            state["run"].as_str().unwrap()
+        ));
+        host.0.wait().unwrap();
+        assert!(host.1.try_recv().is_err());
+        assert!(sample(s)["pending"].is_object());
     });
 }
