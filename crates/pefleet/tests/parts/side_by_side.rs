@@ -61,6 +61,33 @@ fn scene() -> Temp {
 }
 
 #[test]
+fn selecting_git_keeps_the_callers_python() {
+    if !std::path::Path::new("/usr/bin/git").is_file() {
+        return;
+    }
+    let dir = scene();
+    let top = dir.display();
+    std::fs::create_dir(dir.join("tools")).unwrap();
+    script(
+        &dir.join("bin/xcrun"),
+        &format!("#!/bin/sh\necho '{top}/tools/git'"),
+    );
+    script(&dir.join("tools/git"), "#!/bin/sh\necho selected");
+    script(&dir.join("tools/python3"), "#!/bin/sh\necho shadowed");
+    script(&dir.join("bin/python3"), "#!/bin/sh\necho original");
+    let mut cmd = command(&dir, &[("one", "git && python3")], "", "exit 0");
+    cmd.env(
+        "PATH",
+        format!("{top}/bin:/usr/bin:{}", common::path().to_string_lossy()),
+    );
+    let (good, printed) = ended(cmd);
+    assert!(
+        good && printed.contains("selected\noriginal\n"),
+        "{printed}"
+    );
+}
+
+#[test]
 fn each_test_program_runs_at_the_top_of_its_crate() {
     let dir = scene();
     let (good, printed) = run(&dir, &[("one", "pwd"), ("two", "echo two says this")], "");

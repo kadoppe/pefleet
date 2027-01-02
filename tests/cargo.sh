@@ -36,7 +36,9 @@ tr '\n' '\0' < "$out/programs" > "$out/arguments"
 
 # On macOS, /usr/bin/git only looks up the real one and starts it. Use the real one directly
 if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
-  PATH="$(dirname "$real"):$PATH"
+  # Keep Xcode's other tools (in particular python3) off the front of PATH.
+  mkdir "$out/git-bin" && ln -s "$real" "$out/git-bin/git" || exit 1
+  PATH="$out/git-bin:$PATH"
 fi
 
 # The scripts have to work with the bash of macOS, and tests start them with the one that is first in PATH. CI does the same

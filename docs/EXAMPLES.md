@@ -107,6 +107,7 @@ cat > .pefleet/pipelines/design-first.json <<'END'
     "done_when": { "artifacts": ["{{state}}/suite.md"] }, "checks": ["suite/ran"] },
   { "name": "await-review", "type": "gate", "note": "review the design and the changes. Approving puts them on {{target}}. The design: {{state}}/design.md" },
   { "name": "land", "prompt_file": "land.md", "timeout_min": 180, "resources": ["suite", "land"], "past_limit": true,
+    "repair_to": { "step": "impl", "evidence": "tested" },
     "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
 ]
 END

@@ -340,7 +340,12 @@ fn a_goal_without_a_branch_to_land_on_asks_a_person() {
         s.extension("review/ran", "exit 0");
         let quick = read(&root().join("pipelines/quick-trunk.json"));
         let quick: Value = serde_json::from_str(&quick).unwrap();
-        let first_and_last = json!([quick[0], quick[3]]);
+        let mut first_and_last = json!([quick[0], quick[3]]);
+        // The shortened pipeline has no review gate to return through.
+        first_and_last[1]
+            .as_object_mut()
+            .unwrap()
+            .remove("repair_to");
         assert_eq!(first_and_last[1]["name"], "land");
         s.add("a", &first_and_last, "--cwd repo");
         s.behave("a", "commit:a.txt");
