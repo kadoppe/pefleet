@@ -2,6 +2,7 @@
 # Advisory only. Install before materializing any skill content.
 set -euo pipefail
 trap 'echo "Skill Validator unavailable or scan incomplete." >&2; exit 2' ERR
+export GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
 revision=$(git rev-parse HEAD)
 echo "Checking bundled skills at $revision"
 mkdir -p target/scratch
@@ -9,7 +10,6 @@ work=$(mktemp -d "$PWD/target/scratch/validator.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/home" "$work/tree"
 cp "$(dirname "$0")"/package{,-lock}.json "$work/"
-export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
 bounded() {
   env -i PATH="$PATH" HOME="$work/home" MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false \
     perl -e 'alarm 30; exec @ARGV or die' -- "$@"
@@ -35,8 +35,12 @@ done
 cd "$work/tree"
 status=0
 bounded node "$work/node_modules/@skillland/validator/dist/cli.js" check "$skills" --json > report || status=$?
-jq -r '.[] | .path as $dir | .report.findings[] |
-  "\($dir)/SKILL.md:\(.line // "-") \(.severity) \(.ruleId) \(.message) \(.fix) https://skillland.io/validate/rules/\(.ruleId)"' report
+jq -r 'def present: type == "string" and length > 0;
+  .[] | .path as $dir | .report.findings[] |
+  if ((.ruleId | present) and (.message | present) and (.fix | present)
+      and (.severity | IN("error", "warning", "info", "note"))) then
+    "\($dir)/SKILL.md:\(.line // "-") \(.severity) \(.ruleId) \(.message) \(.fix) https://skillland.io/validate/rules/\(.ruleId)"
+  else error("Malformed finding for " + $dir) end' report
 jq -se --rawfile expected "$work/expected" --argjson status "$status" '
   length == 1 and (.[0] |
     (map([.path, .report.stats.files]) | sort) ==

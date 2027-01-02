@@ -461,13 +461,14 @@ fn optional_validator_checks_only_the_six_committed_skills() {
             r#"#!/bin/bash
 [[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
 [[ $(cat "$3/guide/SKILL.md") == committed && ! -e "$3/local" ]] || exit 2
-printf '%s\n' "$3"/* | jq -Rn '[inputs | {path:.,report:{stats:{files:1},findings:[],blocked:[],skipped:[]}}]'
+printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs | {path:.,report:{stats:{files:1},$findings,blocked:[],skipped:[]}}]'
 "#,
         );
         let mut path = dir.as_os_str().to_owned();
         path.push(":");
         path.push(crate::common::path());
-        let check = || {
+        let check = |findings: &str| {
+            write(&dir.join("node.findings"), findings);
             Command::new(root().join("tests/skill-validator/check.sh"))
                 .current_dir(&dir)
                 .env("PATH", &path)
@@ -476,10 +477,11 @@ printf '%s\n' "$3"/* | jq -Rn '[inputs | {path:.,report:{stats:{files:1},finding
                 .status
                 .code()
         };
-        assert_eq!(check(), Some(0));
+        assert_eq!(check("[]"), Some(0));
+        assert_eq!(check("[{}]"), Some(2));
         script(&dir.join("node"), "#!/bin/bash\necho '[]'");
-        assert_eq!(check(), Some(2));
+        assert_eq!(check("[]"), Some(2));
         script(&dir.join("node"), "#!/bin/bash\nexit 1");
-        assert_eq!(check(), Some(2));
+        assert_eq!(check("[]"), Some(2));
     });
 }
