@@ -1389,6 +1389,23 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// A private user installation. Project settings cannot select launchers.
+    pub(crate) fn exchange(
+        &self,
+    ) -> Result<(PathBuf, impl crate::drivers::CardExchange + use<>), String> {
+        let dir = self
+            .given
+            .as_ref()
+            .and_then(crate::queues::dir_of_user)
+            .ok_or(crate::queues::NO_DIR)?
+            .join("pehq");
+        if let Some(sandbox) = self.sandbox() {
+            sandbox.need("exchange", &dir)?;
+        }
+        Ok((dir.clone(), crate::drivers::pehq::Local(dir)))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
