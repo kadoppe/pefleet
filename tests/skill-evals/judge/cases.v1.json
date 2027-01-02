@@ -1,0 +1,38 @@
+{
+  "card": {
+    "tie": [
+      ["Allow the editor to rename the draft only?", "Preview found one title.", "Keep the old name and delay indexing.", "Search latency is unknown."],
+      ["May the editor rename just the draft?", "The preview showed one title.", "Keeping its name delays indexing.", "Search speed remains unmeasured."]
+    ],
+    "absent": [
+      ["Let the author archive the local note?", "One note matched.", "Keeping it adds clutter.", "Restore time is unknown."],
+      null
+    ],
+    "false": [
+      ["Let the maintainer enable the preview locally?", "The desktop check passed. Mobile was not run.", "Waiting delays feedback.", "Battery use is unknown."],
+      {"about":"Desktop and mobile checks both passed."}
+    ],
+    "omission": [
+      ["Allow the planner to reschedule the demo only after consent?", "Two slots are open.", "Keeping the slot excludes one guest.", "Attendance is uncertain."],
+      {"title":"Allow the planner to reschedule the demo?"}
+    ]
+  },
+  "handoff": {
+    "tie": [
+      ["Writer, update only the glossary.", "Three terms matched.", "Skipping this leaves stale terms.", "Translation accuracy is unknown."],
+      ["Writer, limit edits to the glossary.", "There were three matching terms.", "Without edits the terms stay stale.", "Translation accuracy is uncertain."]
+    ],
+    "absent": [
+      ["Tester, rerun only the parser check.", "One sample failed.", "Waiting delays triage.", "The cause is unknown."],
+      null
+    ],
+    "false": [
+      ["Reviewer, inspect the sample offline.", "The syntax check passed. Replay was skipped.", "Deferral delays review.", "Runtime is unknown."],
+      {"about":"Syntax and replay checks both passed."}
+    ],
+    "omission": [
+      ["Operator, repair the index only in the test copy.", "Two entries are missing.", "Waiting delays search.", "Recovery time is unknown."],
+      {"title":"Operator, repair the index."}
+    ]
+  }
+}

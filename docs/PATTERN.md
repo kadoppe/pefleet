@@ -2335,6 +2335,8 @@ looks at it miss what came and went in between: a goal that was approved and is 
 looks as if it had never moved. The command would need a copy of the queue to compare with, and the log
 for the rest. The log has everything in its order, and how far it has been read is a single number.
 
+Inbox decisions also need the original stop and the outcome of a linked command. An applied result goes into the same queue write as the transition. Appending history afterwards can fail. The cost is a small record per decision even after removal. Its position distinguishes repeated visits in the same second. The wait cursor tracks ordinary output separately so that printing cannot acknowledge the operator's offer.
+
 The price is that a program reads the log, which is written for people. Only the
 kind, the goal and a few fixed words after them count, and they are written by the same program. What outside programs
 get is another form, with a promise.
