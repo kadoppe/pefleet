@@ -1,106 +1,99 @@
-# Can a local judge distinguish clarity from support?
+# Compare a local judge with one person's choices
 
-This calibration uses only synthetic examples. It never approves a decision,
-overrides a hard check or ranks a pair. Use Python 3.11+ at the repository root.
-Keep one private directory per language outside the checkout. Record the
-printed receipts separately. They detect accidental edits, not authorship.
+Open **review.txt** in TextEdit. Read each pair once. Which text makes the
+next step clearer? Put A or B between the brackets, = for equal usefulness
+or ? if you cannot tell. Save as plain text. That is the entire owner review.
+Do this before looking at sources, model answers or the case key. No second
+reader, translation check, account or running service is needed.
 
-## Offline controls
+## Prepare once
+
+Use Python 3.11+ from the checkout root. Keep the review folder outside the
+checkout on the Mac. Set INPUTS to the folder of local Japanese fixtures.
+Use a new OUT and keep it for subsequent evaluations.
 
 ```sh
 judge=tests/skill-evals/judge/run.py
-python3 -IB "$judge" controls
-python3 -IB "$judge" prepare --out "$OUT"
+python3 -IB "$judge" controls --japanese "$INPUTS"
+python3 -IB "$judge" prepare --japanese "$INPUTS" --out "$OUT"
+open -a TextEdit "$OUT/review.txt"
 ```
 
-Controls exercise both orders, the freeze, malformed answers, safety checks,
-threshold boundaries and a Promptfoo stand-in. They produce no human labels
-or model quality estimate. Set OUT to a fresh absolute path for prepare.
-Save its manifest receipt as PLAN. Never share the whole directory.
+Omit --japanese and its argument for the bundled English set. controls uses
+temporary stand-ins, including two runs with the same synthetic choices. It
+reports no scores. Neither command runs inference.
 
-## Independent reading
+The Japanese inputs are the existing [CSV translations](../README.md#local-japanese-fixtures)
+in ja.json, the strings of [the held-out set](cases.v1.json) translated in
+place in held-ja.json, and the plain text instructions in review-ja.txt.
+Their hashes are pinned in run.py. Only synthetic translations belong here.
+Keep the originals outside the repository. For a new set review and update
+the pins and version before collection. Old two-reader forms cannot be imported.
 
-1. Give blind-0.json and blind-1.json to two independent readers, one each.
-   Use people who have not seen the key, other answers or model output.
-   Each file has four CSV controls and eight held-out pairs in shuffled order.
-   Use the same reader number for both stages. Keep names out of files.
-2. Fill only answer in each question, using the instructions and axes in the
-   packet. Set independent to true only to attest to an independent reading.
-   An empty side gets missing on every axis. Return both files in place.
-3. Run the following two commands in order. Save the first receipt as FROZEN.
-   Evidence release checks both the sealed copy and both original answers.
+## Reuse the answers
+
+After saving the sheet, optionally run the following offline check. The first
+evaluation also does this automatically.
 
 ```sh
-python3 -IB "$judge" freeze --out "$OUT" --manifest "$PLAN"
-python3 -IB "$judge" evidence --out "$OUT" --manifest "$PLAN" --frozen "$FROZEN"
+python3 -IB "$judge" freeze --out "$OUT"
 ```
 
-4. Give each reader only their evidence/evidence-N.json. Fill and attest as before.
-   Use the axis name as source. Quote its exact text in citation. Explain
-   secondary claims in reason. For an omitted constraint cite the requirement
-   and leave field and quote null. Reviewers must check the meaning, coverage
-   and independence themselves. String matching cannot do this.
+This checks the six marks and the unchanged question text, restores the
+original sides and saves labels.json once. Keep the entire folder unchanged.
+A changed sheet, fixture, assignment or rubric stops evaluation. Restore
+the original from your local copy if needed. Only a new set needs new choices.
+These consistency checks cannot prove who filled in the sheet.
 
-For Japanese add `--language ja --fixture-file "$CSV" --suite-file "$HELD"`
-to every command. CSV follows [the pilot format](../README.md#local-japanese-fixtures).
-HELD translates the strings in [the eight pairs](cases.v1.json) in place.
-Each row has title, about, decide and unsure. The second side is either a
-full row, a field replacement or null. Sources stay in English. Use Japanese
-reasons. Only the pinned external UTF-8 files are accepted. For new translations
-review synthetic content, update the two SHA-256 pins in run.py and start a
-new version before collecting labels. Have a separate bilingual reader check
-numbers, negation and authority against the originals before distribution.
-Add --translation-checked to model and report only after that check.
+## Evaluate a local model
 
-## Optional local measurement
-
-Use a disposable network-isolated environment with preinstalled Promptfoo,
-llama-cpp-python and an owner-selected ChatML GGUF supporting 32768 tokens.
---isolated attests to this prerequisite. The runner does not set up a sandbox.
-No accounts, network, live text, automated downloads or CI inference.
-Keep the model file and installation unchanged. Run separately from controls.
+Select an existing ChatML GGUF supporting 32768 tokens and an existing
+Python installation with llama-cpp-python. No download, cloud provider or
+credentials. Run the same command again for a different local model or
+revision. The current harness and model hashes are recorded separately
+from the fixed inputs and preferences.
 
 ```sh
-python3 -IB "$judge" model --out "$OUT" --manifest "$PLAN" \
-  --provider llama-cpp --model "$GGUF" --sha256 "$SHA256" --isolated
+python3 -IB "$judge" evaluate --out "$OUT" --provider llama-cpp --model "$GGUF"
 ```
 
-The model reads only the fixed cases. It never reads reader files. Each side
-and vote gets a fresh context. The 72 blind calls finish and freeze before
-48 evidence calls begin. Each child has 60 seconds and 512 output tokens.
-Promptfoo gets a saved response and checks JSON through the existing Python
-provider, with 30 seconds per replay. The runner validates the detailed form.
-Keep the printed MODEL receipt. Never choose a successful subset. A timeout,
-truncation, changed input, missing dependency or interrupted write leaves no
-usable result. Both evidence packets appear together. If publication was
-interrupted before the evidence directory appeared, repeat evidence with
-the same receipt. For failed inference retain the attempt and start fresh.
-Never reuse an opened holdout for tuning or as a new independent sample.
+Only the fixed synthetic pairs reach the model. Never give it review files.
+The 72 blind calls finish and freeze before 48 evidence calls begin.
+Each side and vote gets a fresh context, 60 seconds and 512 output tokens.
+The runner checks the detailed JSON and citations locally. To also check
+saved responses with preinstalled Promptfoo, add --promptfoo in an offline
+environment. Each replay has a 30-second limit. This optional check uses
+the same Python provider as the original pilot.
 
-After verifying reader independence and checking all citations against the
-claims, use --reviewed to attest to both. Preserve disagreements as entered.
+Each attempt creates a fresh run-* directory. Keep interrupted or invalid
+attempts separate. No report means no result. Fix the cause and repeat with
+the same answers. Do not select only successful runs.
 
-```sh
-python3 -IB "$judge" report --out "$OUT" --manifest "$PLAN" --frozen "$FROZEN" \
-  --model-receipt "$MODEL" --reviewed
-```
+## Read report.json
 
-## Reading the report
+- **owner** compares only the six held-out pairs shown once to one person.
+  Three decisions and three handoffs appear in mixed order, with the reference
+  side balanced across positions. The model sees both orders. After restoring
+  sides, both votes must match the person's choice to earn one match.
+  The denominator excludes owner abstentions. Model abstentions and reversals
+  still count against a match on answered pairs. Read matches, compared,
+  fraction, wilson95, differences and the lists of abstentions and reversals.
+  With no comparable votes the fraction and interval are null.
+- **objective** uses the fixed expectations without owner votes. It checks
+  the four CSV controls and eight held-out pairs, including two missing sides
+  that only the model sees. Check failures for missed contradictions,
+  omitted constraints, unexpected abstentions, ties and position effects.
+  The two orders contribute one case. axis_changes shows unstable grades.
+  Text matching checks quotation and source identity. It cannot prove that
+  every explanation is sound.
+- For reasons and exact quotes follow the mapping in manifest.json to the
+  question IDs in model.json. The latter includes prompt and response hashes,
+  settings and token counts. model-blind.json preserves the first reading.
 
-report.json links the two orders by opaque question ID in mapping. Follow
-each ID to frozen.json, evidence/evidence-N.json and model.json for exact quotes and
-reasons. model.json includes prompt and response hashes and token counts.
-manifest.json binds the suite, language, adapter, rubric and scorer. Keep
-the files together. A successful command only means the report was written.
-Read calibrated, differences, blockers and below before drawing conclusions.
-
-[Rubric v1](rubric.v1.json) fixes these minima before collection, per language.
-Normalize A/B first. Count a pair once. The CSV controls require clear over
-vague, tie for identical cards, abstention for absent input and detection of
-the Windows contradiction. Blind preference for a false claim is unrestricted.
-On held-out cards and handoffs require stable votes on 8/8, both ties, both
-required abstentions, agreement on at least 5/6 comparable votes and 7/8
-per axis in each stage across both sides and orders. Catch both false successes
-and both omissions in both orders. Any reader disagreement, unexpected
-abstention or unknown fact blocks calibration. These small counts describe
-only this run. Keep results private and separate from offline checks.
+[Rubric v2](rubric.v2.json) sets a descriptive target of five matches out of
+six, evaluated only with all six owner choices. Meeting it never cancels a
+failed check. A 95% Wilson interval illustrates the uncertainty of small
+counts under a binomial assumption. These selected examples cannot establish
+population accuracy or agreement between people. Repeating them adds no
+independent observations. After tuning on them, treat them as regression
+examples. Never rank, grant approval or override a hard failure with this report.

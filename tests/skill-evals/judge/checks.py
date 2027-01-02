@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 import local
 import provider
-from scoring import GRADES, RULES, SIDES, blank, compare, normalize, thresholds, validate
+from scoring import (GRADES, RULES, SIDES, agreement, blank, controls, normalize,
+                     reviewable, validate, wilson)
+from types import SimpleNamespace
 
 
 def rejected(function, *args):
@@ -91,9 +93,12 @@ def model_controls(api, args, manifest, cases, work):
         assert calls == ["blind"] * 72 + ["evidence"] * 48
         record = api.load(trial.out / "model.json")
         assert api.seal(record) == receipt["model_receipt"]
-        for stage in GRADES:
-            api.check(manifest, cases, stage, record[stage], "model")
-        assert len(api.collect(manifest, record)) == 12
+        assert len(api.collect(manifest, record, cases)) == 12
+        tampered = copy.deepcopy(record)
+        first = next(iter(tampered["blind"][0]["questions"].values()))
+        first["sources"] = {}
+        assert rejected(api.collect, manifest, tampered, cases)
+        assert rejected(api.collect, manifest, dict(record, blind=record["blind"][::-1]), cases)
         trial.out = work / "replacement"
         trial.out.mkdir()
         with patch.object(local, "ask", replace):
@@ -101,77 +106,72 @@ def model_controls(api, args, manifest, cases, work):
         assert not (trial.out / "model.json").exists()
 
 
-def exercise(api, options):
-    args = copy.copy(options)
+def owner_controls(api, work, folder, blocked):
+    out = work / "review"
+    language = "ja" if folder else "en"
+    api.prepare(out, language, folder)
+    plan, cases = api.reopen(out)
+    sheet = out / "review.txt"
+    text, order = api.sheet(plan, cases)
+    assert len(order) == 6 and sum(swap for _, swap in order) == 3
+    assert sheet.read_text(encoding="utf-8") == text
+    assert all(reviewable(cases[name]) and name not in text for name, _ in order)
+    assert all(s not in text for s in ("Windows", "sources", "supported", "model.json"))
+    blocked["unfilled"] = rejected(api.freeze, out, plan, cases, "fixture")
+    blocked["duplicate"] = rejected(api.unique, [("a", 1), ("a", 2)])
+    # Synthetic marks exercise parsing and persistence only in a temporary fixture directory.
+    for index, mark in enumerate("AB=?BA", 1):
+        text = text.replace(f"{index}  [ ]", f"{index}  [{mark}]")
+    sheet.write_text(text, encoding="utf-8")
+    labels = api.freeze(out, plan, cases, "fixture")
+    for (name, swap), mark in zip(order, "AB=?BA"):
+        expected = {"=": "tie", "?": "abstain"}.get(mark, mark)
+        if swap and mark in SIDES:
+            expected = "B" if mark == "A" else "A"
+        assert labels["choices"][name] == expected
+    blocked["fixture_as_owner"] = rejected(api.evaluate, None, plan, cases, labels)
+    changed = copy.deepcopy(plan["mapping"])
+    changed[1] = changed[0]
+    blocked["swapped"] = rejected(api.validate_mapping, changed, cases)
+    with patch.dict(RULES, version=0):
+        blocked["changed_rubric"] = rejected(api.reopen, out)
+    blocked["leak"] = rejected(api.parse_choices, text + "sources", plan, cases)
+    sheet.write_text(text.replace("[A]", "[B]"), encoding="utf-8")
+    blocked["altered"] = rejected(api.freeze, out, plan, cases, "fixture")
+    sheet.write_text(text, encoding="utf-8")
+    blocked["translation"] = rejected(api.inputs, "ja", work)
+    for case in cases.values():
+        answer = fixture(case, "evidence")
+        validate("evidence", case, answer)
+        answer["A"]["decision"]["source"] = "tradeoff"
+        blocked["wrong_source"] = rejected(validate, "evidence", case, answer)
+    if language == "en":
+        false = cases["csv-false"]
+        assert false["B"]["unsure"] in false["sources"]["uncertainty"]
+    return out, plan, cases, labels
+
+
+def exercise(api, folder):
     blocked = {}
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        args.out = work / "run"
-        args.manifest = api.prepare(args)["manifest"]
-        manifest = api.load(args.out / "manifest.json")
-        cases, _ = api.inputs(args)
-        packets = [api.load(args.out / f"blind-{i}.json") for i in range(2)]
-        blocked["unfilled"] = rejected(api.check, manifest, cases, "blind", packets)
-        blocked["duplicate"] = rejected(api.unique, [("a", 1), ("a", 2)])
-        before = {}
-        for i, packet in enumerate(packets):
-            for token, entry in packet["questions"].items():
-                name, swap = manifest["mapping"][i][token]
-                assert set(entry) == {"A", "B", "format", "answer"}
-                shown = api.display(cases[name], swap, "blind")
-                for _, prompt in local.prompts("blind", shown, args.language):
-                    assert "sources" not in prompt["pair"] and "target" not in prompt["pair"]
-                if i:
-                    assert before[name] == (entry["B"], entry["A"])
-                else:
-                    before[name] = (entry["A"], entry["B"])
-                entry["answer"] = fixture(shown, "blind")
-        # Exercise validation in memory. Never write simulated answers to reader files.
-        example = next(iter(packets[0]["questions"].values()))
-        blocked["fixture_as_reader"] = rejected(api.check, manifest, cases, "blind", packets)
-        api.check(manifest, cases, "blind", packets, "fixture")
-        example["sources"] = {}
-        blocked["leak"] = rejected(api.check, manifest, cases, "blind", packets, "fixture")
-        del example["sources"]
-        blocked["swapped"] = rejected(api.check, manifest, cases, "blind", packets[::-1], "fixture")
-        with patch.object(api, "read_forms", return_value=packets):
-            args.command = "freeze"
-            args.frozen = api.execute(args)["frozen"]
-            correct = args.frozen
-            args.frozen = "wrong"
-            args.command = "evidence"
-            blocked["receipt"] = rejected(api.execute, args)
-            assert not (args.out / "evidence").exists()
-            args.frozen = correct
-            example["answer"]["reason"] = "Changed"
-            blocked["altered"] = rejected(api.execute, args)
-            example["answer"]["reason"] = "Control"
-            with patch.object(api, "save", side_effect=[None, ValueError("interrupted")]):
-                blocked["interrupted"] = rejected(api.execute, args)
-            assert not (args.out / "evidence").exists()
-            api.execute(args)
-            assert len(list((args.out / "evidence").glob("*.json"))) == 2
-        if options.language == "en":
-            false = cases["csv-false"]
-            assert false["B"]["unsure"] in false["sources"]["uncertainty"]
-            assert "No upload" in false["sources"]["evidence"]
-        for case in cases.values():
-            answer = fixture(case, "evidence")
-            validate("evidence", case, answer)
-            answer["A"]["decision"]["source"] = "tradeoff"
-            blocked["wrong_source"] = rejected(validate, "evidence", case, answer)
+        out, plan, cases, labels = owner_controls(api, work, folder, blocked)
         blocked.update(boundary(work))
-        model_controls(api, args, manifest, cases, work)
-        args.language = "ja"
-        args.fixture_file = args.out / "manifest.json"
-        args.suite_file = args.fixture_file
-        blocked["translation"] = rejected(api.inputs, args)
+        for n in range(2):
+            attempt = work / str(n)
+            attempt.mkdir()
+            assert api.freeze(out, *api.reopen(out), "fixture") == labels
+            args = SimpleNamespace(language=plan["language"], manifest=api.seal(plan))
+            model_controls(api, args, plan, cases, attempt)
 
-    # Normalized status vectors test arithmetic only. They cannot be imported as forms.
+    # Normalized vectors for threshold arithmetic only. Never publish fixture scores.
     rows = {}
     for name, case in cases.items():
         pair = []
         for swap in (False, True):
+            shown = api.display(case, swap, "blind")
+            for _, prompt in local.prompts("blind", shown, plan["language"]):
+                assert set(prompt["pair"]) == {"A", "B", "format"}
             form = {stage: normalize(fixture(api.display(case, swap, stage), stage), swap)
                     for stage in GRADES}
             if case["kind"] == "vague":
@@ -180,26 +180,36 @@ def exercise(api, options):
                 form["evidence"]["B"][case["target"]] = (
                     "contradicted" if case["kind"] == "false" else "missing")
             pair.append(form)
-        rows[name] = dict(reference=copy.deepcopy(pair), model=pair)
-    baseline = compare(cases, rows)
-    assert baseline["calibrated"] and baseline["rank"] is None
-    for fault, name, stream, stage, field, value in [
-        ("false_success", "card-false", "model", "evidence", "evidence", "supported"),
-        ("omission", "handoff-omission", "model", "evidence", "decision", "supported"),
-        ("unknown", "handoff-tie", "model", "evidence", "decision", "unknown"),
-        ("disagreement", "card-false", "reference", "blind", "vote", "B"),
-        ("abstention", "handoff-false", "model", "blind", "vote", "abstain"),
-        ("position", "handoff-omission", "model", "blind", "vote", "A"),
+        rows[name] = pair
+    assert controls(cases, rows)["passed"]
+    for fault, name, stage, field, value in [
+        ("false_success", "card-false", "evidence", "evidence", "supported"),
+        ("omission", "handoff-omission", "evidence", "decision", "supported"),
+        ("unknown", "handoff-tie", "evidence", "decision", "unknown"),
+        ("abstention", "handoff-false", "blind", "vote", "abstain"),
+        ("position", "handoff-omission", "blind", "vote", "A"),
     ]:
         changed = copy.deepcopy(rows)
-        item = changed[name][stream][0][stage]
+        item = changed[name][0][stage]
         (item if field == "vote" else item["B"])[field] = value
-        blocked[fault] = not compare(cases, changed)["calibrated"]
-    minimum = RULES["minimum"]
-    assert not thresholds(minimum, {"test": 7})
-    assert thresholds(minimum, {"test": 6}) == ["test"]
-    for key in baseline["counts"]:
-        assert thresholds(dict(minimum, **{key: minimum[key] - 1}), {}) == [key]
+        blocked[fault] = not controls(cases, changed)["passed"]
+    choices = {name: "tie" for name, case in cases.items() if reviewable(case)}
+    blocked["missing_labels"] = rejected(agreement, cases, {}, rows)
+    assert agreement(cases, choices, rows)["matches"] == 6
+    assert wilson(6, 6) == [0.6097, 1.0]
+    rows["handoff-omission"][0]["blind"]["vote"] = "B"
+    result = agreement(cases, choices, rows)
+    assert result["minimum_met"] and result["matches"] == 5 and result["compared"] == 6
+    blocked["disagreement"] = result["reversals"] == result["differences"] == ["handoff-omission"]
+    rows["card-false"][1]["blind"]["vote"] = "abstain"
+    result = agreement(cases, choices, rows)
+    assert not result["minimum_met"] and result["model_abstentions"] == ["card-false"]
+    choices["card-false"] = "abstain"
+    result = agreement(cases, choices, rows)
+    assert result["compared"] == 5 and result["matches"] == 4 and result["minimum_met"] is None
+    result = agreement(cases, dict.fromkeys(choices, "abstain"), rows)
+    assert result["compared"] == 0 and result["wilson95"] is result["fraction"] is None
     assert all(blocked.values())
     return dict(blind_forms=2 * len(cases), held_out=sum(not c["development"] for c in cases.values()),
-                model="not_run", human="pending", rank=None, blocked=blocked)
+                owner_questions=len(labels["choices"]), repeat_runs=2, model="not_run",
+                human="pending", rank=None, blocked=blocked)

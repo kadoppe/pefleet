@@ -1,7 +1,7 @@
 # Evaluating model workflows
 
 Run at the root with Python 3.10+, jq and the usual build prerequisites.
-Only the pilot and optional local judge inference need Promptfoo. Only the explicit [isolated collection](#isolated-operator-trials) can start an agent.
+Only the pilot and optional judge replay need Promptfoo. Only the explicit [isolated collection](#isolated-operator-trials) can start an agent.
 Keep logs under `target/scratch` and leave TMPDIR alone.
 
 ```sh
@@ -157,7 +157,7 @@ free prose manually. A matching sample alone cannot establish correctness.
 
 ## Blind reading and factual review
 
-For independent held-out calibration, see [the local judge](judge/README.md).
+For a one-person comparison on held-out cases, see [the local judge](judge/README.md).
 The forms below exercise the original CSV controls.
 
 Use independent readers. Show only the visible card fields in A/B order,

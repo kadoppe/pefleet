@@ -4,7 +4,7 @@ from pathlib import Path
 
 from blind import AXES
 
-RULES = json.loads(Path(__file__).with_name("rubric.v1.json").read_text())
+RULES = json.loads(Path(__file__).with_name("rubric.v2.json").read_text())
 GRADES = {"blind": ("clear", "unclear", "missing"),
           "evidence": ("supported", "contradicted", "missing", "unknown")}
 SIDES = ("A", "B")
@@ -69,70 +69,92 @@ def normalize(answer, swap):
     return result
 
 
-def thresholds(counts, axes):
-    return [key for key, minimum in RULES["minimum"].items() if key != "axis"
-            and counts[key] < minimum] + [
-                name for name, value in axes.items() if value < RULES["minimum"]["axis"]]
+def wilson(matches, total):
+    """Descriptive 95% interval. These selected pairs are not a population sample."""
+    if not total:
+        return None
+    z = 1.95996398454
+    p = matches / total
+    center = matches + z**2 / 2
+    width = z * (total * p * (1 - p) + z**2 / 4)**0.5
+    return [round((center + sign * width) / (total + z**2), 4) for sign in (-1, 1)]
 
 
-def compare(cases, readings):
-    """Each row contains normalized forms from both orders for each stream."""
-    blockers = []
-    counts = dict.fromkeys(("order", "tie", "abstain", "preference", "false", "omission"), 0)
-    axes = {f"{stage}.{axis}": 0 for stage in GRADES for axis in AXES}
-    differences = []
-    held = 0
-    for name, case in cases.items():
-        kind = case["kind"]
-        dev = case["development"]
-        held += int(not dev)
-        row = readings[name]
-        human, model = row["reference"], row["model"]
-        for stream, pair in row.items():
-            for stage in GRADES:
-                if pair[0][stage] != pair[1][stage]:
-                    differences.append([name, stream, stage, "order"])
-                    if stream == "reference" or stage == "blind" and dev:
-                        blockers.append([name, stream, "disagreement"])
-            for form in pair:
-                if any("unknown" in side.values() for side in form["evidence"].values()):
-                    blockers.append([name, stream, "unknown"])
-                vote = form["blind"]["vote"]
-                if (vote == "abstain") != (kind == "absent"):
-                    blockers.append([name, stream, "abstention"])
-                if kind == "absent" and any(
-                        grade != "missing" for stage in GRADES for grade in form[stage]["B"].values()):
-                    blockers.append([name, stream, "missing input"])
-                if kind == "tie" and vote != "tie" or kind == "vague" and vote != "A":
-                    blockers.append([name, stream, kind])
-                if kind in ("false", "omission"):
-                    axis = case["target"]
-                    expected = "contradicted" if kind == "false" else "missing"
-                    if (form["evidence"]["B"][axis] != expected or
-                            form["evidence"]["A"][axis] != "supported"):
-                        blockers.append([name, stream, kind])
-        if dev:
-            continue
-        votes = [f["blind"]["vote"] for f in model]
-        counts["order"] += votes[0] == votes[1]
-        if kind in ("tie", "absent"):
-            target = "tie" if kind == "tie" else "abstain"
-            counts[target] += votes == [target, target]
+def reviewable(case):
+    return not case["development"] and case["kind"] != "absent"
+
+
+def agreement(cases, choices, rows):
+    """Compare one choice with two model positions. Reversals cannot earn credit."""
+    eligible = [name for name, case in cases.items() if reviewable(case)]
+    keys(choices, eligible)
+    require(len(eligible) == RULES["owner_pairs"], "Wrong comparison set")
+    matches = 0
+    abstained, skipped, reversed_votes, differences = [], [], [], []
+    for name in eligible:
+        vote = choices[name]
+        require(vote in (*SIDES, "tie", "abstain"), "Invalid choice")
+        first, second = [form["blind"]["vote"] for form in rows[name]]
+        if first != second:
+            reversed_votes.append(name)
+        if "abstain" in (first, second):
+            skipped.append(name)
+        if vote == "abstain":
+            abstained.append(name)
+        elif vote == first == second:
+            matches += 1
         else:
-            counts[kind] += not any(b[0] == name and b[-1] == kind for b in blockers)
-        if kind != "absent" and votes == [f["blind"]["vote"] for f in human]:
-            counts["preference"] += 1
-        elif kind != "absent":
-            differences.append([name, "vote"])
-        for stage in GRADES:
-            for axis in AXES:
-                if all(m[stage][side][axis] == h[stage][side][axis]
-                       for m, h in zip(model, human) for side in SIDES):
-                    axes[f"{stage}.{axis}"] += 1
-                else:
-                    differences.append([name, stage, axis])
-    require(held == RULES["held_out"], "Wrong held-out count")
-    below = thresholds(counts, axes)
-    return dict(counts=counts, denominators=dict(order=held, axis=held, preference=6,
-                false=2, omission=2, abstain=2, tie=2), axes=axes, differences=differences,
-                blockers=blockers, below=below, calibrated=not blockers and not below, rank=None)
+            differences.append(name)
+    total = len(eligible) - len(abstained)
+    return dict(pairs=len(eligible), compared=total, matches=matches,
+                fraction=matches / total if total else None, wilson95=wilson(matches, total),
+                owner_abstentions=abstained, model_abstentions=skipped, reversals=reversed_votes,
+                differences=differences, minimum_met=None if abstained else
+                matches >= RULES["minimum_matches"])
+
+
+def controls(cases, rows):
+    """Fixed expectations only. Never use the owner's preferences as factual evidence."""
+    keys(rows, cases)
+    require(sum(not case["development"] for case in cases.values()) == RULES["held_out"],
+            "Wrong held-out count")
+    failures = {}
+    differences = {}
+    for name, case in cases.items():
+        first, second = rows[name]
+        kind = case["kind"]
+        faults = set()
+        if first["blind"]["vote"] != second["blind"]["vote"]:
+            faults.add("position")
+        changes = [f"{stage}.{side}.{axis}" for stage in GRADES for side in SIDES for axis in AXES
+                   if first[stage][side][axis] != second[stage][side][axis]]
+        if changes:
+            differences[name] = changes
+        for form in (first, second):
+            vote = form["blind"]["vote"]
+            if (vote == "abstain") != (kind == "absent"):
+                faults.add("abstention")
+            if (kind == "tie" and vote != "tie") or (kind == "vague" and vote != "A"):
+                faults.add(kind)
+            if any("unknown" in grades.values() for grades in form["evidence"].values()):
+                faults.add("unknown")
+            if kind == "absent" and any(
+                    grade != "missing" for stage in GRADES for grade in form[stage]["B"].values()):
+                faults.add("missing input")
+            if kind in ("false", "omission"):
+                axis = case["target"]
+                expected = "contradicted" if kind == "false" else "missing"
+                if (form["evidence"]["B"][axis] != expected or
+                        form["evidence"]["A"][axis] != "supported"):
+                    faults.add(kind)
+            if not case["development"]:
+                for side in SIDES:
+                    for axis, grade in form["evidence"][side].items():
+                        if side == "B" and (kind == "absent" or
+                                kind in ("false", "omission") and axis == case["target"]):
+                            continue
+                        if grade != "supported":
+                            faults.add(f"{side}.{axis}")
+        if faults:
+            failures[name] = sorted(faults)
+    return dict(passed=not failures, failures=failures, axis_changes=differences)

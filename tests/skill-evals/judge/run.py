@@ -1,9 +1,10 @@
-"""Prepare blind packets and seal answers before releasing synthetic evidence."""
+"""Collect six blind choices once. Evaluate fixed synthetic examples locally."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import secrets
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,11 +12,12 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import blind
-from scoring import GRADES, RULES, SIDES, blank, compare, keys, normalize, require, unique, validate
-from workflows import SOURCES, ROOT, digest, fixture, language_options
+from scoring import (GRADES, RULES, agreement, controls, keys, normalize, require,
+                     reviewable, unique, validate)
+from workflows import SOURCES, ROOT, digest, fixture
 
 FIELDS = ("title", "about", "decide", "unsure")
-# Pin the synthetic inputs. Translation sign-off is separate.
+# Only the pinned synthetic texts can reach the model.
 JAPANESE = ["3b8fa25dd2205062098db8be06250307f357e02fb115613fbfd7194106b2069b",
             "13182c59ca41ba8a6675c411661b870189324bb9ebb7a065cf7102c1987339c3"]
 
@@ -39,25 +41,28 @@ def save(path, data):
     return receipt
 
 
-def inputs(args):
+LEGEND = "Which text makes the next step clearer? Fill each [ ] with A, B, = (tie) or ? (unsure)."
+JA_HEADER = "d1063a42e61c4fc3b6e6101579894611206daa0b3fa922e42760dbf5fa0bfa8e"
+
+
+def inputs(language, folder):
     english = load(HERE / "cases.v1.json")
     local = None
     translations = []
     held = english
-    if args.language == "ja":
-        for path in (args.fixture_file, args.suite_file):
+    if language == "ja":
+        for path in (folder / "ja.json", folder / "held-ja.json"):
             require(path and path.is_absolute() and not path.resolve().is_relative_to(ROOT),
                     "Use external synthetic Japanese files")
             load(path, 65536)
             translations.append(hashlib.sha256(path.read_bytes()).hexdigest())
         require(translations == JAPANESE, "Translation changed or unrecognized")
-        local = fixture("ja", args.fixture_file)
-        raw = args.suite_file.read_bytes()
+        local = fixture("ja", folder / "ja.json")
+        raw = (folder / "held-ja.json").read_bytes()
         held = json.loads(raw, object_pairs_hook=unique)
         require([local["sha256"], hashlib.sha256(raw).hexdigest()]
                 == translations, "Translation changed")
-    else:
-        require(not args.fixture_file and not args.suite_file, "Unexpected translation")
+
     cards = blind.cards_for(local)
     sources = dict(decision="The worker is assigned to atlas. " + SOURCES["design"],
                    evidence=SOURCES["report"] + " " + SOURCES["design"],
@@ -88,21 +93,9 @@ def version():
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
-def prepare(args):
-    cases, translations = inputs(args)
-    mapping = [{}, {}]
-    for name in cases:
-        swap = secrets.randbelow(2)
-        for i in range(2):
-            mapping[i][secrets.token_hex(12)] = [name, bool(swap ^ i)]
-    manifest = dict(language=args.language, translations=translations, suite=seal(cases),
-                    files=version(), rubric=RULES["version"], mapping=mapping,
-                    revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE,
-                                                     timeout=10, text=True).strip())
-    args.out.mkdir()
-    receipt = save(args.out / "manifest.json", manifest)
-    distribute(args.out, manifest, cases, "blind")
-    return dict(manifest=receipt, rank=None, model="not_run", human="pending")
+def revision():
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE,
+                                   timeout=10, text=True).strip()
 
 
 def display(case, swap, stage):
@@ -113,63 +106,15 @@ def display(case, swap, stage):
     return result
 
 
-def distribute(out, manifest, cases, stage):
-    for i, mapping in enumerate(manifest["mapping"]):
-        questions = {}
-        for token, (name, swap) in sorted(mapping.items()):
-            form = {side: blank(stage) for side in SIDES}
-            if stage == "blind":
-                form.update(vote=None, reason=None)
-            questions[token] = dict(display(cases[name], swap, stage), answer=form)
-        save(out / f"{stage}-{i}.json", dict(language=manifest["language"], axes=RULES["axes"],
-             instructions=RULES[stage], independent=False, questions=questions))
-
-
-def check(manifest, cases, stage, packets, origin="reader"):
-    require(len(packets) == 2, "Both orders required")
-    for mapping, packet in zip(manifest["mapping"], packets):
-        keys(packet, ("language", "axes", "instructions", "independent", "questions"))
-        require(packet["independent"] is (origin == "reader") and packet["language"] == manifest["language"]
-                and packet["axes"] == RULES["axes"] and packet["instructions"] == RULES[stage],
-                "Confirm independent reading and preserve instructions")
-        questions = packet["questions"]
-        keys(questions, mapping)
-        for token, (name, swap) in mapping.items():
-            item = questions[token]
-            case = display(cases[name], swap, stage)
-            try:
-                keys(item, [*case, "answer"])
-                require(all(item[k] == v for k, v in case.items()), "Changed prompt")
-                validate(stage, case, item["answer"])
-            except ValueError as error:
-                raise ValueError(f"{token}: {error}") from error
-
-
-def read_forms(out, manifest, cases, stage):
-    if stage == "evidence":
-        out = out / "evidence"
-    packets = [load(out / f"{stage}-{i}.json") for i in range(2)]
-    check(manifest, cases, stage, packets)
-    return packets
-
-
-def frozen(args, manifest, cases):
-    snapshot = load(args.out / "frozen.json")
-    require(snapshot["manifest"] == args.manifest and seal(snapshot) == args.frozen,
-            "Wrong freeze receipt")
-    require(snapshot["packets"] == read_forms(args.out, manifest, cases, "blind"),
-            "Reading changed after freeze")
-    return snapshot["packets"]
-
-
-def collect(manifest, packets):
-    rows = {}
-    for i, mapping in enumerate(manifest["mapping"]):
-        for token, (name, swap) in mapping.items():
-            rows.setdefault(name, []).append({
-                stage: normalize(packets[stage][i]["questions"][token]["answer"], swap)
-                for stage in GRADES})
-    return rows
+def assignment(cases):
+    # Balance the two formats within each held-out category, then shuffle the questions.
+    flips = {case["kind"]: secrets.choice([False, True]) for case in cases.values()}
+    mapping = [{}, {}]
+    for name, case in cases.items():
+        swap = flips[case["kind"]] ^ (case["format"] == "handoff")
+        for i, group in enumerate(mapping):
+            group[secrets.token_hex(12)] = [name, swap ^ bool(i)]
+    return mapping
 
 
 def validate_mapping(mapping, cases):
@@ -178,97 +123,173 @@ def validate_mapping(mapping, cases):
     for index, group in enumerate(mapping):
         require(type(group) is dict and len(group) == len(cases), "Incomplete assignment")
         for token, (name, swap) in group.items():
-            require(len(token) == 24 and name in cases and type(swap) is bool,
+            require(re.fullmatch("[0-9a-f]{24}", token) and name in cases and type(swap) is bool,
                     "Unknown assignment")
             if index == 0:
                 first[name] = swap
             else:
                 require(token not in mapping[0] and first[name] != swap, "Missing reversal")
         require({name for name, _ in group.values()} == cases.keys(), "Repeated case")
+    for kind in ("tie", "false", "omission"):
+        require(first["card-" + kind] != first["handoff-" + kind], "Unbalanced questions")
 
 
-def execute(args):
-    from local import infer
-    if args.command == "controls":
-        from checks import exercise
-        return exercise(sys.modules[__name__], args)
-    if args.command == "prepare":
-        return prepare(args)
-    manifest = load(args.out / "manifest.json")
-    cases, translations = inputs(args)
-    require(seal(manifest) == args.manifest and manifest["suite"] == seal(cases)
-            and manifest["language"] == args.language and manifest["translations"] == translations
-            and manifest["files"] == version(), "Wrong manifest, harness or inputs")
-    validate_mapping(manifest["mapping"], cases)
-    if args.language == "ja" and args.command in ("model", "report"):
-        require(args.translation_checked, "Have a bilingual reader verify the translation first")
-    if args.command == "model":
-        return infer(args, manifest, cases, display, save, seal)
-    if args.command == "freeze":
-        packets = read_forms(args.out, manifest, cases, "blind")
-        return dict(frozen=save(args.out / "frozen.json", dict(manifest=args.manifest, packets=packets)))
-    blind_forms = frozen(args, manifest, cases)
-    if args.command == "evidence":
-        with tempfile.TemporaryDirectory(dir=args.out) as tmp:
-            staged = Path(tmp) / "packets"
-            staged.mkdir()
-            distribute(staged, manifest, cases, "evidence")
-            staged.rename(args.out / "evidence")
-        return dict(human="awaiting evidence")
-    evidence = read_forms(args.out, manifest, cases, "evidence")
-    model = load(args.out / "model.json")
-    require(seal(model) == args.model_receipt and model["manifest"] == args.manifest
-            and model["provider"] == "llama-cpp" and model["freeze"] == seal(model["blind"])
-            and model["blind"] == load(args.out / "model-blind.json"),
-            "Wrong model receipt")
+def sheet(plan, cases):
+    order = []
+    lines = [plan["legend"]]
+    for _, (name, swap) in sorted(plan["mapping"][0].items()):
+        if not reviewable(cases[name]):
+            continue
+        order.append((name, swap))
+        pair = display(cases[name], swap, "blind")
+        lines.extend(["", f"{len(order)}  [ ]"])
+        for side in ("A", "B"):
+            lines.extend([side, *pair[side].values()])
+    require(len(order) == RULES["owner_pairs"], "Wrong question count")
+    return "\n".join(lines) + "\n", order
+
+
+def prepare(out, language, folder):
+    cases, translations = inputs(language, folder)
+    legend = LEGEND
+    if language == "ja":
+        header = folder / "review-ja.txt"
+        require(header.is_file() and header.stat().st_size < 2048, "Missing Japanese instructions")
+        legend = header.read_text(encoding="utf-8")
+        require(digest(legend) == JA_HEADER, "Changed instructions")
+    plan = dict(language=language, translations=translations, suite=seal(cases),
+                rubric=seal(RULES), mapping=assignment(cases), legend=legend.rstrip(),
+                prepared_at=revision())
+    text, order = sheet(plan, cases)
+    out.mkdir()
+    if language == "ja":
+        for name, expected in zip(("ja.json", "held-ja.json"), translations):
+            raw = (folder / name).read_bytes()
+            require(hashlib.sha256(raw).hexdigest() == expected, "Translation changed")
+            (out / name).write_bytes(raw)
+    save(out / "plan.json", plan)
+    (out / "review.txt").write_text(text, encoding="utf-8")
+    return dict(file="review.txt", questions=len(order), model="not_run", rank=None)
+
+
+def reopen(out):
+    plan = load(out / "plan.json")
+    require(plan["language"] in ("en", "ja"), "Unknown language")
+    cases, translations = inputs(plan["language"], out)
+    require(plan["suite"] == seal(cases) and plan["translations"] == translations and
+            plan["rubric"] == seal(RULES), "Changed examples or rubric")
+    require(plan["legend"] == LEGEND if plan["language"] == "en" else
+            digest(plan["legend"] + "\n") == JA_HEADER, "Changed instructions")
+    validate_mapping(plan["mapping"], cases)
+    return plan, cases
+
+
+def parse_choices(text, plan, cases):
+    template, order = sheet(plan, cases)
+    pattern = r"(?m)^([1-6]  )\[ *([AB=?]) *\]$"
+    votes = re.findall(pattern, text)
+    require(len(votes) == len(order), "Fill all six choices with A, B, = or ?")
+    require(re.sub(pattern, r"\1[ ]", text) == template, "Review text changed")
+    choices = {}
+    for (name, swap), (_, mark) in zip(order, votes):
+        vote = {"=": "tie", "?": "abstain"}.get(mark, mark)
+        if swap:
+            vote = {"A": "B", "B": "A"}.get(vote, vote)
+        choices[name] = vote
+    return choices
+
+
+def freeze(out, plan, cases, origin):
+    path = out / "review.txt"
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size < 65536,
+            "Missing or invalid review sheet")
+    text = path.read_text(encoding="utf-8-sig")
+    record = dict(plan=seal(plan), sheet=digest(text), origin=origin,
+                  choices=parse_choices(text, plan, cases))
+    path = out / "labels.json"
+    if not path.exists():
+        save(path, record)
+    require(load(path) == record, "Frozen choices changed or wrong origin")
+    return record
+
+
+def collect(manifest, packets, cases):
+    rows = {}
     for stage in GRADES:
-        check(manifest, cases, stage, model[stage], "model")
-    human = collect(manifest, dict(blind=blind_forms, evidence=evidence))
-    machine = collect(manifest, model)
-    rows = {name: dict(reference=human[name], model=machine[name]) for name in cases}
-    result = compare(cases, rows)
-    result.update(language=args.language, revision=manifest["revision"], rubric=RULES["version"],
-                  minimum=RULES["minimum"], translations=translations,
-                  manifest=args.manifest, frozen=args.frozen, model_receipt=args.model_receipt,
-                  evidence=seal(evidence), normalized=rows, mapping=manifest["mapping"],
-                  settings=model["settings"], reviewed=True)
+        require(len(packets[stage]) == 2, "Both positions required")
+    for i, mapping in enumerate(manifest["mapping"]):
+        for stage in GRADES:
+            keys(packets[stage][i]["questions"], mapping)
+        for token, (name, swap) in mapping.items():
+            row = {}
+            for stage in GRADES:
+                item = packets[stage][i]["questions"][token]
+                case = display(cases[name], swap, stage)
+                keys(item, [*case, "answer"])
+                require(all(item[k] == v for k, v in case.items()), "Changed prompt")
+                validate(stage, case, item["answer"])
+                row[stage] = normalize(item["answer"], swap)
+            rows.setdefault(name, []).append(row)
+    return rows
+
+
+def evaluate(args, plan, cases, labels):
+    from local import infer
+    require(labels["origin"] == "owner", "Owner choices required")
+    manifest = dict(plan=seal(plan), labels=seal(labels), files=version(),
+                    revision=revision(), mapping=plan["mapping"], language=plan["language"])
+    folder = args.out
+    args.language = plan["language"]
+    args.out = Path(tempfile.mkdtemp(dir=folder, prefix="run-"))
+    args.manifest = save(args.out / "manifest.json", manifest)
+    receipt = infer(args, manifest, cases, display, save, seal)["model_receipt"]
+    model = load(args.out / "model.json")
+    require(seal(model) == receipt and model["manifest"] == args.manifest
+            and model["provider"] == "llama-cpp" and model["freeze"] == seal(model["blind"])
+            and model["blind"] == load(args.out / "model-blind.json"), "Wrong model receipt")
+    require(reopen(folder) == (plan, cases) and freeze(folder, plan, cases, "owner") == labels
+            and version() == manifest["files"], "Inputs changed during inference")
+    rows = collect(manifest, model, cases)
+    result = dict(scope="One owner on fixed examples only. No population inference.",
+                  rubric=RULES["version"], revision=manifest["revision"], language=args.language,
+                  model_receipt=receipt, manifest=args.manifest, labels=seal(labels),
+                  settings=model["settings"], normalized=rows, rank=None,
+                  objective=controls(cases, rows), owner=agreement(cases, labels["choices"], rows))
     save(args.out / "report.json", result)
-    return {k: result[k] for k in ("language", "revision", "calibrated", "blockers", "below", "rank")}
+    return {k: result[k] for k in ("scope", "owner", "objective", "rank")} | {"run": args.out.name}
 
 
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("controls", "prepare", "freeze", "evidence", "model", "report"):
+    for command in ("controls", "prepare", "freeze", "evaluate"):
         p = commands.add_parser(command)
-        language_options(p)
-        p.add_argument("--suite-file", type=Path)
+        if command in ("prepare", "controls"):
+            p.add_argument("--japanese", type=Path, help="Directory of pinned synthetic files")
         if command != "controls":
             p.add_argument("--out", type=Path, required=True)
-        if command not in ("controls", "prepare"):
-            p.add_argument("--manifest", required=True)
-        if command in ("evidence", "report"):
-            p.add_argument("--frozen", required=True)
-        if command in ("model", "report"):
-            p.add_argument("--translation-checked", action="store_true")
-        if command == "model":
+        if command == "evaluate":
             p.add_argument("--provider", choices=["llama-cpp"], required=True)
             p.add_argument("--model", type=Path, required=True)
-            p.add_argument("--sha256", required=True)
-            p.add_argument("--isolated", action="store_true", required=True)
-        if command == "report":
-            p.add_argument("--model-receipt", required=True)
-            p.add_argument("--reviewed", action="store_true", required=True)
+            p.add_argument("--promptfoo", action="store_true", help="Replay in an offline environment")
     args = parser.parse_args()
     try:
-        if args.command != "controls":
-            require(args.out.is_absolute() and not args.out.resolve().is_relative_to(ROOT),
-                    "Use a fresh absolute directory outside the checkout")
-        print(json.dumps(execute(args)))
+        if args.command == "controls":
+            from checks import exercise
+            return exercise(sys.modules[__name__], args.japanese)
+        require(args.out.is_absolute() and not args.out.resolve().is_relative_to(ROOT),
+                "Use an absolute directory outside the checkout")
+        if args.command == "prepare":
+            return prepare(args.out, "ja" if args.japanese else "en", args.japanese)
+        plan, cases = reopen(args.out)
+        labels = freeze(args.out, plan, cases, "owner")
+        if args.command == "freeze":
+            return dict(labels=seal(labels), model="not_run", rank=None)
+        return evaluate(args, plan, cases, labels)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         sys.exit(json.dumps(dict(invalid=str(error) if type(error) is ValueError else
                                  type(error).__name__, rank=None)))
 
 
 if __name__ == "__main__":
-    main()
+    print(json.dumps(main()))

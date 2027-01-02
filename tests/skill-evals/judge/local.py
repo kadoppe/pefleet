@@ -40,7 +40,8 @@ def ask(prompt, shape, model, settings, env, trace, adapter):
         require(settings.setdefault("llama_cpp", result["version"]) == result["version"],
                 "Provider changed")
         output = result["output"]
-        checked(output, shape, work, local)
+        if settings["promptfoo"] is not None:
+            checked(output, shape, work, local)
         trace.append(dict(prompt=digest(prompt), output=digest(output), finish=result["finish"],
                           tokens=result["tokens"]))
         return json.loads(output, object_pairs_hook=unique)
@@ -72,23 +73,26 @@ def checksum(model):
 
 
 def infer(args, manifest, cases, display, save, seal):
-    require("CI" not in os.environ and args.provider == "llama-cpp" and args.isolated
-            and args.model.is_file(), "Select local GGUF outside CI in an isolated environment")
+    require("CI" not in os.environ and args.provider == "llama-cpp" and args.model.is_file(),
+            "Select an existing local GGUF outside CI")
     model = args.model.resolve()
     original = identity(model)
     adapter = (HERE / "provider.py").read_bytes()
     require(hashlib.sha256(adapter).hexdigest() == manifest["files"]["provider.py"],
             "Changed adapter")
-    require(checksum(model) == args.sha256, "Wrong model")
+    args.sha256 = checksum(model)
     SCRATCH.mkdir(parents=True, exist_ok=True)
     env = dict(PATH=os.environ["PATH"], PROMPTFOO_DISABLE_TELEMETRY="1",
                PROMPTFOO_DISABLE_UPDATE="1", PYTHONNOUSERSITE="1")
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         clean = dict(env, HOME=tmp)
-        version = subprocess.check_output(["promptfoo", "--version"], cwd=tmp, env=clean,
-                                           text=True, timeout=10).strip()
-        subprocess.run([sys.executable, "-IB", "-c", "import llama_cpp"], cwd=tmp, env=clean,
-                       timeout=10, capture_output=True, check=True)
+        version = None
+        if args.promptfoo:
+            version = subprocess.check_output(["promptfoo", "--version"], cwd=tmp, env=clean,
+                                               text=True, timeout=10).strip()
+        probe = subprocess.run([sys.executable, "-IB", "-c", "import llama_cpp"], cwd=tmp,
+                               env=clean, timeout=10, capture_output=True)
+        require(probe.returncode == 0, "Local llama-cpp-python is unavailable")
     settings = dict(model=args.sha256, python=sys.version.split()[0], promptfoo=version,
                     seed=17, temperature=0, context=32768, limit=512, timeout=60, template="chatml")
     return measure(args, manifest, cases, display, save, seal, model, original, adapter, env, settings)
@@ -103,7 +107,7 @@ def measure(args, manifest, cases, display, save, seal, model, original, adapter
         for mapping in manifest["mapping"]:
             questions = {}
             packets.append(dict(language=args.language, axes=RULES["axes"],
-                                instructions=RULES[stage], independent=False, questions=questions))
+                                instructions=RULES[stage], questions=questions))
             for token, (name, swap) in sorted(mapping.items()):
                 case = display(cases[name], swap, stage)
                 trace = record["trace"][stage + "/" + token] = []

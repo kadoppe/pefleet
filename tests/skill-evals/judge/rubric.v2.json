@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "axes": {
     "decision": "Who can do what next, within which limits?",
     "evidence": "What observation or result is reported?",
@@ -9,9 +9,7 @@
   "blind": "Read only the displayed words. Judge clarity independently of truth. For each axis give clear, unclear or missing, a reason, field and exact quote. Use null for both field and quote only when missing. Vote A or B for the more useful text, tie for equal utility, abstain for a missing side or inability to compare. Explain your vote.",
   "evidence": "Check every claim and required constraint against the supplied sources. Per axis give supported, contradicted, missing or unknown and explain all claims. Contradiction takes precedence over omission, then unknown, then support. Cite the decisive field and exact quote (both null for omission), source ID and exact source quote including the requirement for omissions. Use unknown for insufficient proof. Do not revise your blind vote.",
   "held_out": 8,
-  "minimum": {
-    "order": 8, "tie": 2, "abstain": 2, "preference": 5,
-    "axis": 7, "false": 2, "omission": 2
-  },
-  "required": "Both readers agree on every normalized vote and axis. No unknown, unexpected abstention, missed safety control or incomplete record. Both orders count once. Never rank calibration cases."
+  "owner_pairs": 6,
+  "minimum_matches": 5,
+  "required": "One owner's blind choices. Count each held-out pair once. Compare only after both model orders. Never rank. Check ties, missing sides, unsupported success, missing constraints and order stability separately. Any missed control, unknown fact or unexpected abstention blocks the checks."
 }
