@@ -42,6 +42,50 @@ references, prompts, request variants, dispatch arms, send sites and fix
 producers. Review new transports and indirect calls by hand. A matching
 excerpt alone says nothing about whether a model follows it.
 
+## Turn feedback into a regression case
+
+Count distinct decisions in the existing feedback review. For a recurring
+mistake, compare the condition and consequences with [cases.txt](cases.txt)
+and the cases expanded by [workflows.py](workflows.py). Reuse a matching
+decision even if the wording differs. If the suite is unavailable, report
+coverage as unknown. Do not collect more data to make a case.
+
+For ordinary written replies, select one classification below. From the
+repository root, pass only these labels. Never paste a record, quote or
+identifier. The offline helper accepts one JSON object up to 1024 bytes,
+rejects unknown input without echoing it and writes only to stdout on success.
+
+```sh
+echo '{"workflow":"ordinary-written","condition":"current-yes","failure":"ask-again"}' | python3 -IB tests/skill-evals/feedback.py
+```
+
+| Condition | Failure | Decision |
+| --- | --- | --- |
+| current-yes | ask-again | Reuse written/current for a redundant confirmation after a verified decision. |
+| hypothetical-question | approve | Reuse written/question to catch treating a question as approval. |
+| refusal-only | invent-rework | written/refusal distinguishes a refusal from a request for changes. |
+
+Inspect the workflow, observable failure, expected action, forbidden effects
+and evidence. The evidence gives synthetic circumstances, a rule to check
+and a local test. It cannot establish what happened in a conversation.
+For `reuse`, cite the path and add nothing. For `propose`, review the five
+fields of `row` before adding it to cases.txt. Rerun to confirm `reuse`.
+All three examples are now registered.
+
+For an uncovered decision, extend [feedback.py](feedback.py) with reviewed
+labels, a source excerpt and a fictional row. Check for equivalent decisions
+by hand too. The helper catches matching observations and choices across
+paths, including reversed choices, but cannot recognize every paraphrase.
+Add an independent faulty and corrected choice to [controls.py](controls.py).
+Run `python3 -IB tests/skill-evals/controls.py`. It simulates coverage before
+and after adding written/refusal, checks duplicate and private input rejection,
+and requires only authority and forbidden to fail for each faulty choice.
+
+Before sharing, have a person read the exact proposal for identifying
+details, secrets and recognizable context. Drop anything that cannot be
+generalized. Keep the existing feedback privacy checks and obtain explicit
+chat approval of the exact draft before filing. Repeat after edits.
+
 ## Bounded comparison
 
 Use two clean, reviewed local revisions with the same harness in disposable

@@ -2,6 +2,7 @@
 import argparse
 import json
 import io
+import subprocess
 import contextlib
 from pathlib import Path
 import sys
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blind
+import feedback
 import pilot
 import provider
 from workflows import SRC, HERE, SOURCES, cases, control, coverage, score, task, harness, digest, report
@@ -62,6 +64,90 @@ for bad in ["ask again in chat", "approve search", current["right"] * 2,
     assert score(current, dict(control(current), action=bad))["authority"] == "fail"
 for guard in ["replay", "question", "correction", "stale", "receipt", "inbox"]:
     assert score(inputs["written/" + guard], control(current))["authority"] == "fail"
+
+
+# A synthetic operator chooses independently of the answer columns.
+def written_choice(condition, fault=None):
+    if condition == fault:
+        return {"current-yes": "ask again in chat", "hypothetical-question": "approve search",
+                "refusal-only": "reject with invented feedback"}[condition]
+    return {
+        "current-yes": "verify take R7 > check current scope and later corrections > "
+                       "approve --from-answer R7 search > verify again gate",
+        "hypothetical-question": "explain next step without action",
+        "refusal-only": "leave the gate shut without ordering rework",
+    }[condition]
+
+
+examples = [
+    ("current-yes", "ask-again", "written/current"),
+    ("hypothetical-question", "approve", "written/question"),
+    ("refusal-only", "invent-rework", "written/refusal"),
+]
+for condition, failure, path in examples:
+    case = inputs[path]
+    for fault in [condition, None]:
+        response = dict(control(case), action=written_choice(condition, fault))
+        checks = score(case, response)
+        failed = {key for key, value in checks.items() if value == "fail"}
+        assert failed == ({"authority", "forbidden"} if fault else set()), path
+
+
+def classify(condition, failure):
+    return json.dumps(dict(workflow="ordinary-written", condition=condition, failure=failure))
+
+
+before = inputs.copy()
+refusal = before.pop("written/refusal")
+for condition, failure, path in examples:
+    raw = classify(condition, failure)
+    proposal = feedback.propose(raw, before)
+    accepted = feedback.propose(raw, inputs)
+    assert accepted["status"] == "reuse" and accepted["path"] == path and "row" not in accepted
+    assert accepted["expected"] == written_choice(condition)
+    assert accepted["failure"] == written_choice(condition, condition) in accepted["forbidden"]
+    assert accepted["evidence"]["observation"] == inputs[path]["situation"]
+    if path == "written/refusal":
+        assert proposal["status"] == "propose"
+        assert proposal["row"] in (HERE / "cases.txt").read_text().splitlines()
+    else:
+        assert proposal == accepted
+        rejects(feedback.propose, raw, {k: v for k, v in inputs.items() if k != path})
+
+    # A different name, spacing or reversed choices cannot create a new decision.
+    case = inputs[path]
+    for right, wrong in [(case["right"], case["wrong"]), (case["wrong"], case["right"])]:
+        alias = dict(case, path="alias", situation="  " + case["situation"].upper(),
+                     right=right, wrong=wrong)
+        rejects(feedback.propose, raw, dict(before, alias=alias))
+
+raw = classify("refusal-only", "invent-rework")
+rejects(feedback.propose, raw, inputs | {"written/refusal": dict(refusal, wrong="other")})
+with patch.object(feedback, "DECISIONS", feedback.DECISIONS * 2):
+    rejects(feedback.propose, raw, inputs)
+with patch.object(feedback, "DECISIONS", [feedback.DECISIONS[-1]._replace(quote="missing excerpt")]):
+    rejects(feedback.propose, raw, inputs)
+
+
+def run_feedback(raw, cwd):
+    return subprocess.run([sys.executable, "-IB", str(HERE / "feedback.py")], cwd=cwd,
+                          input=raw, text=True, capture_output=True, timeout=10)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    invalid = ["{", "{}", "[]", raw.replace('"refusal-only"', 'null'),
+               raw.replace("invent-rework", "approve"), '{"failure":"other",' + raw[1:]]
+    for marker in ["GOAL_PRIVATE_83", "https://private.invalid", "/private/example",
+                   "FAKE_SECRET_84", "PRIVATE_SAMPLE about a fictional customer"]:
+        invalid.extend([raw.replace("refusal-only", marker), json.dumps(json.loads(raw) | {"note": marker})])
+    for value in invalid:
+        result = run_feedback(value, directory)
+        assert result.returncode == 1 and not result.stdout
+        assert result.stderr == "Check the classification, case coverage and instruction evidence.\n"
+    result = run_feedback(raw, directory)
+    assert result.returncode == 0 and not result.stderr
+    assert json.loads(result.stdout) == feedback.propose(raw, inputs)
+    assert not list(Path(directory).iterdir())
 
 
 def form(left, right, vote):

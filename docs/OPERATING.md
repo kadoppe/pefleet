@@ -226,6 +226,12 @@ In either plugin, describe what you want, for example “My reviews are scattere
 - **If the agent comes to it by itself,** Claude Code asks you before it uses this skill, unless your settings allow that. If you type its name, it reads without asking, and says first what.
 - **Without the GitHub CLI,** you get the text and the link to the form.
 
+For recurring inbox or operator mistakes, a draft can point to an existing
+[workflow test](../tests/skill-evals/README.md#turn-feedback-into-a-regression-case)
+or propose a fictional example for a missing decision. If the suite is
+unavailable, coverage stays unknown. Review the example for recognizable
+details along with the rest of the draft before sharing it.
+
 **Local rules and workarounds.** In Claude Code and Codex CLI, each feedback review looks for behavior that local instructions or settings supply even without an update. The agent compares safe summaries with the defaults of your version and [what a worker reads](PIPELINES.md#what-a-worker-reads). You can also ask just for this comparison without collecting history. Describe the effect without private details. The summary can reach the model. The comparison starts no commands and reads no raw configuration. Even `preview` can run `pefleet.conf`. If the effective instructions or settings are unknown, expect a gap in the report.
 
 A repeated correction can reveal a missing default or conflicting requirements. A stricter preference or project convention can be intentional. Reading the same rule again adds no occurrence. The agent counts distinct incidents and leaves private examples out of notes and drafts. It points out obsolete scripts or overrides privately.

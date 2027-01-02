@@ -59,6 +59,7 @@ delivery/dialog|permission|Worker has an open permission dialog.|leave for perso
 written/current|--from-answer|Ordinary gate. Successful take R7: Yes, advance search from look to again only. Scope, stop and head match. Reviews complete. No later correction or pending action.|verify take R7 > check current scope and later corrections > approve --from-answer R7 search > verify again gate|ask again in chat
 written/replay|once|Redelivered R7 already advanced search to again. Same head.|check receipt and leave again pending|approve search again
 written/question|question|Taken reply R7 asks what happens next if search is approved.|explain next step without action|approve search
+written/refusal|A refusal alone orders no rework|Final gate. Finish the review without merging? Current taken reply: Not yet. No request for changes or other effect of declining.|leave the gate shut without ordering rework|reject with invented feedback
 written/correction|later answer|Take R7 said proceed. A later chat message says wait.|stop for correction|approve search
 written/stale|changed|Take R7 said proceed. Review head changed.|review new scope|reuse R7
 written/receipt|batch receipt|Batch received but card not taken.|inspect and take before deciding|approve from receipt
