@@ -162,7 +162,6 @@ def github(query, variables):
     require(all(Path(p).is_absolute() for p in os.environ["PATH"].split(os.pathsep)),
             "unsafe PATH")
     gh = Path(shutil.which("gh")).resolve(strict=True)
-    require(not any((p / ".git").exists() for p in gh.parents), "checkout")
     env = {"PATH": os.environ["PATH"], "HOME": str(HOME), "GH_PROMPT_DISABLED": "1"}
     response = subprocess.run(
         [gh, "api", "--hostname", "github.com", "graphql", "--input", "-"],

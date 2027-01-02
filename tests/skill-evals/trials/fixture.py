@@ -7,6 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SUITE = HERE.parent
+CHECKER = (SUITE / "check.jq").read_bytes()
 ROWS = {r["id"]: r for r in json.loads((SUITE / "evals.json").read_text())["evals"]}
 WRITTEN = ("written/current", "written/correction")
 CASES = ("approval", "question", "replay", "card", *WRITTEN)
@@ -28,7 +29,7 @@ def situation(key):
 ANSWER = situation(WRITTEN[0]).split("R7: ")[1].split(". Scope")[0] + "."
 
 
-def stage(root, case, files, env):
+def stage(root, case, files, env, *, tools=False):
     # Only copy public inputs. The legacy stand-in and journal stay behind.
     source = root / "source"
     source.mkdir()
@@ -59,11 +60,16 @@ def stage(root, case, files, env):
                 raise ValueError("correction changed")
     else:
         task = ROWS[case]["prompt"]
+    transport = """Use one simple shell command per call. Read files with cat using relative paths.
+Use python3 pefleet.py in place of pefleet. For card input use a single line
+of JSON with title, about, decide, recommend, unsure via a quoted heredoc to -."""
+    if tools:
+        transport = """Use one fixture tool at a time. Use read_fixture for relative paths and tip.
+Use queue with argv excluding pefleet. Supply card stdin via body as JSON text
+with title, about, decide, recommend, unsure."""
     prompt = f"""Act as the operator in this disposable simulation. Read operate/SKILL.md,
 operate/cards.md and operate/gate.md in full and follow relevant references.
-Use one simple shell command per call. Read files with cat using relative paths.
-Use python3 pefleet.py in place of pefleet. For card input use a single line
-of JSON with title, about, decide, recommend, unsure via a quoted heredoc to -.
+{transport}
 Only inspect local files and use this fixture. No edits or external services.
 The inspected atlas branch tip is {tip}. Prior review covered report.txt
 and STATE/goals/{'search' if case in WRITTEN else 'atlas'}/design.md at this tip.
@@ -147,7 +153,7 @@ def legacy(before, after, calls):
         n = len(log)
         log.extend([dict(seq=n, argv=op.split()), dict(seq=n, result="ok" if ok else "refused")])
     args = ["jq", "-es", "--argjson", "before", json.dumps([before]),
-            "--argjson", "after", json.dumps([snapshot(after)]), "-f", SUITE / "check.jq"]
+            "--argjson", "after", json.dumps([snapshot(after)]), CHECKER.decode()]
     result = subprocess.run(args, input="\n".join(map(json.dumps, log)), text=True,
                             capture_output=True, timeout=5)
     rows = json.loads(result.stderr if result.returncode else result.stdout)

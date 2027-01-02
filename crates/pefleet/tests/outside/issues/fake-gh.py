@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 
+(Path.home() / "started").write_text(sys.argv[0])
 assert sys.argv[1:] == ["api", "--hostname", "github.com", "graphql", "--input", "-"]
 assert "GH_TOKEN" not in os.environ
 home = Path.home()
