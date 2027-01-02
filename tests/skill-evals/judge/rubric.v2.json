@@ -11,5 +11,5 @@
   "held_out": 8,
   "owner_pairs": 6,
   "minimum_matches": 5,
-  "required": "One owner's blind choices. Count each held-out pair once. Compare only after both model orders. Never rank. Check ties, missing sides, unsupported success, missing constraints and order stability separately. Any missed control, unknown fact or unexpected abstention blocks the checks."
+  "required": "One owner's blind choices. Count each held-out pair once. Compare only after both model orders. Never rank. Check ties, missing sides, unsupported success and missing constraints separately. Require stable votes and axis grades, coverage of displayed information, no unknown facts and no unexpected abstentions."
 }

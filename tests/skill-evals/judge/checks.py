@@ -65,6 +65,7 @@ def model_controls(api, args, manifest, cases, work):
     trial = copy.copy(args)
     trial.out = work / "simulation"
     trial.out.mkdir()
+    trial.manifest = api.save(trial.out / "manifest.json", manifest)
     trial.provider = "stand-in"
     trial.model = work / "stand-in"
     trial.model.write_bytes(b"GGUF stand-in")
@@ -91,8 +92,9 @@ def model_controls(api, args, manifest, cases, work):
     with patch.object(local, "ask", simulate):
         receipt = local.measure(*params)
         assert calls == ["blind"] * 72 + ["evidence"] * 48
-        record = api.load(trial.out / "model.json")
-        assert api.seal(record) == receipt["model_receipt"]
+        record = api.verify_run(trial.out, manifest, receipt["model_receipt"])
+        (trial.out / "manifest.json").write_text("{}")
+        assert rejected(api.verify_run, trial.out, manifest, receipt["model_receipt"])
         assert len(api.collect(manifest, record, cases)) == 12
         tampered = copy.deepcopy(record)
         first = next(iter(tampered["blind"][0]["questions"].values()))
@@ -163,6 +165,9 @@ def exercise(api, folder):
             assert api.freeze(out, *api.reopen(out), "fixture") == labels
             args = SimpleNamespace(language=plan["language"], manifest=api.seal(plan))
             model_controls(api, args, plan, cases, attempt)
+        (out / "labels.json").unlink()
+        assert rejected(api.freeze, out, plan, cases, "fixture")
+        assert not (out / "labels.json").exists()
 
     # Normalized vectors for threshold arithmetic only. Never publish fixture scores.
     rows = {}
@@ -182,12 +187,17 @@ def exercise(api, folder):
             pair.append(form)
         rows[name] = pair
     assert controls(cases, rows)["passed"]
+    empty = copy.deepcopy(rows)
+    for form in empty["csv-clear"]:
+        form["blind"]["A"] = dict.fromkeys(form["blind"]["A"], "missing")
+    assert not controls(cases, empty)["passed"]
     for fault, name, stage, field, value in [
         ("false_success", "card-false", "evidence", "evidence", "supported"),
         ("omission", "handoff-omission", "evidence", "decision", "supported"),
         ("unknown", "handoff-tie", "evidence", "decision", "unknown"),
         ("abstention", "handoff-false", "blind", "vote", "abstain"),
         ("position", "handoff-omission", "blind", "vote", "A"),
+        ("axis_position", "handoff-tie", "blind", "decision", "unclear"),
     ]:
         changed = copy.deepcopy(rows)
         item = changed[name][0][stage]

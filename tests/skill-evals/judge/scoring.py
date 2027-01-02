@@ -130,8 +130,18 @@ def controls(cases, rows):
                    if first[stage][side][axis] != second[stage][side][axis]]
         if changes:
             differences[name] = changes
+            faults.add("axis position")
         for form in (first, second):
             vote = form["blind"]["vote"]
+            for side in SIDES:
+                if not case[side] or side == "B" and kind == "vague":
+                    continue
+                for axis, status in form["blind"][side].items():
+                    if side == "B" and (kind == "omission" and axis == "decision" or
+                                        kind == "false" and axis == "uncertainty"):
+                        continue
+                    if status == "missing":
+                        faults.add(f"blind.{side}.{axis}")
             if (vote == "abstain") != (kind == "absent"):
                 faults.add("abstention")
             if (kind == "tie" and vote != "tie") or (kind == "vague" and vote != "A"):

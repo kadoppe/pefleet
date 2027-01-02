@@ -3,8 +3,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import secrets
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -142,9 +142,9 @@ def sheet(plan, cases):
             continue
         order.append((name, swap))
         pair = display(cases[name], swap, "blind")
-        lines.extend(["", f"{len(order)}  [ ]"])
+        lines.extend(["", "-" * 32, f"{len(order)}  [ ]"])
         for side in ("A", "B"):
-            lines.extend([side, *pair[side].values()])
+            lines.extend(["", side, *pair[side].values()])
     require(len(order) == RULES["owner_pairs"], "Wrong question count")
     return "\n".join(lines) + "\n", order
 
@@ -163,6 +163,7 @@ def prepare(out, language, folder):
     text, order = sheet(plan, cases)
     out.mkdir()
     if language == "ja":
+        (out / "review-ja.txt").write_text(legend, encoding="utf-8")
         for name, expected in zip(("ja.json", "held-ja.json"), translations):
             raw = (folder / name).read_bytes()
             require(hashlib.sha256(raw).hexdigest() == expected, "Translation changed")
@@ -199,17 +200,27 @@ def parse_choices(text, plan, cases):
     return choices
 
 
-def freeze(out, plan, cases, origin):
+def reading(out, plan, cases, origin):
     path = out / "review.txt"
     require(path.is_file() and not path.is_symlink() and path.stat().st_size < 65536,
             "Missing or invalid review sheet")
     text = path.read_text(encoding="utf-8-sig")
-    record = dict(plan=seal(plan), sheet=digest(text), origin=origin,
-                  choices=parse_choices(text, plan, cases))
+    return dict(plan=seal(plan), sheet=digest(text), origin=origin,
+                choices=parse_choices(text, plan, cases))
+
+
+def freeze(out, plan, cases, origin):
+    record = reading(out, plan, cases, origin)
     path = out / "labels.json"
+    receipt = out / "labels-receipt.json"
     if not path.exists():
+        require(not receipt.exists() and not any(out.glob("run-*")), "Restore the original labels")
         save(path, record)
     require(load(path) == record, "Frozen choices changed or wrong origin")
+    if not receipt.exists():
+        require(not any(out.glob("run-*")), "Restore the labels receipt")
+        save(receipt, seal(record))
+    require(load(receipt) == seal(record), "Frozen choices do not match receipt")
     return record
 
 
@@ -233,6 +244,15 @@ def collect(manifest, packets, cases):
     return rows
 
 
+def verify_run(out, manifest, receipt):
+    require(seal(load(out / "manifest.json")) == seal(manifest), "Run manifest changed")
+    model = load(out / "model.json")
+    require(seal(model) == receipt and model["manifest"] == seal(manifest)
+            and model["freeze"] == seal(model["blind"])
+            and model["blind"] == load(out / "model-blind.json"), "Wrong model receipt")
+    return model
+
+
 def evaluate(args, plan, cases, labels):
     from local import infer
     require(labels["origin"] == "owner", "Owner choices required")
@@ -243,11 +263,10 @@ def evaluate(args, plan, cases, labels):
     args.out = Path(tempfile.mkdtemp(dir=folder, prefix="run-"))
     args.manifest = save(args.out / "manifest.json", manifest)
     receipt = infer(args, manifest, cases, display, save, seal)["model_receipt"]
-    model = load(args.out / "model.json")
-    require(seal(model) == receipt and model["manifest"] == args.manifest
-            and model["provider"] == "llama-cpp" and model["freeze"] == seal(model["blind"])
-            and model["blind"] == load(args.out / "model-blind.json"), "Wrong model receipt")
-    require(reopen(folder) == (plan, cases) and freeze(folder, plan, cases, "owner") == labels
+    model = verify_run(args.out, manifest, receipt)
+    require(model["provider"] == "llama-cpp" and load(folder / "labels.json") == labels
+            and load(folder / "labels-receipt.json") == seal(labels)
+            and reopen(folder) == (plan, cases) and reading(folder, plan, cases, "owner") == labels
             and version() == manifest["files"], "Inputs changed during inference")
     rows = collect(manifest, model, cases)
     result = dict(scope="One owner on fixed examples only. No population inference.",

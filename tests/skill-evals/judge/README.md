@@ -40,7 +40,7 @@ python3 -IB "$judge" freeze --out "$OUT"
 ```
 
 This checks the six marks and the unchanged question text, restores the
-original sides and saves labels.json once. Keep the entire folder unchanged.
+original sides and saves labels.json and labels-receipt.json once. Keep the entire folder unchanged.
 A changed sheet, fixture, assignment or rubric stops evaluation. Restore
 the original from your local copy if needed. Only a new set needs new choices.
 These consistency checks cannot prove who filled in the sheet.
@@ -83,7 +83,8 @@ the same answers. Do not select only successful runs.
   the four CSV controls and eight held-out pairs, including two missing sides
   that only the model sees. Check failures for missed contradictions,
   omitted constraints, unexpected abstentions, ties and position effects.
-  The two orders contribute one case. axis_changes shows unstable grades.
+  The two orders contribute one case. Missing required blind readings
+  and unstable grades in axis_changes fail the controls.
   Text matching checks quotation and source identity. It cannot prove that
   every explanation is sound.
 - For reasons and exact quotes follow the mapping in manifest.json to the
