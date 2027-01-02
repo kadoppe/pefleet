@@ -350,6 +350,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         if !matches!(rest, [] | ["--here"] | ["--here", "--external"]) {
             return told("Use pehq");
         }
+        if screen::has_terminal() && rest != ["--here", "--external"] {
+            say(
+                "Cards are frozen here. Open pehq inbox through the trusted human launcher. Queue status follows.",
+            );
+            return show_list(&engine);
+        }
         return card::external(&engine, &["status"]);
     }
     if rest == ["--here", "--external"] {
@@ -1268,14 +1274,15 @@ fn settle_from(
 ) -> Result<crate::engine::Settled, crate::engine::Refused> {
     use crate::engine::AnswerSource;
     if let Some(AnswerSource::Operator(reference)) = source
-        && let Some(token) = reference.strip_prefix("pehq-")
+        && engine.settings.sandbox().is_some()
+        && cards::Cards::of(engine.settings.given.as_ref())?.external_only()
     {
         if card::worker(engine).is_some() {
             return Err("Only the operator can redeem a reservation"
                 .to_string()
                 .into());
         }
-        let proof = crate::external::Proof::prepare(engine, token, event)?;
+        let proof = crate::external::Proof::prepare(engine, reference, event)?;
         return engine.settle_answer(
             event,
             Some(AnswerSource::Migrated {

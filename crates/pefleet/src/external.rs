@@ -1,5 +1,5 @@
 //! One private subscriber per producer. The lease never blocks the queue.
-//! Only bindings, fingerprints and collection receipts survive a command.
+//! The sandbox migration also preserves pre-existing delivery evidence.
 mod migration;
 pub(crate) use migration::Proof;
 mod timeline;
@@ -226,6 +226,7 @@ impl<'a> Exchange<'a> {
         if init.is_some() {
             this.save()?
         }
+        this.verify_fence()?;
         if this.migration_complete() {
             let queue = e.store.read()?;
             for r in &mut this.data.events {
@@ -287,6 +288,9 @@ impl<'a> Exchange<'a> {
         Ok(())
     }
     pub fn drain(&mut self) -> Result<(), String> {
+        if self.data.migration.is_some() && !self.migration_complete() {
+            return Err("Finish the migration before draining".into());
+        }
         self.data.drain = true;
         self.save()
     }
@@ -345,6 +349,15 @@ impl<'a> Exchange<'a> {
             let _lock = self.e.lock()?;
             target(self.e, goal)?
         };
+        if self.migration_complete()
+            && self
+                .data
+                .migration
+                .as_ref()
+                .is_some_and(|m| m.protects(&c.id, bound.as_ref()))
+        {
+            return Err("A migration already owns this ID or stop".into());
+        }
         let hash = digest(json!(c).to_string());
         let proposal = self.prepare(&c, bound.as_ref(), local)?;
         let versions = self.data.cards.entry(c.id.clone()).or_default();
@@ -692,6 +705,14 @@ impl<'a> Exchange<'a> {
             result["prior"] = json!(receipt.state);
             result["state"] = json!("held");
         } else if let Some(token) = req.complete {
+            if self
+                .data
+                .migration
+                .as_ref()
+                .is_some_and(|m| m.transferred_review(id))
+            {
+                return Err("Only a queue result can complete a migrated review".into());
+            }
             if req.snapshot.is_none()
                 || receipt.state != State::Reserved
                 || receipt.reservation.as_deref()

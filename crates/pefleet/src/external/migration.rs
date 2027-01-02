@@ -24,7 +24,7 @@ pub(super) struct Trial {
 #[serde(deny_unknown_fields)]
 struct Item {
     file: String,
-    title_hash: String,
+    summary: String,
     kind: String,
     goal: Option<String>,
     snapshot: Option<String>,
@@ -33,6 +33,30 @@ struct Item {
     taken: bool,
     intent: bool,
     removed: bool,
+}
+
+impl Item {
+    fn check_target(&self, e: &Engine) -> Result<(), String> {
+        let Some(id) = self.goal.as_deref() else {
+            return if self.delivery["with"].is_null() {
+                Ok(())
+            } else {
+                Err(STALE.into())
+            };
+        };
+        let queue = e.store.read()?;
+        let g = queue.goal(id).ok_or(STALE)?;
+        if self.snapshot.as_ref() != Some(&digest(json!(g.json()).to_string()))
+            || self.delivery["stop"] != json!(Stop::of(g))
+            || self.delivery["commit"].as_str().unwrap_or_default()
+                != crate::facts::hear_branch_tip(&e.settings, g)?
+            || self.delivery["files"].as_str().unwrap_or_default()
+                != crate::facts::artifacts(&e.settings, g)
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -66,7 +90,55 @@ fn marker(dir: &Path) -> PathBuf {
     dir.join(".pehq")
 }
 
+fn route(c: &Source) -> Result<&'static str, String> {
+    use pefleet_kernel::cards::reconcile::{Record, State};
+    if let Some(ledger) = c.rest.get("operator_reconciliation") {
+        let records: BTreeMap<String, Record> =
+            serde_json::from_value(ledger.clone()).map_err(|_| HOLD)?;
+        if records.values().any(|r| r.state == State::Reserved) {
+            return Err("Reconcile the previous reservation before migration".into());
+        }
+        if records.values().any(|r| r.state == State::Held) {
+            return Ok("replacement");
+        }
+        if !records.is_empty() {
+            return Ok("answered");
+        }
+    }
+    if !c.answers.is_empty() {
+        return Ok("answered");
+    }
+    if !c.text.options.is_empty()
+        || c.to.is_some()
+        || c.with.is_some()
+        || c.text.blocks.is_some()
+        || c.text.pick.is_some()
+        || c.text.yes.is_some()
+        || (c.until().is_some() && c.text.wait_only != Some(true))
+    {
+        return Ok("replacement");
+    }
+    if c.text.wait_only == Some(true) {
+        return Ok("wait");
+    }
+    if c.stop.as_ref().is_some_and(|s| s.gate.is_some()) {
+        return Ok("review");
+    }
+    Ok("question")
+}
+
 impl Trial {
+    pub(super) fn transferred_review(&self, id: &str) -> bool {
+        self.items
+            .values()
+            .any(|item| item.kind == "review" && item.destination.as_deref() == Some(id))
+    }
+    pub(super) fn protects(&self, id: &str, target: Option<&Target>) -> bool {
+        self.items.values().any(|item| {
+            item.destination.as_deref() == Some(id)
+                || target.is_some_and(|t| item.snapshot.as_ref() == Some(&t.snapshot))
+        })
+    }
     fn validate(&mut self, input: &str) -> Result<Manifest, String> {
         let m: Manifest = serde_json::from_str(input).map_err(|_| PLAN)?;
         if m.audience != self.audience || m.rows.len() != self.items.len() {
@@ -92,11 +164,20 @@ impl Trial {
             } else {
                 &item.kind
             };
+            let body = json!(c);
             if !ids.insert(&c.id)
                 || c.revision != 1
                 || c.kind() != expected
                 || (item.kind != "replacement"
-                    && digest(json!(c)["title"].to_string()) != item.title_hash)
+                    && digest(
+                        json!([
+                            body["title"],
+                            body["context"],
+                            body["evidence"][0],
+                            body["risk"]
+                        ])
+                        .to_string(),
+                    ) != item.summary)
             {
                 return Err(PLAN.into());
             }
@@ -133,6 +214,20 @@ impl Trial {
 }
 
 impl Exchange<'_> {
+    pub(super) fn verify_fence(&self) -> Result<(), String> {
+        if let Some(t) = &self.data.migration
+            && t.dispatched
+        {
+            let root = self.e.settings.sandbox().ok_or(HOLD)?.state();
+            let dir = root.join("cards");
+            if identity(&dir, true)? != t.root {
+                return Err(HOLD.into());
+            }
+            identity(&marker(&dir), false)?;
+            identity(&root.join(".pehq-frozen"), false)?;
+        }
+        Ok(())
+    }
     pub(super) fn migration_complete(&self) -> bool {
         self.data
             .migration
@@ -161,7 +256,10 @@ impl Exchange<'_> {
             if file == ".lock" || file == ".pehq" {
                 continue;
             }
-            if file.starts_with(".open") && !flock::probe(&path).map_err(|_| IO)? {
+            if file.starts_with(".open")
+                && identity(&path, false).is_ok()
+                && !flock::probe(&path).map_err(|_| IO)?
+            {
                 continue;
             }
             if !file.ends_with(".json") {
@@ -196,27 +294,25 @@ impl Exchange<'_> {
             let goal = c.goal.as_deref();
             let bound = target(self.e, goal)?;
             if let Some(g) = goal
-                && (g != c.name || c.stop.is_none() || queue.goal(g).and_then(Stop::of) != c.stop)
+                && (g != c.name
+                    || c.stop.is_none()
+                    || queue.goal(g).and_then(Stop::of) != c.stop
+                    || c.fit(queue.goal(g), None, None) != pefleet_kernel::cards::Fit::Now)
             {
                 return Err(STALE.into());
             }
-            let kind = if !c.answers.is_empty() {
-                "answered"
-            } else if !c.text.options.is_empty()
-                || c.to.is_some()
-                || c.with.is_some()
-                || c.text.blocks.is_some()
-                || c.text.pick.is_some()
-                || c.text.yes.is_some()
+            if let Some(s) = &c.stop
+                && s.gate.is_some()
+                && crate::files::has_verdict(
+                    &self.e.settings.verdicts,
+                    &c.name,
+                    s.since.ok_or(HOLD)?,
+                )
+                .unwrap_or(true)
             {
-                "replacement"
-            } else if c.text.wait_only == Some(true) {
-                "wait"
-            } else if c.stop.as_ref().is_some_and(|s| s.gate.is_some()) {
-                "review"
-            } else {
-                "question"
-            };
+                return Err("Reconcile the pending gate verdict first".into());
+            }
+            let kind = route(&c)?;
             let snapshot = bound.map(|b| b.snapshot);
             let key = digest(json!([file, inode, digest(bytes), snapshot]).to_string());
             let delivery = json!({"answers":c.answers,"reference":cards::answer_ref(&c,&self.e.settings),
@@ -226,7 +322,10 @@ impl Exchange<'_> {
                 key,
                 Item {
                     file: file.into(),
-                    title_hash: digest(json!(c.text.title).to_string()),
+                    summary: digest(
+                        json!([c.text.title, c.text.purpose, c.text.about, c.text.unsure])
+                            .to_string(),
+                    ),
                     kind: kind.into(),
                     goal: c.goal,
                     snapshot,
@@ -262,11 +361,16 @@ impl Exchange<'_> {
         self.check()?;
         let dir = sandbox.state().join("cards");
         sandbox.need("migration cards", &dir)?;
-        if self.data.timeline.is_some() || self.data.drain {
+        if self.data.drain && !self.migration_complete() {
             return Err(HOLD.into());
         }
         if let ("setup", [audience]) = (op, args) {
             if !exchange_id(audience)
+                || self
+                    .data
+                    .timeline
+                    .as_ref()
+                    .is_some_and(|j| j.recipient != *audience)
                 || self.data.migration.is_some()
                 || !self.data.cards.is_empty()
             {
@@ -293,11 +397,28 @@ impl Exchange<'_> {
         if t.root != identity(&dir, true)? {
             return Err(HOLD.into());
         }
+        // Read work outside the queue lock. Check the same stop again below.
+        if let ("take", [key]) = (op, args) {
+            t.items.get(*key).ok_or(HOLD)?.check_target(self.e)?;
+        }
+        if matches!(op, "confirm" | "prepare-removal" | "resume") {
+            for item in t.items.values().filter(|i| !i.removed && i.goal.is_some()) {
+                item.check_target(self.e)?;
+            }
+        }
         let _lock = self.e.lock()?;
+        if owner(self.e)? != self.data.owner {
+            return Err(LOST.into());
+        }
+        identity(&dir.join(".lock"), false)?;
         let _cards = flock::reader(&dir.join(".lock"), true).map_err(|_| HOLD)?;
         let fence = marker(&dir);
+        let backup = sandbox.state().join(".pehq-frozen");
         if t.plan.is_empty() {
-            if fence.try_exists().map_err(|_| IO)? || !self.data.cards.is_empty() {
+            if fence.try_exists().map_err(|_| IO)?
+                || backup.try_exists().map_err(|_| IO)?
+                || !self.data.cards.is_empty()
+            {
                 return Err(HOLD.into());
             }
             t.items = self.inspect_sources(&dir)?;
@@ -305,6 +426,11 @@ impl Exchange<'_> {
                 return Ok(t.report());
             }
             t.validate(input)?;
+            if self.data.timeline.is_some()
+                && (t.items.len() != 1 || !t.items.values().all(|i| i.kind == "review"))
+            {
+                return Err("The sealed timeline requires one review".into());
+            }
             t.plan = digest(
                 json!([
                     self.data.owner,
@@ -325,23 +451,32 @@ impl Exchange<'_> {
         }
         if op == "freeze" && args == [t.plan.as_str()] && !t.dispatched {
             self.compare_sources(&dir, &t)?;
-            if !fence.try_exists().map_err(|_| IO)? {
+            for path in [&fence, &backup] {
+                if path.try_exists().map_err(|_| IO)? {
+                    identity(path, false)?;
+                    continue;
+                }
                 OpenOptions::new()
                     .create_new(true)
                     .write(true)
                     .mode(0o600)
-                    .open(&fence)
+                    .open(path)
                     .and_then(|f| f.sync_all())
                     .map_err(|_| IO)?;
-                sync_dir(&dir)?;
+                sync_dir(path.parent().ok_or(IO)?)?;
             }
             return Ok(t.report());
         }
         if op == "rollback" && args == [t.plan.as_str()] && !t.dispatched {
-            self.compare_sources(&dir, &t)?;
+            // Before dispatch no peer or delivery effect can have occurred.
+            // Never rewrite a source when abandoning an interrupted freeze.
             if fence.try_exists().map_err(|_| IO)? {
                 fs::remove_file(&fence).map_err(|_| IO)?;
                 sync_dir(&dir)?;
+            }
+            if backup.try_exists().map_err(|_| IO)? {
+                fs::remove_file(&backup).map_err(|_| IO)?;
+                sync_dir(&sandbox.state())?;
             }
             t.plan.clear();
             t.items.clear();
@@ -349,19 +484,43 @@ impl Exchange<'_> {
             return Ok(t.report());
         }
         identity(&fence, false)?;
+        identity(&backup, false)?;
         self.compare_sources(&dir, &t)?;
         if let ("inspect", [key]) = (op, args) {
             let i = t.items.get(*key).ok_or(HOLD)?;
-            if !i.removed || !i.delivery["program"].is_null() {
+            if !i.removed || !i.delivery["program"].is_null() || !i.delivery["worker"].is_null() {
                 return Err(HOLD.into());
             }
-            return Ok(json!({"record":i.delivery,"taken":i.taken,"authority":false}));
+            // Only the condition data enters the existing kernel projection.
+            let condition = if i.kind == "wait" {
+                let settings = &self.e.settings;
+                let mut condition =
+                    Place::of(settings)?.card(i.goal.as_deref().ok_or(HOLD)?, true, 0);
+                condition.stop =
+                    serde_json::from_value(i.delivery["stop"].clone()).map_err(|_| HOLD)?;
+                condition.rest =
+                    serde_json::from_value(i.delivery["facts"].clone()).map_err(|_| HOLD)?;
+                condition.text.wait_only = Some(true);
+                condition.view(
+                    Some(&self.e.store.read()?),
+                    &[],
+                    crate::engine::now(),
+                    &settings.follow,
+                    settings.kernel.watch_secs,
+                )
+            } else {
+                None
+            };
+            return Ok(
+                json!({"record":i.delivery,"condition":condition,"taken":i.taken,"authority":false}),
+            );
         }
         if let ("take", [key]) = (op, args) {
             let i = t.items.get_mut(*key).ok_or(HOLD)?;
             let d = &i.delivery;
             if !i.removed
                 || i.taken
+                || target(self.e, i.goal.as_deref())?.map(|g| g.snapshot) != i.snapshot
                 || i.kind != "answered"
                 || !d["program"].is_null()
                 || !d["worker"].is_null()
@@ -372,7 +531,16 @@ impl Exchange<'_> {
             {
                 return Err(HOLD.into());
             }
-            let answer = d["answers"][0].clone();
+            let mut answer = d["answers"][0].clone();
+            answer["fit"] = json!("now");
+            if i.goal.is_some() {
+                let reference = format!("import-{key}");
+                answer["answer_ref"] = json!(reference);
+                i.delivery["reference"] = json!(reference);
+                i.delivery["answers"][0]["taken_at"] = json!(crate::engine::now());
+                i.delivery["answers"][0]["taken_by"] = json!(self.e.asker());
+                i.delivery["answers"][0]["taken_stop"] = i.delivery["stop"].clone();
+            }
             i.taken = true;
             self.store_trial(&t)?;
             return Ok(answer);
@@ -443,6 +611,9 @@ impl Exchange<'_> {
             }
         }
         if matches!(op, "confirm" | "prepare-removal") && args == [&t.plan, &t.audience] {
+            if self.data.timeline.is_some() && self.timeline_status()?["acknowledged"] == 0 {
+                return Err("Publish and check the attested proposal before removal".into());
+            }
             t.confirmed = true;
             for item in t.items.values_mut() {
                 item.intent = true
@@ -485,7 +656,7 @@ pub(crate) struct Proof<'a> {
 impl<'a> Proof<'a> {
     pub fn prepare(
         e: &'a Engine,
-        token: &str,
+        reference: &str,
         event: &pefleet_kernel::Event,
     ) -> Result<Self, String> {
         use pefleet_kernel::Event;
@@ -497,16 +668,19 @@ impl<'a> Proof<'a> {
                 commit,
                 text,
                 ..
-            } if text.is_empty() => (goal, "approve", "approve", commit),
+            } if text.is_empty() => (goal, "approve", "approve", Some(commit)),
             Event::Reject {
                 goal,
                 commit,
                 to: None,
                 ..
-            } => (goal, "reject", "decline", commit),
+            } => (goal, "reject", "decline", Some(commit)),
+            Event::Continue { goal, .. } => (goal, "continue", "", None),
+            Event::Accept { goal, .. } => (goal, "accept", "", None),
             _ => return Err(STALE.into()),
         };
         let exchange = Exchange::open(e, None, None)?;
+        exchange.check()?;
         if !exchange.migration_complete() {
             return Err(HOLD.into());
         }
@@ -514,8 +688,38 @@ impl<'a> Proof<'a> {
         let item = trial
             .items
             .values()
-            .find(|i| i.goal.as_ref() == Some(goal) && i.kind == "review")
+            .find(|i| i.goal.as_ref() == Some(goal))
             .ok_or(STALE)?;
+        item.check_target(e)?;
+        if commit.is_some_and(|tip| item.delivery["commit"].as_str().unwrap_or_default() != tip) {
+            return Err(STALE.into());
+        }
+        if item.kind == "answered" {
+            let d = &item.delivery;
+            let answer = &d["answers"][0];
+            if d["reference"] != reference
+                || !d["program"].is_null()
+                || !d["worker"].is_null()
+                || !d["facts"]["operator_reconciliation"].is_null()
+                || d["answers"].as_array().is_none_or(|a| a.len() != 1)
+                || answer["taken_at"].is_null()
+                || answer["taken_stop"] != d["stop"]
+                || answer["taken_by"] != json!(e.asker())
+            {
+                return Err(STALE.into());
+            }
+            return Ok(Self {
+                snapshot: item.snapshot.clone().ok_or(HOLD)?,
+                reference: digest(json!([reference, answer["at"], answer["text"]]).to_string()),
+                revision: d["revision"].as_str().ok_or(HOLD)?.into(),
+                goal: goal.clone(),
+                exchange,
+            });
+        }
+        if item.kind != "review" || choice.is_empty() {
+            return Err(STALE.into());
+        }
+        let token = reference.strip_prefix("pehq-").ok_or(STALE)?;
         let id = item.destination.as_ref().ok_or(HOLD)?;
         let index = exchange
             .data
@@ -534,16 +738,6 @@ impl<'a> Proof<'a> {
             return Err(STALE.into());
         }
         exchange.current(id, 1)?;
-        let queue = e.store.read()?;
-        let g = queue.goal(goal).ok_or(STALE)?;
-        let tip = crate::facts::hear_branch_tip(&e.settings, g)?;
-        if &tip != commit
-            || item.delivery["commit"].as_str().unwrap_or_default() != tip
-            || item.delivery["files"].as_str().unwrap_or_default()
-                != crate::facts::artifacts(&e.settings, g)
-        {
-            return Err(STALE.into());
-        }
         Ok(Self {
             snapshot: item.snapshot.clone().ok_or(HOLD)?,
             reference: receipt.hash.clone(),

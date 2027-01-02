@@ -69,6 +69,7 @@ const OPEN: &str = ".open";
 
 pub struct Cards {
     dir: PathBuf,
+    sandbox: bool,
 }
 
 /// What tells this text from any other one, also from an earlier one of the same name. An answer is for one of them.
@@ -168,12 +169,24 @@ fn key_in(place: &str, kind: &str, name: &str) -> String {
 
 impl Cards {
     pub(crate) fn external_only(&self) -> bool {
-        self.dir.join(".pehq").try_exists().unwrap_or(true)
+        if !self.sandbox {
+            return false;
+        }
+        let present = |path: PathBuf| !matches!(path.symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound);
+        present(self.dir.join(".pehq"))
+            || self
+                .dir
+                .parent()
+                .is_some_and(|state| present(state.join(".pehq-frozen")))
     }
     pub fn of(given: Option<&Given>) -> Result<Cards, String> {
         let dir = given.and_then(queues::dir_of_user).ok_or(queues::NO_DIR)?;
         Ok(Cards {
             dir: dir.join("cards"),
+            sandbox: given.is_some_and(|g| {
+                g.environment
+                    .contains_key(std::ffi::OsStr::new(crate::sandbox::NAME))
+            }),
         })
     }
 
@@ -206,6 +219,9 @@ impl Cards {
 
     /// The open card with the same name and place as this one
     pub fn same(&self, card: &Card) -> Option<Card> {
+        if self.external_only() {
+            return None;
+        }
         read(&self.path(&key(card)))
     }
 
