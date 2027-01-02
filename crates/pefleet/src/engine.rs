@@ -578,6 +578,7 @@ impl Engine {
                         }
                         None => saved.flatten().and_then(|at| {
                             crate::files::claimed_answer(&self.settings.verdicts, event, at)
+                                .map(|(bytes, revision)| (digest(bytes), revision))
                         }),
                         _ => None,
                     };

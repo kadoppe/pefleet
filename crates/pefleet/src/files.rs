@@ -700,7 +700,7 @@ pub(crate) fn claimed_answer(
     dir: &Path,
     event: &pefleet_kernel::Event,
     at: i64,
-) -> Option<(String, String)> {
+) -> Option<(Vec<u8>, String)> {
     use pefleet_kernel::Event;
     let (goal, stop, by, approve) = match event {
         Event::Approve {
@@ -740,10 +740,7 @@ pub(crate) fn claimed_answer(
     {
         return None;
     }
-    Some((
-        crate::queues::digest(bytes),
-        v["card_revision"].as_str()?.to_owned(),
-    ))
+    Some((bytes, v["card_revision"].as_str()?.to_owned()))
 }
 
 /// Under the cards lock a new inbox verdict cannot appear. A round
