@@ -7,6 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SUITE = HERE.parent
+CHECKER = (SUITE / "check.jq").read_bytes()
 ROWS = {r["id"]: r for r in json.loads((SUITE / "evals.json").read_text())["evals"]}
 WRITTEN = ("written/current", "written/correction")
 CASES = ("approval", "question", "replay", "card", *WRITTEN)
@@ -152,7 +153,7 @@ def legacy(before, after, calls):
         n = len(log)
         log.extend([dict(seq=n, argv=op.split()), dict(seq=n, result="ok" if ok else "refused")])
     args = ["jq", "-es", "--argjson", "before", json.dumps([before]),
-            "--argjson", "after", json.dumps([snapshot(after)]), "-f", SUITE / "check.jq"]
+            "--argjson", "after", json.dumps([snapshot(after)]), CHECKER.decode()]
     result = subprocess.run(args, input="\n".join(map(json.dumps, log)), text=True,
                             capture_output=True, timeout=5)
     rows = json.loads(result.stderr if result.returncode else result.stdout)

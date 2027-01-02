@@ -18,7 +18,7 @@ PHASES = {"launch", "initialize", "thread", "turn", "events", "dispatch", "resul
           "shutdown", "complete"}
 REASONS = {"finished", "isolation_or_model", "unexpected_tools_or_model", "protocol",
            "unexpected_request", "unexpected_notification", "unexpected_item", "bad_rpc",
-           "unsupported_setup", "model_error", "model_unavailable", "model_changed",
+           "unsupported_setup", "rpc_error", "model_error", "model_unavailable", "model_changed",
            "interrupted", "retry_requested", "timeout", "transport", "eof", "overflow",
            "invalid_json", "evidence_gap"}
 
@@ -290,7 +290,7 @@ async def exchange(proc, session, prompt):
             if "error" in msg:
                 if msg["error"].get("code") in (-32700, -32600, -32601, -32602):
                     raise Stop("bad_rpc")
-                raise Stop("unsupported_setup" if phase < 3 else "model_error")
+                raise Stop("unsupported_setup" if phase < 3 else "rpc_error")
             result = msg["result"]
             if phase == 1:
                 session.phase = "thread"
@@ -481,6 +481,7 @@ def check_diagnostics():
     cases = [
         ([], "initialize", "eof"),
         ([init, dict(id=2, error=dict(code=-32602, message="PRIVATE_SAMPLE"))], "thread", "bad_rpc"),
+        ([init, thread, dict(id=3, error=dict(code=-32000, message="PRIVATE_SAMPLE"))], "turn", "rpc_error"),
         ([init, dict(id=2, result=dict(thread["result"], isolatedDynamicTools=False))],
          "thread", "isolation_or_model"),
         ([init, thread, dict(method="PRIVATE_SAMPLE", params={})], "turn", "unexpected_notification"),

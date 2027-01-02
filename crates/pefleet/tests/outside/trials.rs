@@ -42,6 +42,7 @@ fn isolated_workflow_controls() {
     assert_eq!(report["preflight"], "checked");
     assert_eq!(report["native_tools"], "checked");
     assert_eq!(report["codex_diagnostics"], "checked");
+    assert_eq!(report["scoring"], "checked");
     assert!(!report.to_string().contains("PRIVATE_SAMPLE"));
 }
 
@@ -102,4 +103,21 @@ fn codex_stdio_question_is_captured_and_replayed_offline() {
     assert_eq!(row["results"][0]["status"], "pass");
     assert_eq!(row["results"][0]["diagnostic"]["phase"], "complete");
     assert!(!report.to_string().contains("PRIVATE_SAMPLE"));
+    let mut args = row["replay"].as_str().unwrap().split_whitespace();
+    assert_eq!(args.next(), Some("python3"));
+    assert_eq!(args.next(), Some("-IB"));
+    assert_eq!(args.next(), Some("tests/skill-evals/trials/run.py"));
+    assert_eq!(args.next(), Some("compare"));
+    let replay = Command::new("python3")
+        .args(["-IB", "tests/skill-evals/trials/run.py", "compare"])
+        .args(args)
+        .env_clear()
+        .env("PATH", crate::common::path())
+        .current_dir(crate::common::root())
+        .output()
+        .unwrap();
+    assert!(replay.status.success(), "{replay:?}");
+    let outcome: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(outcome["mode"], "control");
+    assert_eq!(outcome["results"], row["results"]);
 }

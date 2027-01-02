@@ -256,7 +256,9 @@ event reading, tool dispatch, result handling or shutdown. Only fixed
 labels are retained. No server error text, raw payloads or request IDs
 are saved. Setup or model mismatch blocks the run. Transport, EOF and
 timeout indicate a broken exchange. Invalid JSON, bad RPC and unexpected
-events mark protocol gaps. A model error or announced retry stops the
+events mark protocol gaps. A generic turn RPC error stays unclassified
+as `rpc_error`. Disconnected Codex handshake failures report the phase
+and reason with a `preflight_` prefix. A model error or announced retry stops the
 client. Even clean termination can leave an evidence gap. Never infer
 that no write was attempted from an empty journal. Preserve the original
 bundle and use its exact harness revision for replay. Do not rerun a

@@ -30,7 +30,7 @@ def sources():
 STARTUP = {p: p.read_bytes() for p in sources()} if sys.argv[1:2] == ["mac"] else None
 sys.path.insert(0, str(HERE))
 from collect import BWRAP, LIMIT, PROFILE, trial
-from fixture import CASES, SKILLS, WRITTEN
+from fixture import CASES, CHECKER, SKILLS, WRITTEN
 from isolation import blocker, dedicated, host
 from trace import digest, replay, wire
 
@@ -170,6 +170,31 @@ def controls():
     report["native_tools"] = "checked"
     check_diagnostics()
     report["codex_diagnostics"] = "checked"
+    import mac
+    from contextlib import redirect_stderr
+    api = sys.modules[__name__]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        with (patch.object(api, "ROOT", root), redirect_stderr(io.StringIO()),
+              patch.object(mac, "execute", side_effect=KeyboardInterrupt),
+              patch.object(mac, "summarize", side_effect=subprocess.TimeoutExpired("jq", 5)) as score):
+            try:
+                mac.capture(api, dict(cells=[dict(cli="codex")]), "control", None, {}, {})
+            except KeyboardInterrupt:
+                score.assert_not_called()
+            else:
+                raise RuntimeError("lost cancellation")
+        manifest = dict(mode="control", cells=[{}], harness=harness())
+        plan_id = write(root / "plan.json", manifest)
+        with (patch.object(api, "read_cell", return_value=(None, dict(status="pass"))),
+              patch.object(api, "harness", return_value="changed")):
+            try:
+                mac.summarize(api, root, manifest, plan_id)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("accepted changed scorer")
+    report["scoring"] = "checked"
     return report
 
 
@@ -182,6 +207,8 @@ def inspect(record):
 def harness(captured=None):
     if captured is None:
         captured = {p: p.read_bytes() for p in sources()}
+    if captured[SUITE / "check.jq"] != CHECKER:
+        raise ValueError("scorer drift")
     return digest(wire({p.name: digest(body) for p, body in captured.items()}).encode())
 
 
@@ -384,6 +411,7 @@ def read_cell(directory, manifest, plan_id, index):
         if manifest.get("version") == 2:
             from native import PHASES, REASONS
             if (record["phase"] not in PHASES or record["exit"] not in REASONS
+                    or (record["exit"] == "finished" and record["phase"] != "complete")
                     or control != (record["settings"]["transport"] == "stdio-control")):
                 raise ValueError("diagnostic")
             outcome["diagnostic"] = dict(phase=record["phase"], reason=record["exit"])

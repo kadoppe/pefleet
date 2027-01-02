@@ -67,8 +67,9 @@ def inspect_cli(cli, binary):
                 if "isolatedDynamicTools" not in json.loads(source.read_bytes())["properties"]:
                     return settings, "missing_isolated_dynamic_tools"
             session = Session(cli, settings, {}, {})
-            if asyncio.run(launch(cli, binary, Path(temp), env, None, session)) != "finished":
-                return settings, "isolated_thread_unavailable"
+            status = asyncio.run(launch(cli, binary, Path(temp), env, None, session))
+            if status != "finished":
+                return settings, f"preflight_{session.phase}_{status}"
         else:
             help_text = metadata("--help")
             for flag in ("restricted", "strict-mcp-config", "no-session-persistence", "tools"):
@@ -133,6 +134,8 @@ def summarize(api, directory, manifest, plan_id):
                     {k: v for k, v in b["files"].items() if not k.startswith("operate/")}):
                 count += 1
     passed = all(r["status"] == "pass" for r in results) and (smoke or count == len(CASES))
+    require(api.harness() == manifest["harness"]
+            and digest((directory / "plan.json").read_bytes()) == plan_id)
     return dict(mode=manifest["mode"], status="pass" if passed else "incomplete_or_failed",
                 matched=count, unrun=sum(r["status"] == "not_run" for r in results),
                 missing=sum(r.get("reason") == "missing" for r in results), results=results)
@@ -206,8 +209,13 @@ def capture(api, manifest, mode, binary, settings, report):
                     break
             else:
                 report.pop("reason")
-    finally:
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RuntimeError):
+        # Score partial runs, but never mask cancellation with a second failure.
+        report["reason"] = "preparation_or_input"
         report.update(summarize(api, directory, manifest, plan_id))
+        report["status"] = "incomplete_or_failed"
+        raise
+    report.update(summarize(api, directory, manifest, plan_id))
 
 
 def run(api, args):
