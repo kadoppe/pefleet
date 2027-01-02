@@ -426,3 +426,60 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         assert_eq!(read(&skill), "unstaged");
     });
 }
+
+#[test]
+fn optional_validator_checks_only_the_six_committed_skills() {
+    use crate::common::{script, write};
+    use std::process::Command;
+
+    play_on_one_terminal(|s| {
+        s.repository();
+        let dir = s.dir();
+        for name in [
+            "add-goals",
+            "give-feedback",
+            "guide",
+            "learn",
+            "operate",
+            "setup",
+        ] {
+            write(
+                &dir.join(format!("claude-plugin/skills/{name}/SKILL.md")),
+                "committed",
+            );
+        }
+        s.git("add claude-plugin");
+        s.git("commit -qm skills");
+        write(&dir.join("claude-plugin/skills/guide/SKILL.md"), "edited");
+        write(&dir.join("claude-plugin/skills/local/SKILL.md"), "private");
+        script(
+            &dir.join("npm"),
+            "#!/bin/bash\n[[ $1 == ci && $* == *--ignore-scripts* ]]",
+        );
+        script(
+            &dir.join("node"),
+            r#"#!/bin/bash
+[[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
+[[ $(cat "$3/guide/SKILL.md") == committed && ! -e "$3/local" ]] || exit 2
+printf '%s\n' "$3"/* | jq -Rn '[inputs | {path:.,report:{stats:{files:1},findings:[],blocked:[],skipped:[]}}]'
+"#,
+        );
+        let mut path = dir.as_os_str().to_owned();
+        path.push(":");
+        path.push(crate::common::path());
+        let check = || {
+            Command::new(root().join("tests/skill-validator/check.sh"))
+                .current_dir(&dir)
+                .env("PATH", &path)
+                .output()
+                .unwrap()
+                .status
+                .code()
+        };
+        assert_eq!(check(), Some(0));
+        script(&dir.join("node"), "#!/bin/bash\necho '[]'");
+        assert_eq!(check(), Some(2));
+        script(&dir.join("node"), "#!/bin/bash\nexit 1");
+        assert_eq!(check(), Some(2));
+    });
+}
