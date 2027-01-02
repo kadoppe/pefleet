@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Lint the index in both CI and hk. Never stage, stash or install anything.
+# CI and hk run without arguments, offline.
 set -euo pipefail
 
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --with-skill-validator ) ]]; then
+  echo "Usage: $0 [--with-skill-validator]" >&2
+  exit 2
+fi
+export GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
 export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
-# Bound tool lookups and both agnix calls on macOS and Linux.
+# Bound tool lookups and checks on macOS and Linux.
 bounded() {
   perl -e 'alarm 30; exec {$ARGV[0]} @ARGV or die $!' -- "$@"
+}
+
+isolated() {
+  bounded env -i PATH="$PATH" HOME="$snapshot/home" MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false "$@"
 }
 
 staged_agnix_version() {
@@ -30,6 +39,27 @@ export GIT_INDEX_FILE="$snapshot/index"
 if ! pin=$(staged_agnix_version); then
   echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
   exit 1
+fi
+
+if (( $# )); then
+  trap 'echo "Skill Validator unavailable or scan incomplete." >&2; exit 2' ERR
+  # Count staged files independently of CLI discovery and reject unexpected roots.
+  git ls-files -sz -- claude-plugin/skills | perl -0ne '
+    m{^100(?:644|755) \w+ 0\t(claude-plugin/skills/(?:add-goals|give-feedback|guide|learn|operate|setup))/(.*)\x00$}s
+      or die "Unexpected staged skill path or mode\n";
+    $count{$1}++;
+    $main{$1}++ if $2 eq "SKILL.md";
+    END {
+      keys(%main) == 6 or die "Expected six staged SKILL.md files\n";
+      print "$_\t$count{$_}\n" for sort keys %main;
+    }
+  ' > "$snapshot/expected"
+  # Fetch locked packages before writing the skill files.
+  mkdir "$snapshot/home" "$snapshot/tool"
+  for manifest in package.json package-lock.json; do
+    git cat-file blob ":tests/lint-agent-instructions/$manifest" > "$snapshot/tool/$manifest"
+  done
+  (cd "$snapshot/tool" && isolated npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier)
 fi
 
 # Read blobs directly. Checkout would apply unstaged attributes and filters.
@@ -69,7 +99,28 @@ if ! jq -se --argjson expected "$((skills + 2))" '
   length == 1 and (.[0] | .files_checked == $expected and .summary.errors == 0 and .summary.warnings == 0)
 ' report.json >/dev/null; then
   echo "Expected $((skills + 2)) files and no errors or warnings. Trim redundant instructions for AS-021." >&2
-  exit 1
+  status=1
+elif (( status == 0 )); then
+  echo "Checked $((skills)) skill files and both agent rules."
 fi
-if (( status != 0 )); then exit "$status"; fi
-echo "Checked $((skills)) skill files and both agent rules."
+if (( $# == 0 )); then exit "$status"; fi
+
+agnix_status=$status
+status=0
+isolated node tool/node_modules/@skillland/validator/dist/cli.js check claude-plugin/skills --json > report || status=$?
+jq -r 'def present: type == "string" and length > 0;
+  .[] | .path as $dir | .report.findings[] |
+  if ((.ruleId | present) and (.message | present) and (.fix | present)
+      and (.severity | IN("error", "warning", "info", "note"))) then
+    "\($dir)/SKILL.md:\(.line // "-") \(.severity) \(.ruleId) \(.message) \(.fix) https://skillland.io/validate/rules/\(.ruleId)"
+  else error("Malformed finding for " + $dir) end' report
+jq -se --rawfile expected expected --argjson status "$status" '
+  length == 1 and (.[0] |
+    (map([.path, .report.stats.files]) | sort) ==
+      ($expected | split("\n") | map(select(length > 0) | split("\t") | [.[0], (.[1]|tonumber)]) | sort)
+    and all(.[]; .report | .blocked == [] and .skipped == [] and (.findings | type == "array"))
+    and ($status == (if any(.[].report.findings[]; .severity == "error") then 1 else 0 end)))
+' report >/dev/null
+echo "Checked six skills. See rule links for sources."
+if (( agnix_status != 0 )); then exit "$agnix_status"; fi
+exit "$status"

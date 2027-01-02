@@ -428,7 +428,7 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
 }
 
 #[test]
-fn optional_validator_checks_only_the_six_committed_skills() {
+fn optional_validator_shares_the_staged_skills_with_agnix() {
     use crate::common::{script, write};
     use std::process::Command;
 
@@ -445,43 +445,74 @@ fn optional_validator_checks_only_the_six_committed_skills() {
         ] {
             write(
                 &dir.join(format!("claude-plugin/skills/{name}/SKILL.md")),
-                "committed",
+                "staged",
             );
         }
-        s.git("add claude-plugin");
-        s.git("commit -qm skills");
+        write(&dir.join("CLAUDE.md"), "Rules");
+        std::os::unix::fs::symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
+        write(&dir.join("mise.toml"), "pin");
+        let lock = dir.join("tests/lint-agent-instructions/package-lock.json");
+        write(&lock, "locked");
+        write(
+            &dir.join("tests/lint-agent-instructions/package.json"),
+            "{}",
+        );
+        s.git("add claude-plugin CLAUDE.md AGENTS.md mise.toml tests/lint-agent-instructions");
+        write(&lock, "edited");
         write(&dir.join("claude-plugin/skills/guide/SKILL.md"), "edited");
         write(&dir.join("claude-plugin/skills/local/SKILL.md"), "private");
+        script(&dir.join("mise"), "#!/bin/bash\necho 1.2.3");
+        script(
+            &dir.join("agnix"),
+            r#"#!/bin/bash
+if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
+[[ $(cat claude-plugin/skills/guide/SKILL.md) == staged ]] || exit 2
+echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
+"#,
+        );
         script(
             &dir.join("npm"),
-            "#!/bin/bash\n[[ $1 == ci && $* == *--ignore-scripts* ]]",
+            r#"#!/bin/bash
+touch "$0.called"
+[[ $1 == ci && $* == *--ignore-scripts* && $(cat package-lock.json) == locked ]]"#,
         );
         script(
             &dir.join("node"),
             r#"#!/bin/bash
 [[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
-[[ $(cat "$3/guide/SKILL.md") == committed && ! -e "$3/local" ]] || exit 2
+[[ $(cat "$3/guide/SKILL.md") == staged && ! -e "$3/local" ]] || exit 2
 printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs | {path:.,report:{stats:{files:1},$findings,blocked:[],skipped:[]}}]'
 "#,
         );
         let mut path = dir.as_os_str().to_owned();
         path.push(":");
         path.push(crate::common::path());
-        let check = |findings: &str| {
+        let check = |args: &[&str], warnings: &str, findings: &str| {
             write(&dir.join("node.findings"), findings);
-            Command::new(root().join("tests/skill-validator/check.sh"))
+            Command::new(root().join("tests/lint-agent-instructions.sh"))
+                .args(args)
                 .current_dir(&dir)
                 .env("PATH", &path)
+                .env("WARN", warnings)
                 .output()
                 .unwrap()
                 .status
                 .code()
         };
-        assert_eq!(check("[]"), Some(0));
-        assert_eq!(check("[{}]"), Some(2));
+        assert_eq!(check(&[], "0", "[]"), Some(0));
+        assert_eq!(check(&["--unknown"], "0", "[]"), Some(2));
+        assert!(!dir.join("npm.called").exists());
+        let both = &["--with-skill-validator"];
+        assert_eq!(check(both, "0", "[]"), Some(0));
+        assert!(dir.join("npm.called").exists());
+        assert_eq!(check(both, "1", "[]"), Some(1));
+        assert_eq!(check(both, "0", "[{}]"), Some(2));
+        s.git("add claude-plugin/skills/local");
+        assert_eq!(check(both, "0", "[]"), Some(2));
+        s.git("rm --cached claude-plugin/skills/local/SKILL.md");
         script(&dir.join("node"), "#!/bin/bash\necho '[]'");
-        assert_eq!(check("[]"), Some(2));
+        assert_eq!(check(both, "0", "[]"), Some(2));
         script(&dir.join("node"), "#!/bin/bash\nexit 1");
-        assert_eq!(check("[]"), Some(2));
+        assert_eq!(check(both, "0", "[]"), Some(2));
     });
 }
