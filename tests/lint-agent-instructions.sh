@@ -96,8 +96,8 @@ validator_tools() {
   materialize mise.skills.lock "$deps/package.json" "$deps/aube-lock.yaml"
   test -s "$tree/mise.skills.lock"
   test -s "$tree/$deps/package.json"
-  node=$(cd "$tree" && bounded mise -E skills --locked where node)/bin/node || return 2
-  package=$(cd "$tree" && bounded mise -E skills --locked where npm:@skillland/validator)/node_modules/@skillland/validator || return 2
+  node=$(cd "$tree" && bounded mise -E skills --locked where node)/bin/node
+  package=$(cd "$tree" && bounded mise -E skills --locked where npm:@skillland/validator)/node_modules/@skillland/validator
   mkdir "$snapshot/home"
   bounded env -i HOME="$snapshot/home" "$node" --version | cmp -s - <(echo "v$node_pin")
   jq -e --arg pin "$pin" '.name == "@skillland/validator" and .version == $pin' "$package/package.json" >/dev/null
@@ -119,9 +119,9 @@ lint_skill_validator() {
       print "$_\t$count{$_}\n" for sort keys %main;
     }
   ' > "$snapshot/expected"
-  trap 'echo "Check staged pins and run mise -E skills install --locked node npm:@skillland/validator." >&2; exit 2' ERR
+  trap 'echo "Check staged pins and run mise -E skills install --locked node npm:@skillland/validator." >&2' EXIT
   validator_tools
-  trap 'exit 2' ERR
+  trap - EXIT
   materialize claude-plugin/skills
   cd "$tree"
   status=0
