@@ -86,10 +86,16 @@ done
 mkdir -p "$1"
 printf 'fmt 0 1\nclippy 0 1\nbuild 0 1\ncargo 0 1\n' > "$1/results"
 {
-  echo 'ok parts test, 1 s'
-  if [ ! -e "$TOOLS/partial" ]; then echo 'ok outside test, 1 s'; fi
+  echo 'ok parts (test), 1 s'
+  if [ ! -e "$TOOLS/partial" ]; then echo 'ok outside (test), 1 s'; fi
   echo 'test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
-  echo 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
+  if [ -e "$TOOLS/skip" ]; then
+    echo 'test documents::links_lead_somewhere ... ignored'
+  else
+    echo 'test inbox::pehq::local::rust_peer ... ignored, set PEHQ_TEST_BIN to the pinned disposable Rust build'
+  fi
+  echo 'test inbox::pehq::local::rust_inbox ... ignored, set PEHQ_TEST_BIN to the disposable inbox and admission build'
+  echo 'test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.01s'
   echo 'all test programs passed, 1 s'
 } > "$1/cargo.txt"
 [ ! -e "$TOOLS/missing" ] || exit 0
@@ -109,6 +115,9 @@ printf '| cargo | ok 7 passed, 0 failed | 1 s |\nCommit %s, 4 s in all. Outputs:
 
     fn command(&self, op: &str) -> Command {
         let mut cmd = Command::new("python3");
+        let mut path = self.tools.clone().into_os_string();
+        path.push(":");
+        path.push(crate::common::path());
         for (key, val) in git_env() {
             if let Some(v) = val {
                 cmd.env(key, v);
@@ -120,14 +129,7 @@ printf '| cargo | ok 7 passed, 0 failed | 1 s |\nCommit %s, 4 s in all. Outputs:
             .arg(helper())
             .arg(op)
             .env("TOOLS", &self.tools)
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}",
-                    self.tools.display(),
-                    std::env::var("PATH").unwrap()
-                ),
-            );
+            .env("PATH", path);
         match op {
             "land" | "quick" => {
                 cmd.current_dir(self.main.join("../work"))
@@ -249,7 +251,7 @@ fn interrupted_verification_holds_new_work_until_repair() {
         s.run("tick");
         assert_eq!(s.status("blocked"), "park");
         p.remove("fail");
-        for problem in ["missing", "partial", "mixed"] {
+        for problem in ["missing", "partial", "mixed", "skip"] {
             p.mark(problem);
             p.run("verify", false);
             p.run("guard", false);

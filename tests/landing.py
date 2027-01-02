@@ -298,10 +298,17 @@ class Pilot:
                 for name, row in zip(("fmt", "clippy", "build", "cargo"), rows)),
                 "invalid suite results")
         cargo = (out / "cargo.txt").read_text()
-        ran = sorted(re.findall(r"^ok (.+), \d+ s$", cargo, re.M))
-        totals = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; "
+        ran = sorted(name + " " + kind for name, kind in
+                     re.findall(r"^ok (\S+) \((\w+)\), \d+ s$", cargo, re.M))
+        totals = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; "
                             r"0 measured; 0 filtered out;", cargo, re.M)
-        count = sum(map(int, totals))
+        count = sum(int(passed) for passed, _ in totals)
+        # Only the optional integration with a separate disposable peer is
+        # ignored by the ordinary local suite. Never count it as a pass.
+        ignored = re.findall(r"^test (\S+) \.\.\. ignored", cargo, re.M)
+        optional = {"inbox::pehq::local::rust_peer", "inbox::pehq::local::rust_inbox"}
+        require(sum(int(skipped) for _, skipped in totals) == len(ignored) == len(set(ignored))
+                and set(ignored) <= optional, "unexpected ignored test")
         require(ran == state["programs"] and len(totals) >= len(ran) and count > 0
                 and len(totals) == len(re.findall("^test result:", cargo, re.M))
                 and not re.search(r"^FAILED| \.\.\. FAILED$", cargo, re.M)
