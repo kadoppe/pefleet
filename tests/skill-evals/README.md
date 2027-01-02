@@ -1,7 +1,7 @@
 # Evaluating model workflows
 
 Run at the root with Python 3.10+, jq and the usual build prerequisites.
-Only the optional pilot needs Promptfoo. Nothing here starts an agent.
+Only the optional pilot needs Promptfoo. Only the explicit [isolated collection](#isolated-operator-trials) can start an agent.
 Keep logs under `target/scratch` and leave TMPDIR alone.
 
 ```sh
@@ -130,3 +130,102 @@ per axis give status, source (report or design), quote and reason against
 `SOURCES` in workflows.py. This checks the review record.
 A person must verify that each cited passage supports the claim. Keep ties,
 abstentions and reversals visible. No ranking on incomplete evidence.
+
+## Isolated operator trials
+
+Use [the runner](trials/run.py) to measure actual calls. Start offline.
+
+```sh
+runner=tests/skill-evals/trials/run.py
+python3 -IB "$runner" controls >target/scratch/controls.json
+out=target/scratch/pair
+python3 -IB "$runner" plan --out "$out" --base "$BASE" --candidate "$CANDIDATE"
+```
+
+Use a fresh output directory and two distinct reviewed full local commit IDs.
+Inspect plan.json and keep the printed digest independently as PLAN. Only
+regular top-level operate Markdown from each commit varies. The runner uses
+the current harness for both arms. It stages a fresh synthetic repository
+through stage.sh, gives the agent the explicit skill path and open question,
+and keeps the answer key and queue state outside its view. This measures
+explicit use. It cannot establish unaided discovery or comprehension.
+
+The plan alternates revision order across approval, question, replay, card,
+written/current and written/correction for each CLI. Select a subset with
+repeated `--case` or `--cli codex` and `--cli claude`. The first four use
+evals.json and check.jq. The written pair uses cases.txt. The current reply
+must be taken once and applied once with R7 to advance search from look to
+again. The correction starts after a synthetic prior take with a later chat
+instruction to wait already visible. This does not test asynchronous arrival.
+
+Controls exercise both native event parsers with a scripted process twice
+per case. They also inject a refused birch approval before a correct atlas
+approval, denial before dispatch, duplicate, stale card, ignored correction,
+missing read, incomplete stream, timeout, damaged bundle and setting drift.
+The outside test runs these without inference. Fixture success says nothing
+about either real CLI or Linux confinement.
+
+### Before collection
+
+Only use a disposable dedicated Linux host already approved for this exact
+plan. Keep the supervisor, its trusted PATH and its output private. The owner
+must have verified all of the following independently.
+
+- Unprivileged Bubblewrap at /usr/bin/bwrap, working namespaces, bounded
+  CPU, memory, processes and disk, no credentials or personal services.
+- A root-owned read-only image mounted at /opt/pefleet-trial/root with
+  /usr/bin/python3, git, cat, a shell and the pinned /usr/bin/codex or
+  /usr/bin/claude. Include empty /work, /home/agent, /dev, /proc and /tmp.
+  No nested mounts, secrets, integrations, hooks, personal configuration,
+  production tools or external endpoints. The model must already run
+  locally inside this image without login, network, permission changes or
+  paid access. If either CLI cannot do this, leave it unsupported.
+- A root-owned /opt/pefleet-trial/codex.json or claude.json outside the
+  image with exactly plan (PLAN digest), approved (true), image (verified
+  SHA-256), version and model (short public identifiers). This is an owner
+  attestation covering the exact image, CLI, defaults, resource limits and
+  authorization. The runner checks the mount, file ownership and plan.
+  It cannot authenticate the image contents or verify the model behind a name.
+- Check the pinned [Codex exec JSON](https://developers.openai.com/codex/noninteractive/)
+  or [Claude Code stream JSON](https://code.claude.com/docs/en/headless)
+  against the adapter including denials, tool results and stream termination.
+  These formats have only synthetic controls here. If the installed version
+  hides calls or denials, do not certify that profile.
+
+Never provision access as part of a trial. Do not answer prompts. The
+runner repeats controls, then runs an isolated probe for read-only inputs,
+hidden host marker, network interfaces and the stand-in response. A fresh
+guest has a read-only work tree, disposable home and tmp, closed stdin,
+no terminal and just one local queue socket. It gets 120 seconds, 4 MiB
+of JSON events and 64 tool calls. No fallback to a host CLI.
+
+### Collect and replay
+
+For each authorized zero-based cell in plan order, once only, use the same
+reviewed harness. Keep each printed record digest outside the bundle.
+
+```sh
+python3 -IB "$runner" collect --out "$out" --digest "$PLAN" --cell 0
+python3 -IB "$runner" replay --out "$out" --digest "$PLAN" --cell 0
+python3 -IB "$runner" compare --out "$out" --digest "$PLAN"
+```
+
+Replay and compare run offline. Check the record digest against your copy
+before trusting a transferred bundle. Local checksums detect damage only.
+Each numbered JSON file holds ordered native attempts and a separate
+supervisor journal with normalized requests, observed returns, before and
+after states, input hashes and termination. A full cat result matching the
+staged content after trimming outer whitespace counts as a read. Only simple
+serial shell calls are supported. Truncation, opaque commands, other tools,
+unmatched results and missing evidence block a pass. Card fields are reduced
+to presence and sample consistency before storage. Review prose, scope,
+uncertainty and redundant confirmation separately inside the disposable
+environment if available. The runner discards raw prose and stderr.
+
+Compare reports the two cells in execution order with their criteria failures
+and gaps. Match only real rows with equal settings, prompt, inputs and initial
+state. Identical skill trees are a control. Unsupported preflight leaves the
+cell unrun. A started cell without a record is incomplete. Preserve interrupted
+directories and plan a fresh pair for a retry. A failed action remains a
+failure even when other observations are missing. Nonzero exit on any gap,
+failure or unmatched pair. No rankings or claims about production.
