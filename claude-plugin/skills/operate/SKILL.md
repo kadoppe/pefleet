@@ -42,7 +42,7 @@ On return use `pefleet recap --since TIME [--until TIME]` if listed in `pefleet 
 | [cards.md](cards.md) | Before decisions, completion reports and issue review, on replies, follow-ups, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |
-| [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
+| [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `decision_applied`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | Queue maintenance, update, handoff, repeated trouble or proposed workaround or rule |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
 
@@ -76,7 +76,7 @@ Outside a watch run one `pefleet wait`. Collect by handle if it wakes you. Other
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon` ends ordinary waiting. If a start is expected, use a short `--timeout-min` until `timeout` reports the daemon running. Keep a bound watch for inbox answers after daemon exit. `run_finished` means a normal end with no later start.
 - On `wait_changed` or `planned_follow_up`, check the reason and [cards.md](cards.md) for operator follow-up.
-- `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
+- `next`, `opened`, `decision_applied`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
 - `updated`: see [update.md](update.md) now, on update replies and when the last user of a file finishes.

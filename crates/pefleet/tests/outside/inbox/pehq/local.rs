@@ -512,3 +512,5 @@ fn a_damaged_queue_cannot_bind_a_reader_or_consume_an_answer() {
         assert!(s.run(TAKE).contains("sample reply"));
     });
 }
+
+mod producer;

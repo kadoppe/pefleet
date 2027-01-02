@@ -2337,6 +2337,8 @@ looks at it miss what came and went in between: a goal that was approved and is 
 looks as if it had never moved. The command would need a copy of the queue to compare with, and the log
 for the rest. The log has everything in its order, and how far it has been read is a single number.
 
+Inbox decisions also need the original stop and the outcome of a linked command. An applied result goes into the same queue write as the transition. Appending history afterwards can fail. The cost is a small record per decision even after removal. Its position distinguishes repeated visits in the same second. The wait cursor tracks ordinary output separately so that printing cannot acknowledge the operator's offer.
+
 The price is that a program reads the log, which is written for people. Only the
 kind, the goal and a few fixed words after them count, and they are written by the same program. What outside programs
 get is another form, with a promise.
@@ -2684,3 +2686,15 @@ decision during an outage. Keep a receipt and replay the original event to
 read it. The cost is another scan of a small history. If that history cannot
 be verified, wait for recovery. An interrupted response still needs a person
 to check what happened.
+
+## Recording a decision across inboxes
+
+The registration binds one proposal to one stop. The answer subscription
+does not identify a human channel or establish what else happened. A
+separate authority supplies the ordered facts and attests the tail. Save
+the source and event fingerprints and recording times before append so a
+lost receipt can be retried without retaining a second answer store.
+A watched local transition carries its source fingerprint in the same
+queue replacement. This survives interruption between settlement and
+notification, even when nobody collected the notification. A later
+correction can replace a decision without undoing its effects.

@@ -1255,7 +1255,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 - **Your own commands** do not end it, if pefleet recognizes the Claude Code or Codex CLI session. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Commands with the same session ID count as coming from that session. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, from `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
 - **If nobody waits**, `add`, `approve`, `reject`, `continue`, `accept` and `ask` with a question say so on the standard error, in one line with the command, as long as a goal is not done. An agent whose context was compacted may have forgotten that it looks after the queue. Only an agent whose session pefleet knows gets this line, so a person in a terminal does not. It is a hint and changes nothing. `wait --card` does not count, because it tells nothing about goals.
 - **If there are [notes](#notes-for-the-agent-that-looks-after-the-queue) for the agent**, each call of an agent whose session pefleet knows ends with a line on the standard error that says where they are. `--json` and `--card` leave it out.
-- **Two ordinary waits at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
+- **Two ordinary waits at the same time** both print what happens while they run, apart from each one's own commands. They share one position. If the slower one saves an earlier position last, a later call can repeat a result. Use the queue and `decision_id` to recognize it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. Gates where others or their worker have the next move come after that, apart: `waiting for a person: search (gate for 2h05m); waiting for others: tags (for 72h00m)`. If no new goal starts because of little disk space or a usage limit, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
 - It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new, and can be a long gap too. What came into the old one after the last call is not looked up.
@@ -1291,6 +1291,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `unpaused` | A person has ended the pause, so the goal waits at its gate for them again |
 | `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
+| `decision_applied` | pefleet applied an inbox decision (including a reviewed park or a proposal to finish without a PR) or acted on a taken goal reply linked with `--from-answer`. See below |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
@@ -1303,6 +1304,10 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `timeout` | Nothing happened within the limit. It always comes alone |
 
 These keys and events [keep their meaning](STABILITY.md), except for [what can still change](STABILITY.md#output-that-can-still-change). Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+
+A saved `answer` may need attention. Taking it records who read it. Only `decision_applied` reports the resulting queue change. It also appears in ordinary `wait` in the session that acted with `--from-answer`. Its `decision` object names the queue-local `decision_id` (a string), original `step`, stop `kind` and `since`, `route` (inbox or operator), `action` (approved, rejected, answered, continued or accepted), resulting `state` and `next_step` (null when done). With `answered`, pefleet has queued the answer for the worker. Delivery is still unconfirmed. A gate opening can leave work waiting. Check `pefleet list` for subsequent progress.
+
+Results stay in the queue after goal removal. The first wait includes recorded results, even after a long absence. Older writers leave none. Ordinary output cannot acknowledge a follow batch, so both can show the same ID. Follow replays unconfirmed batches until collection is confirmed. Preserve the queue and `wait.json` together. Restoring or downgrading can lose results or repeat them. Collection proves neither host wake nor human attention.
 
 ### Chat and inbox
 
@@ -1661,3 +1666,76 @@ the previous reply available. A changed stop can leave a registration
 unresolved, so compare that ID with the person's pehq view before retiring
 the producer. A held chat conflict still permits reading the original
 answer and preserves any earlier reservation or completion.
+
+### Private decision timeline
+
+Use only synthetic data and a new private installation with the Rust peer
+at `8fc109626272c2aa254c0684df505ddcf5c67aed`. This trial covers **one
+review card** and its revisions per producer. The goal incarnation is
+`g` followed by the original wait_id. A standalone review has a null goal.
+Do not use an existing ledger, migrate a queue or give a worker human
+authority. A v1 subscription alone cannot supply a timeline.
+
+1. In addition to register and subscribe above, the administrator supplies
+   three fixed launchers. `facts` and `seal` each receive JSON null. The
+   first returns the authorized source below. The second independently
+   attests the exact complete bytes with their lowercase SHA-256 hex digest
+   without a newline. It must check the authoritative tail and recipient
+   independently. Hashing whatever was fetched cannot detect missing rows.
+   Freeze this source during publication. Keep the same producer, authority,
+   store and source generation for the lifetime of the installation.
+2. `append` receives one v2 event. The administrator must check the whole
+   event against the authorized source, current access and exact binding,
+   then call `pehq DB append` with independently assigned authority on FD 3
+   as specified in pehq RUST.md. Use exactly one assigned audience. For an
+   answer, require proof of the original human submission, intended recipient
+   and matching channel before granting that operation. Never give the
+   producer a general human launcher. The synthetic tests use fixed
+   authorities. There is no production attestation service in this trial.
+3. In the original operator session run
+   `pefleet card --external init PRODUCER --timeline RECIPIENT AUDIENCE`.
+   These aliases constrain comparison. They grant no rights. Supply the
+   proposal record before `pefleet card --external register FILE [--goal ID]`.
+   For an existing **local** unanswered goal card instead run
+   `pefleet card --external timeline bind FILE --goal ID` with its authorized
+   v1 review summary and matching title. Include the local card fingerprint
+   (`cards::id`) as `local_card` in the proposal fact. This pins the card and stop
+   without submitting a second question. Repeat for each revision.
+4. For external reviews, collect all pages with ordinary external sync first.
+   Run `pefleet card --external timeline sync` to check the entire source
+   before sending, then replay immutable events in order. Use
+   `pefleet card --external timeline status` for local counts of planned
+   rows only. Acknowledgement means storage. Neither command attests
+   completeness or applies a decision.
+5. On missing rows, conflicting replies, changed work or uncertain writes,
+   stop new submissions. Restore the same connection, authority, queue,
+   ledger and source. Reconcile every revision, answer and effect before
+   retrying unchanged. Leave viewing disabled on unresolved differences.
+   Only an independent reader reconciling all source records and stored
+   events under a stable snapshot can authorize a complete view. Counts
+   cannot detect consistent rollback.
+
+#### Private source for the trial
+
+See the [synthetic examples](../crates/pefleet/tests/outside/inbox/pehq/local/producer.rs).
+This local input is separate from pehq's versioned contract. Use a UTF-8
+object containing generation (a fixed source ID), producer, recipient,
+audience, goal (null or incarnation, safe name and optional issue), and
+up to 100 rows. Each row has a unique, stable,
+audience-safe id, consecutive seq from 1, revision, at (actual Unix seconds
+in increasing order) and fact. Use opaque aliases valid as pehq IDs. The
+answer row ID also identifies its decision. Omit secrets and private text.
+
+| fact kind | Required source |
+| --- | --- |
+| proposal | Exact v1 review card object, scope, validity and purpose. For a correction of an active decision include replacement with supersedes, previousDecision and changeSummary. Revision 1 starts the card. Later proposals advance by one. |
+| question, clarification, defer, wait, retry | Authorized text about the current proposal. A transport retry adds no event. |
+| answer | Original channel (inbox or chat), recipient and exact choice (approve or decline). Optional reason only from that person. For external inbox include reference equal to the v1 event ID. For chat use a stable submission ID as the row ID. |
+| local inbox answer | Use the same answer kind with reference equal to the taken answer_ref and its exact text and time. For a direct gate verdict the independent authority must attest the displayed revision and save time. Use the SHA-256 hex digest of the original verdict file as reference. |
+| execution | Answer row ID in answer and an explicit check. Omit at. The matching local queue transition supplies time and result. An execution can share the answer's second. |
+| verification | Execution row ID in execution, separate evidence strings and boolean passed. |
+
+Free text outside the two choices, an isolated question without a proposal,
+withdrawal without replacement and unverifiable history need reconciliation.
+Do not fabricate choices, reasons, checks or dates. Keep private launcher
+output below 2 MiB and operations within ten seconds each.

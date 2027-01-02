@@ -1,10 +1,10 @@
 //! Private authorization and recipient evidence for a bound queue listener.
 //! wait.json remains the only cursor. A crash can cost a wake, never a receipt.
 use super::{Engine, delivery, epoch, flock, load, now, replace};
+pub(crate) use crate::queues::digest;
 use pefleet_kernel::monitor::{Phase, Wake, WakeDecision};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 mod continuous;
@@ -26,9 +26,6 @@ pub(crate) fn id() -> Result<String, String> {
         .and_then(|mut f| f.read_exact(&mut b))
         .map_err(|e| e.to_string())?;
     Ok(format!("{:032x}", u128::from_ne_bytes(b)))
-}
-pub(crate) fn digest(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 fn identity(path: &Path) -> Result<(u64, u64), String> {
     let m = path.metadata().map_err(|e| e.to_string())?;

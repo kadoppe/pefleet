@@ -26,6 +26,8 @@ pub(crate) enum Registration {
     Returned(String),
 }
 pub(crate) trait CardExchange {
+    fn facts(&self) -> Result<Vec<u8>, String>;
+    fn append(&self, event: serde_json::Value) -> Result<(), String>;
     fn register(&self, alias: &str, card: &Submission) -> Result<Registration, String>;
     fn subscribe(
         &self,

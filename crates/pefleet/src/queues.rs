@@ -54,6 +54,12 @@ pub fn fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+/// Bind private queue receipts to the original bytes across processes.
+pub(crate) fn digest(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 /// Each home has one file.
 fn name_of(home: &str) -> String {
     format!("{}.json", fingerprint(home.as_bytes()))
