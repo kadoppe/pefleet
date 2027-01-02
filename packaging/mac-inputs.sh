@@ -8,14 +8,15 @@ audit() {
   git ls-tree -z HEAD -- crates/pefleet-extensions extensions examples/extensions tests \
     .cargo rust-toolchain rust-toolchain.toml crates/pefleet/Cargo.toml crates/pefleet-kernel/Cargo.toml \
     crates/pefleet/build.rs crates/pefleet-kernel/build.rs .github/actions/bash-3.2 \
-    .github/workflows/ci.yml .github/workflows/release.yml packaging/mac-tests.sh
+    .github/workflows/ci.yml .github/workflows/release.yml packaging/mac-tests.sh \
+    packaging/mac-proof.sh packaging/github.sh packaging/expected-tree.sh .github/workflows/daily.yml
   git show HEAD:Cargo.toml | sed '/^\[workspace.package\]$/,/^\[/s/^version = "[0-9.]*"$/version = "local"/'
   git show HEAD:Cargo.lock | sed -E '/^name = "pefleet(-extensions|-kernel)?"$/{
     n
     s/^version = "[0-9.]*"$/version = "local"/
   }'
 }
-reviewed=51582622eae348698429feb07f240fcfc82f59d794c72581d878913a9f086526
+reviewed=07ae4c7173748dd563f3da6946bdf90b8ee531947d42537603fa457a5ac213ee
 digest=$(audit | sha)
 if [ "${1:-}" = audit ]; then echo "$digest"; exit 0; fi
 [ "$digest" = "$reviewed" ]
@@ -44,20 +45,22 @@ cargo metadata --locked --no-deps --format-version 1 | jq -e '
 
 # Versions and sources are pinned above. Check feature unification as well.
 features() {
-  cargo tree --locked --prefix none --format '{lib} {f}' "$@" | sed 's/ (\*)$//' | sort -u
+  # Cargo separates workspace members with blank lines, absent for -p.
+  cargo tree --locked --prefix none --format '{lib} {f}' "$@" | sed '/^$/d; s/ (\*)$//' | sort -u
 }
 native=$(features --workspace)
 explicit=$(features --workspace --target "$target")
 split=$(
   {
-    features --workspace --exclude pefleet-extensions --target "$target" || exit 1
+    features -p pefleet --target "$target" || exit 1
     features -p pefleet-extensions --target "$target" || exit 1
   } | sort -u
 )
-[ "$native" = "$explicit" ] && [ "$explicit" = "$split" ] || exit 1
+native_split=$({ features -p pefleet || exit 1; features -p pefleet-extensions || exit 1; } | sort -u)
+[ "$native_split" = "$native" ] && [ "$native" = "$explicit" ] && [ "$explicit" = "$split" ] || exit 1
 {
   printf '%s\n' "$digest" "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" \
-    "$target" 'v1 test locked default features' "$explicit"
+    "$target" 'v2 test locked default features' "$explicit"
   sw_vers
   xcrun --show-sdk-version
   rustc -vV

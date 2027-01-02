@@ -138,6 +138,10 @@ fn the_mac_runs_the_version_test_even_on_a_match() {
         r#"#!/bin/bash
 echo "$*" >> calls
 echo "test start::the_program_says_its_version_and_refuses_an_unknown_name ... ok"
+for i in 1 2 3 4 5 6; do echo "test start::case$i ... ok"; done
+case "$FAIL" in
+  101|130) case "$*" in *"-p pefleet --test outside"*) exit "$FAIL" ;; esac; exit 0 ;;
+esac
 exit "$FAIL""#,
     );
     let run = |part: &str, fail: &str| {
@@ -168,16 +172,18 @@ exit "$FAIL""#,
         );
         calls
     };
-    let first = run("first", "0");
-    assert!(first.contains("build -p pefleet-extensions"));
-    assert!(first.contains("--workspace --exclude pefleet-extensions"));
-    assert!(first.contains("--bin pefleet-extensions"));
-    assert!(!first.contains("--test outside"));
+    let first = run("candidate-outside", "0");
+    assert!(first.contains("build --locked"));
+    assert!(first.contains("-p pefleet-extensions"));
+    assert!(first.contains("-p pefleet --test outside"));
+    assert!(!first.contains("-p pefleet-extensions --test outside"));
     assert!(run("matched", "0").contains("start::"));
     let missed = run("remaining", "0");
     assert!(missed.contains("--test outside") && !missed.contains("start::"));
-    assert!(run("full", "0").contains("--workspace --locked"));
-    run("first", "1");
+    run("remaining", "1");
+    run("candidate-outside", "1");
+    assert!(run("candidate-outside", "101").contains("-p pefleet-extensions --test outside"));
+    assert!(!run("candidate-outside", "130").contains("-p pefleet-extensions --test outside"));
     run("matched", "1");
 }
 
@@ -225,6 +231,10 @@ fn changing_what_ci_tests_invalidates_the_extension_review() {
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
         "packaging/mac-tests.sh",
+        "packaging/mac-proof.sh",
+        "packaging/github.sh",
+        "packaging/expected-tree.sh",
+        ".github/workflows/daily.yml",
         "crates/pefleet-extensions/src/main.rs",
         "tests/fake-gh",
         "Cargo.lock",
@@ -232,5 +242,143 @@ fn changing_what_ci_tests_invalidates_the_extension_review() {
         let old = digest();
         commit_text(&repo, file, "changed");
         assert_ne!(old, digest(), "{file}");
+    }
+}
+
+#[test]
+fn the_mac_partitions_the_actual_outside_inventory_exactly_once() {
+    use crate::common::{read, script};
+    let dir = Temp::new();
+    script(
+        &dir.join("cargo"),
+        r#"#!/bin/bash
+echo "$*" >> calls
+case "$*" in
+  *--ignored*) echo 'new::later: test' ;;
+  *--list*)
+    echo 'wait::now: test'
+    echo 'other::wait::now: test'
+    echo 'new::later: test'
+    case "$FAULT" in
+      duplicate) echo 'wait::now: test' ;;
+      malformed) echo 'oops' ;;
+      list) exit 1 ;;
+    esac ;;
+  *--exact*)
+    case "$FAULT" in
+      lost) exit 0 ;;
+      cancel) exit 130 ;;
+      fail) exit 1 ;;
+    esac
+    while [ "$1" != --exact ]; do shift; done
+    shift
+    for name; do
+      echo "$name" >> selected
+      if [ "$name" = new::later ]; then echo "test $name ... ignored"
+      else echo "test $name ... ok"; fi
+    done ;;
+esac
+"#,
+    );
+    let run = |role: &str, fault: &str| {
+        let output = Command::new("bash")
+            .arg(root().join("packaging/mac-tests.sh"))
+            .arg(role)
+            .env_clear()
+            .env("FAULT", fault)
+            .env("GITHUB_OUTPUT", dir.join(role))
+            .env(
+                "PATH",
+                format!("{}:{}", dir.display(), path().to_str().unwrap()),
+            )
+            .current_dir(&*dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            fault.is_empty(),
+            "{role} {fault}: {output:?}"
+        );
+    };
+    run("ci-wait", "");
+    assert_eq!(read(&dir.join("selected")), "wait::now\n");
+    run("ci-outside", "");
+    let names = read(&dir.join("selected"));
+    let mut names: Vec<_> = names.lines().collect();
+    names.sort();
+    assert_eq!(names, ["new::later", "other::wait::now", "wait::now"]);
+    assert_eq!(read(&dir.join("ci-wait")), read(&dir.join("ci-outside")));
+    assert!(!read(&dir.join("calls")).contains("--target"));
+    for fault in ["lost", "cancel", "fail", "duplicate", "malformed", "list"] {
+        run("ci-outside", fault);
+    }
+}
+
+#[test]
+fn mac_core_covers_the_other_targets_and_stops_on_unknown_targets_or_interrupts() {
+    use crate::common::{read, script};
+    let dir = Temp::new();
+    script(
+        &dir.join("cargo"),
+        r#"#!/bin/bash
+if [ "$1" = metadata ]; then
+  jq -n --arg extra "$FAULT" '
+    def package($name; $tests): {name:$name,targets:[$tests[]|{kind:["test"],test:true,name:.}]};
+    {packages:[package("pefleet";["fork","outside","panics","parts"] + (if $extra=="new" then ["new"] else [] end)),
+      package("pefleet-kernel";["invariants","spec"]),package("pefleet-extensions";["outside"])]}'
+  exit
+fi
+echo "$*" >> calls
+case "$*:$FAULT" in
+  *--lib*:interrupt) exit 130 ;;
+  *--lib*:failed) exit 101 ;;
+esac
+"#,
+    );
+    let run = |role: &str, fault: &str| {
+        write(&dir.join("calls"), "");
+        let output = Command::new("bash")
+            .arg(root().join("packaging/mac-tests.sh"))
+            .arg(role)
+            .env_clear()
+            .env("FAULT", fault)
+            .env(
+                "PATH",
+                format!("{}:{}", dir.display(), path().to_str().unwrap()),
+            )
+            .current_dir(&*dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            fault.is_empty(),
+            "{role} {fault}: {output:?}"
+        );
+        read(&dir.join("calls"))
+    };
+    for role in ["ci-core", "candidate-core"] {
+        let calls = run(role, "");
+        for flag in [
+            "--lib",
+            "--bins",
+            "--test fork",
+            "--test panics",
+            "--test parts",
+            "--test invariants",
+            "--test spec",
+            "--doc",
+            "--examples",
+        ] {
+            assert_eq!(calls.matches(flag).count(), 1, "{flag}: {calls}");
+        }
+        assert_eq!(
+            calls.matches("--test outside").count(),
+            usize::from(role == "ci-core")
+        );
+        assert!(calls.lines().all(|line| line.contains("--locked")
+            && line.contains("--target aarch64-apple-darwin") == (role == "candidate-core")));
+        assert!(run(role, "new").is_empty());
+        assert!(run(role, "failed").contains("--doc"));
+        assert!(!run(role, "interrupt").contains("--doc"));
     }
 }

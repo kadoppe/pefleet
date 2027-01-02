@@ -236,8 +236,11 @@ PATH="${PATH#*:}" exec git "$@"
             "Outside, release build (ubuntu-latest)",
             "Update from newest",
             "Update from v0.10.0",
+            "Mac debug outside",
+            "Mac inventory",
         ];
-        scene.json("latest",json!({"total_count":6,"jobs":names.map(|name|json!({"name":name,"head_sha":scene.base,"run_id":5,"status":"completed","conclusion":"success"}))}));
+        let jobs:Vec<_> = names.iter().enumerate().map(|(i,name)| json!({"id":100+i,"run_attempt":1,"name":name,"head_sha":scene.base,"run_id":5,"status":"completed","conclusion":"success"})).collect();
+        scene.json("latest", json!({"total_count":jobs.len(),"jobs":jobs}));
         scene
     }
 
@@ -721,7 +724,12 @@ fn only_a_confirmed_failure_gets_a_retry_even_when_machine_retries_are_off() {
         assert_ne!(said.code, 0);
         assert!(here.changes().is_empty());
     }
-    here.json("jobs", json!({"1":[failed(1)]}));
+    let mut outside = failed(1);
+    outside["steps"] = json!([{"name":"Test the outside complement","conclusion":"failure"}]);
+    here.json(
+        "jobs",
+        json!({"1":[outside,{"name":"Mac inventory","conclusion":"skipped"}]}),
+    );
     here.json("runs", json!([[red(1)], [red(1)], [red(1)], [green(2)]]));
     here.trouble(&["POST actions\tlose"]);
     let said = here.run("wait-for-ci.sh", &[&here.base], &[("REPEAT_LIMIT", "0")]);
@@ -1413,7 +1421,7 @@ fn tests_run_with_the_same_variables_in_a_release_as_in_ci() {
     // Those that are meant for the tests, and say which executable they are about or what has to be there
     let meant = ["FAKE_CLOCK", "PEFLEET_BEFORE", "PEFLEET_UNDER_TEST"];
     let meant = BTreeSet::from(meant.map(String::from));
-    for (name, count) in [("ci.yml", 3), ("release.yml", 6)] {
+    for (name, count) in [("ci.yml", 5), ("release.yml", 6)] {
         let steps = steps_with_tests(&workflow(name));
         assert_eq!(steps.len(), count, "{name}: {steps:?}");
         for (step, variables) in steps {
@@ -1479,7 +1487,7 @@ fn every_job_of_a_release_takes_the_commit_that_it_is_told() {
         );
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 8);
     // The answer to "which commit?" can change during a run
     assert!(!workflow("daily.yml").contains("github.sha"));
 }
@@ -1641,21 +1649,25 @@ fn only_current_mac_evidence_survives_the_rehearsal_and_landing_checks() {
     let fingerprint = "d".repeat(64);
     let tree = "a".repeat(40);
     let mut jobs: Value = serde_json::from_str(&read(&here.dir.join("latest.json"))).unwrap();
-    for (i, job) in jobs["jobs"].as_array_mut().unwrap().iter_mut().enumerate() {
-        job["id"] = json!(100 + i);
-        job["run_attempt"] = json!(1);
+    for (index, names) in [
+        (0, vec!["Test the workspace core", "Record Mac inputs"]),
+        (6, vec!["Test the outside complement"]),
+        (7, vec!["Compare test lists"]),
+    ] {
+        jobs["jobs"][index]["steps"] = json!(
+            names
+                .iter()
+                .map(|name| json!({"name":name,"status":"completed","conclusion":"success"}))
+                .collect::<Vec<_>>()
+        );
     }
-    jobs["jobs"][0]["steps"] = json!(
-        ["Test the workspace", "Record Mac inputs"]
-            .map(|name| json!({"name":name,"status":"completed","conclusion":"success"}))
-    );
     here.json("latest", jobs.clone());
     let artifact = json!({"total_count":1,"artifacts":[{"id":88,"expired":false,
-        "name":format!("mac-v1-{}-5-1-{fingerprint}",here.base),
+        "name":format!("mac-v2-{}-5-1-{fingerprint}",here.base),
         "workflow_run":{"id":5,"head_sha":here.base,"repository_id":42,"head_repository_id":42}}]});
     here.json("artifacts", artifact.clone());
     let prefix = format!("77:1:{}:{commit}:0.2.0", here.base);
-    let suffix = format!("{tree}:5:100:88:{fingerprint}");
+    let suffix = format!("{tree}:5:1:100:106:107:88:{fingerprint}");
     let receipt = format!("{prefix}:{suffix}");
     let check = |mode: &str, value: &str| {
         let said = here.run(
@@ -1717,6 +1729,24 @@ fn only_current_mac_evidence_survives_the_rehearsal_and_landing_checks() {
         here.json("latest", missing);
         assert_ne!(check("probe", &fingerprint).code, 0);
     }
+    for index in [6, 7] {
+        for (field, value) in [
+            ("steps", json!([])),
+            ("id", json!(100)),
+            ("run_attempt", json!(2)),
+            ("conclusion", json!("cancelled")),
+            ("name", json!("unknown")),
+        ] {
+            let mut changed = jobs.clone();
+            changed["jobs"][index][field] = value;
+            here.json("latest", changed);
+            assert_ne!(check("probe", &fingerprint).code, 0);
+        }
+        let mut replaced = jobs.clone();
+        replaced["jobs"][index]["id"] = json!(985);
+        here.json("latest", replaced);
+        assert_ne!(check("land", &receipt).code, 0);
+    }
     here.json("latest", jobs);
     here.github(&["update-ref", "refs/heads/main", &commit]);
     assert_ne!(check("rehearse", &receipt).code, 0);
@@ -1736,9 +1766,14 @@ fn only_current_mac_evidence_survives_the_rehearsal_and_landing_checks() {
             ],
         )
     };
-    let mut retained = json!({"total_count":1,"jobs":[{"run_id":77,"run_attempt":1,
+    let mut retained = json!({"total_count":3,"jobs":[{"run_id":77,"run_attempt":1,
         "name":"Build / Test (aarch64-apple-darwin)","head_sha":here.base,"status":"completed",
         "conclusion":"success","steps":[{"name":"Check the extension version","status":"completed","conclusion":"success"}]}]});
+    for name in ["Build / Mac core", "Build / Mac verification"] {
+        let mut job = retained["jobs"][0].clone();
+        job["name"] = json!(name);
+        retained["jobs"].as_array_mut().unwrap().push(job);
+    }
     here.json("retained", retained.clone());
     assert_eq!(resume().code, 0);
     retained["jobs"][0]["run_attempt"] = json!(2);
@@ -1773,7 +1808,122 @@ fn a_missing_proof_runs_the_rest_and_both_endings_check_the_receipt() {
     assert!(!linux.contains("apple-darwin"));
     assert!(release.contains("packaging/mac-tests.sh remaining"));
     assert!(release.contains("packaging/mac-tests.sh matched"));
-    assert!(release.contains("packaging/mac-tests.sh full"));
+    assert!(release.contains(
+        "if: steps.proof.outputs.match == ''\n        run: packaging/mac-tests.sh remaining"
+    ));
     assert!(release.contains("packaging/mac-proof.sh probe"));
     assert!(workflow("ci.yml").contains("name: Record Mac inputs"));
+}
+
+#[test]
+fn both_mac_pairs_have_independent_legs_and_required_joins() {
+    let ci = workflow("ci.yml");
+    assert!(ci.contains("needs: [rust, mac_outside]"));
+    let join = ci
+        .lines()
+        .find(|line| line.contains("[[ \"$CORE\""))
+        .unwrap();
+    let hash = "a".repeat(64);
+    for (other, allowed) in [
+        (&hash, true),
+        (&"b".repeat(64), false),
+        (&String::new(), false),
+    ] {
+        assert_eq!(
+            Command::new("bash")
+                .args(["-c", join])
+                .env_clear()
+                .env("CORE", &hash)
+                .env("OUTSIDE", other)
+                .status()
+                .unwrap()
+                .success(),
+            allowed
+        );
+    }
+    for role in ["ci-core", "ci-wait", "ci-outside"] {
+        assert_eq!(
+            ci.matches(&format!("packaging/mac-tests.sh {role}"))
+                .count(),
+            1
+        );
+    }
+    let release = workflow("release.yml");
+    assert!(release.contains("needs: [mac, mac_core]"));
+    assert!(release.contains("jobs.mac_checked.outputs.receipt"));
+    assert!(
+        release
+            .find("packaging/mac-tests.sh candidate-outside")
+            .unwrap()
+            < release.find("mac-proof.sh probe").unwrap()
+    );
+    assert!(release.contains("packaging/mac-tests.sh candidate-core"));
+}
+
+/// Replay the queue in CONTRIBUTING.md. Times in seconds. The old path
+/// assumes the timed-out workspace could finish and did not have evidence.
+#[test]
+fn the_split_shortens_the_parallel_path_but_extra_builds_cost_mac_time() {
+    let ci = workflow("ci.yml");
+    let release = workflow("release.yml");
+    assert!(ci.contains("needs: [rust, mac_outside]"));
+    assert!(release.contains("needs: [mac, mac_core]"));
+    assert!(release.contains("needs: [version, build]"));
+    assert!(workflow("daily.yml").contains("needs: [decide, prepare]"));
+
+    let replay = |slots: usize, split: bool, retry: bool| {
+        let mut free = vec![0; slots];
+        let mut occupied = 0;
+        let mut schedule = |ready: u32, duration| {
+            let next = free.iter_mut().min().unwrap();
+            *next = ready.max(*next) + duration;
+            occupied += duration;
+            *next
+        };
+        let core = schedule(0, if split { 1020 } else { 1920 });
+        let debug = if split { schedule(0, 1080) } else { 0 };
+        let optimized = schedule(0, 1205);
+        let build = schedule(43, 140);
+        // Probe after the outside run on this same machine. A retry
+        // invalidates the first attempt even if all jobs eventually pass.
+        let ready = optimized.max(core.max(debug) + 10).max(990);
+        let start = schedule(43, 0);
+        let hit = split && !retry && ready <= start + 1230;
+        let outside = schedule(
+            start,
+            if !split {
+                1938
+            } else if hit {
+                1240
+            } else {
+                1453
+            },
+        );
+        let rest = if split { schedule(43, 600) } else { 0 };
+        let archive = schedule(build.max(150), 987);
+        let base = if retry {
+            schedule(ready + 60, if split { 1080 } else { 1920 }) + 10
+        } else {
+            ready
+        };
+        let candidate = (outside.max(rest) + if split { 10 } else { 0 })
+            .max(archive)
+            .max(1020);
+        (base.max(candidate) + 60, occupied, hit)
+    };
+    for slots in [1, 2, 8] {
+        let old = replay(slots, false, false);
+        let new = replay(slots, true, false);
+        let retried = replay(slots, true, true);
+        assert!(new.2 && !retried.2);
+        assert_eq!(retried.1 - new.1, 1080 + 213);
+        assert_eq!(new.1 - old.1, 82);
+        if slots == 1 {
+            assert!(new.0 > old.0);
+        }
+        if slots == 8 {
+            assert_eq!((old.0, new.0), (2041, 1353));
+        }
+        println!("{slots} slots: original {old:?}, split {new:?}, retry {retried:?}");
+    }
 }

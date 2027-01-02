@@ -58,12 +58,16 @@ verified_ci_jobs() {
   [[ "$id" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || stop "Missing CI run or attempt."
   jobs=$(gh api "$repository/actions/runs/$id/jobs?filter=latest&per_page=100") || stop "Cannot read CI jobs."
 
-  jq -se --arg sha "$base" --arg id "$id" '
-      length == 1 and (.[0] | .total_count == 6 and
+  jq -se --arg sha "$base" --arg id "$id" --argjson attempt "$attempt" '
+      length == 1 and (.[0] | .total_count == 8 and (.jobs|type == "array") and
+      ([.jobs[].id]|unique|length) == 8 and
       ([.jobs[].name] | sort) == (["Rust (macos-latest)", "Rust (ubuntu-latest)",
+        "Mac debug outside", "Mac inventory",
         "Outside, release build (macos-latest)", "Outside, release build (ubuntu-latest)",
         "Update from newest", "Update from v0.10.0"] | sort) and
-      all(.jobs[]; .head_sha == $sha and (.run_id|tostring) == $id and
+      all(.jobs[]; (.id|type == "number" and . > 0 and floor == .) and
+        (.run_attempt|type == "number" and . > 0 and floor == . and . <= $attempt) and
+        .head_sha == $sha and (.run_id|tostring) == $id and
         .status == "completed" and .conclusion == "success"))' <<< "$jobs" >/dev/null || stop "Incomplete CI for $base."
   [ "$(latest_ci "$base")" = "$id" ] || stop "CI run $id is no longer current for $base."
   ci_run "$id" "$base" |
