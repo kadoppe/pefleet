@@ -76,7 +76,9 @@ pub(super) fn offer(
             true,
             &monitor::wake::revisions(engine)?,
         ));
-        next.conditions(engine, &engine.store.read()?, &mut batch, false);
+        let queue = engine.store.read()?;
+        next.conditions(engine, &queue, &mut batch, false);
+        next.results(&queue, true, &mut batch)?;
     }
     next.version = Some(OURS.into());
     // A newly deferred gate or park can disappear during the gathering window.

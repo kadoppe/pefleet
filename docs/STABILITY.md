@@ -122,6 +122,7 @@ One point for each command, with a line for each key or event, in alphabetical o
 - `wait --json`
   - the event `answer`
   - the event `closed`
+  - the event `decision_applied`
   - the event `left_out`
   - the event `next`
   - the event `opened`

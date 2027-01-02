@@ -21,6 +21,41 @@ pub struct Queue {
 /// The only form of the queue that there has been so far
 const VERSION: f64 = 1.0;
 
+impl Queue {
+    /// Preserve the association in the same replacement as the transition.
+    /// A stop can settle only once. Never replace an earlier receipt.
+    pub fn record_application(
+        &mut self,
+        event: &crate::Event,
+        stop: String,
+        reference: String,
+        card: String,
+        saved: Option<Time>,
+        at: Time,
+    ) {
+        use crate::Event;
+        let (goal, action) = match event {
+            Event::Approve { goal, .. } => (goal, "approved"),
+            Event::Reject { goal, .. } => (goal, "rejected"),
+            Event::Accept { goal, .. } => (goal, "accepted"),
+            Event::Continue { goal, .. } => (goal, "continued"),
+            _ => return,
+        };
+        let Some(current) = self.goal(goal) else {
+            return;
+        };
+        let receipt = serde_json::json!({"reference":reference,"card":card,"saved":saved,"at":at,"action":action,"state":current.status_text()});
+        if let Some(entries) = self
+            .top
+            .entry("card_applications_v1")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+        {
+            entries.entry(stop).or_insert(receipt);
+        }
+    }
+}
+
 /// Fails if this pefleet does not know the form of the queue, because it could misread anything in there. A queue
 /// without a version has the first one: people and tests leave it out.
 pub(crate) fn check_version(queue: &Value) -> Result<(), String> {
@@ -42,7 +77,121 @@ pub fn is_of_newer(queue: &Value) -> bool {
     version.is_some_and(|version| version > VERSION)
 }
 
+/// An applied inbox decision, in queue write order. The one-based position
+/// identifies the result even after removal or another visit to the same gate.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Applied {
+    pub goal: String,
+    pub at: Time,
+    pub step: String,
+    pub kind: String,
+    pub since: Option<Time>,
+    pub route: String,
+    pub action: String,
+    pub state: String,
+    pub next_step: Option<String>,
+}
+
+const RESULTS: &str = "decision_results_v1";
+
+/// Provenance checked by the caller for this one settlement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AnswerRoute {
+    Inbox,
+    WorkerAnswer,
+    Operator,
+}
+
+impl crate::Decision {
+    /// Include the result in the decision before its queue is checked and written.
+    pub fn record_answer(
+        &mut self,
+        before: &Queue,
+        event: &crate::Event,
+        route: Option<AnswerRoute>,
+        now: Time,
+    ) -> Result<Option<Applied>, String> {
+        use crate::Event;
+        let (goal, action) = match event {
+            Event::AnswerNoPr { goal, .. } => {
+                let last = self
+                    .queue
+                    .goal(goal)
+                    .and_then(|g| items(g.get("no_pr_decisions")).last());
+                match last.and_then(|v| v["decision"].as_str()) {
+                    Some("approved") => (goal, "approved"),
+                    Some("rejected") => (goal, "rejected"),
+                    _ => return Ok(None), // changed evidence expired the proposal
+                }
+            }
+            Event::Reject { goal, by, .. } if by.via == crate::event::INBOX && by.is_inbox() => {
+                (goal, "rejected")
+            }
+            _ if route.is_none() => return Ok(None),
+            Event::Approve { goal, .. } => (goal, "approved"),
+            Event::Reject { goal, .. } if route == Some(AnswerRoute::WorkerAnswer) => {
+                (goal, "answered")
+            }
+            Event::Reject { goal, .. } => (goal, "rejected"),
+            Event::Continue { goal, .. } => (goal, "continued"),
+            Event::Accept { goal, .. } => (goal, "accepted"),
+            _ => return Ok(None),
+        };
+        let previous = before.goal(goal).ok_or("missing original goal")?;
+        let stop = crate::cards::Stop::of(previous).ok_or("missing original stop")?;
+        let current = self.queue.goal(goal).ok_or("missing resulting goal")?;
+        let result = Applied {
+            goal: goal.clone(),
+            action: action.into(),
+            at: now,
+            route: if route == Some(AnswerRoute::Operator) {
+                "operator"
+            } else {
+                "inbox"
+            }
+            .into(),
+            kind: stop.why,
+            since: stop.since,
+            step: previous.step_name(),
+            state: current.status_text(),
+            next_step: (current.text("status") != Some("done")).then(|| current.step_name()),
+        };
+        self.queue.record_result(&result)?;
+        Ok(Some(result))
+    }
+}
+
 impl Queue {
+    fn record_result(&mut self, result: &Applied) -> Result<(), String> {
+        let entries = self
+            .top
+            .entry(RESULTS)
+            .or_insert_with(|| Value::Array(vec![]));
+        entries
+            .as_array_mut()
+            .ok_or("invalid decision_results_v1 in queue.json")?
+            .push(serde_json::json!(result));
+        Ok(())
+    }
+
+    pub fn results_after(&self, seen: usize, limit: usize) -> Result<Vec<Applied>, String> {
+        let entries = match self.top.get(RESULTS) {
+            None => &[][..],
+            Some(Value::Array(entries)) => entries.as_slice(),
+            _ => return Err("invalid decision_results_v1 in queue.json".into()),
+        };
+        entries
+            .get(seen..)
+            .ok_or("decision cursor exceeds queue results")?
+            .iter()
+            .take(limit)
+            .map(|entry| {
+                serde_json::from_value(entry.clone())
+                    .map_err(|e| format!("invalid decision result: {e}"))
+            })
+            .collect()
+    }
+
     /// Fails only if the queue has another version, or if there are no goals to be found. `problems` reports everything
     /// else.
     pub fn from_json(value: Value) -> Result<Queue, String> {
@@ -73,6 +222,10 @@ impl Queue {
 
     pub fn goals(&self) -> &[Goal] {
         &self.goals
+    }
+
+    pub fn application(&self, stop: &str) -> Option<&Value> {
+        self.top.get("card_applications_v1")?.get(stop)
     }
 
     pub fn goal(&self, id: &str) -> Option<&Goal> {

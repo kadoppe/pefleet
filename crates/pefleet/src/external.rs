@@ -1,5 +1,6 @@
 //! One private subscriber per producer. The lease never blocks the queue.
 //! Only bindings, fingerprints and collection receipts survive a command.
+mod timeline;
 use crate::{
     drivers::{
         AnswerEvent as Event, CardExchange, ExternalAnswer, Submission as Card, exchange_id,
@@ -35,6 +36,8 @@ struct Ledger {
     events: Vec<Receipt>,
     position: usize,
     after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeline: Option<timeline::Journal>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +53,8 @@ struct Target {
 }
 #[derive(Serialize, Deserialize)]
 struct Binding {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposal: Option<timeline::Proposal>,
     target: Option<Target>,
     kind: String,
     hash: String,
@@ -98,9 +103,12 @@ fn private(path: &Path, dir: bool) -> Result<fs::Metadata, String> {
     }
     Ok(m)
 }
-fn launchers(dir: &Path) -> Result<String, String> {
+fn launchers(dir: &Path, timeline: bool) -> Result<String, String> {
     let mut hashes = Vec::new();
-    for op in ["register", "subscribe"] {
+    for op in ["register", "subscribe"]
+        .into_iter()
+        .chain(["facts", "seal", "append"].into_iter().filter(|_| timeline))
+    {
         let path = dir.join(op);
         if private(&path, false)?.len() > 1024 * 1024 {
             return Err(LOST.into());
@@ -144,7 +152,11 @@ fn target(e: &Engine, name: Option<&str>) -> Result<Option<Target>, String> {
 }
 
 impl<'a> Exchange<'a> {
-    pub fn open(e: &'a Engine, init: Option<&str>) -> Result<Self, String> {
+    pub fn open(
+        e: &'a Engine,
+        init: Option<&str>,
+        timeline: Option<(&str, &str)>,
+    ) -> Result<Self, String> {
         let (dir, client) = e.settings.exchange()?;
         private(&dir, true)?;
         let lease = flock::reader(&dir.join("consumer.lock"), true)
@@ -158,15 +170,23 @@ impl<'a> Exchange<'a> {
             if !exchange_id(producer) || path.try_exists().map_err(|_| LOST)? {
                 return Err(LOST.into());
             }
-            let hashes = launchers(&dir)?;
+            let timeline = timeline.map(timeline::Journal::new).transpose()?;
+            let hashes = launchers(&dir, timeline.is_some())?;
             // A lost ledger must never turn into a fresh subscription.
-            OpenOptions::new()
+            let mut marker = OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .mode(0o600)
                 .open(dir.join("bound"))
                 .map_err(|_| LOST)?;
+            if timeline.is_some() {
+                marker
+                    .write_all(b"v2")
+                    .and_then(|_| marker.sync_all())
+                    .map_err(|_| LOST)?;
+            }
             Ledger {
+                timeline,
                 producer: producer.into(),
                 owner: who,
                 launchers: hashes,
@@ -178,6 +198,12 @@ impl<'a> Exchange<'a> {
             let Saved { ledger, checksum } =
                 serde_json::from_slice(&fs::read(path).map_err(|_| LOST)?).map_err(|_| LOST)?;
             if digest(serde_json::to_vec(&ledger).map_err(|_| LOST)?) != checksum
+                || fs::read(dir.join("bound")).map_err(|_| LOST)?
+                    != if ledger.timeline.is_some() {
+                        b"v2".as_slice()
+                    } else {
+                        b""
+                    }
                 || who != ledger.owner
                 || ledger.position > ledger.events.len()
                 || !exchange_id(&ledger.producer)
@@ -227,7 +253,9 @@ impl<'a> Exchange<'a> {
     }
     fn check(&self) -> Result<(), String> {
         self.verify_lease()?;
-        if launchers(&self.dir)? != self.data.launchers || self.e.is_over() {
+        if launchers(&self.dir, self.data.timeline.is_some())? != self.data.launchers
+            || self.e.is_over()
+        {
             return Err(LOST.into());
         }
         let _lock = self.e.lock()?;
@@ -255,9 +283,20 @@ impl<'a> Exchange<'a> {
                 "conflict":event.filter(|r|r.held).map(|_|"held")}));
             }
         }
-        json!({"producer":self.data.producer,"draining":self.data.drain,"cards":list,"answerIn":"pehq"})
+        let local = self
+            .data
+            .cards
+            .values()
+            .flatten()
+            .any(|b| b.proposal.as_ref().is_some_and(|p| p.local.is_some()));
+        json!({"producer":self.data.producer,"draining":self.data.drain,"cards":list,"answerIn":if local{"pefleet"}else{"pehq"}})
     }
-    pub fn register(&mut self, input: &str, goal: Option<&str>) -> Result<Value, String> {
+    pub fn register(
+        &mut self,
+        input: &str,
+        goal: Option<&str>,
+        local: bool,
+    ) -> Result<Value, String> {
         let c = Card::parse(input)?;
         let existing = self.data.cards.get(&c.id);
         let retry = existing
@@ -266,7 +305,8 @@ impl<'a> Exchange<'a> {
             return Err("Registration stopped. Continue collection only".into());
         }
         // A pending reply could already be in the stream before this edit.
-        if c.revision > 1
+        if !local
+            && c.revision > 1
             && existing.is_some_and(|v| v.len() as u64 + 1 == c.revision)
             && self.sync()?["received"] != 0
         {
@@ -278,6 +318,7 @@ impl<'a> Exchange<'a> {
             target(self.e, goal)?
         };
         let hash = digest(json!(c).to_string());
+        let proposal = self.prepare(&c, bound.as_ref(), local)?;
         let versions = self.data.cards.entry(c.id.clone()).or_default();
         let n = versions.len() as u64;
         if c.revision == n + 1 {
@@ -293,20 +334,58 @@ impl<'a> Exchange<'a> {
                 return Err(STALE.into());
             }
             versions.push(Binding {
+                proposal,
                 target: bound,
                 hash,
                 kind: c.kind().into(),
-                accepted: false,
+                accepted: local,
             });
-            self.save()?;
+            if !local {
+                self.save()?;
+            }
         } else if n != c.revision
             || versions
                 .last()
-                .is_none_or(|b| b.hash != hash || b.target != bound)
+                .is_none_or(|b| b.hash != hash || b.target != bound || b.proposal != proposal)
         {
             return Err(STALE.into());
         }
-        let result = self.client.register(&self.data.producer, &c);
+        let result = if local {
+            let _lock = self.e.lock()?;
+            let b = self.data.cards[&c.id].last().ok_or(STALE)?;
+            let bound = b.target.as_ref().ok_or(STALE)?;
+            if target(self.e, goal)?.as_ref() != Some(bound) {
+                return Err(STALE.into());
+            }
+            let place = crate::cards::Place::of(&self.e.settings)?;
+            let cards = crate::cards::Cards::of(self.e.settings.given.as_ref())?;
+            let held = cards.lock(|| true)?;
+            let current = held.same(&place.card(&bound.goal, true, 0)).ok_or(STALE)?;
+            if !current.answers.is_empty()
+                || !b.proposal.as_ref().is_some_and(|p| p.matches(&current))
+            {
+                return Err(STALE.into());
+            }
+            let path = self.dir.join(format!("watch-{}", bound.snapshot));
+            if !path.try_exists().map_err(|_| LOST)? {
+                OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(&path)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|_| LOST)?;
+            }
+            private(&path, false)?;
+            // Publish the local binding in a single ledger replacement while
+            // the stop and card are locked. No pending registration to resume.
+            self.save()?;
+            return Ok(
+                json!({"status":"bound","cardId":c.id,"revision":c.revision,"goalId":bound.incarnation}),
+            );
+        } else {
+            self.client.register(&self.data.producer, &c)
+        };
         self.check()?;
         let versions = self.data.cards.get_mut(&c.id).ok_or(STALE)?;
         let b = versions.last_mut().ok_or(STALE)?;
@@ -323,6 +402,9 @@ impl<'a> Exchange<'a> {
                         return Err(HISTORY.into());
                     }
                     versions.pop();
+                    if versions.is_empty() && self.data.timeline.is_some() {
+                        self.data.cards.remove(&c.id);
+                    }
                     self.save()?;
                 }
                 return Err(why);
@@ -403,7 +485,8 @@ impl<'a> Exchange<'a> {
                 } else {
                     let versions = self.data.cards.get(&e.card_id).ok_or(HISTORY)?;
                     let b = versions.get((e.revision - 1) as usize).ok_or(HISTORY)?;
-                    if b.kind != e.answer.kind()
+                    if b.proposal.as_ref().is_some_and(|p| p.local.is_some())
+                        || b.kind != e.answer.kind()
                         || self.data.events.iter().any(|r| {
                             r.id == e.event_id || r.card == e.card_id && r.revision == e.revision
                         })

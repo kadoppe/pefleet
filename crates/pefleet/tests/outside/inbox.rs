@@ -85,6 +85,14 @@ fn no_pr_empty_split_waits_for_one_yes() {
         s.wait_until("approved", || s.status("a") == "done");
         let decision = &s.goal("a")["no_pr_decisions"][0];
         assert_eq!(decision["reason"], "Already covered elsewhere.");
+        let result = s.run("wait --json --timeout-min 0");
+        assert!(
+            result.contains("decision_applied")
+                && result.contains("\"action\":\"approved\"")
+                && result.contains("\"state\":\"done\""),
+            "{result}"
+        );
+        assert!(!result.contains("Already covered"));
         assert_eq!(
             decision["links"],
             json!(["https://example.org/pull/7", "https://example.org/pull/8"])
@@ -129,6 +137,9 @@ fn no_pr_rejection_goes_back_to_the_proposing_step() {
             s.status("a") == "done"
         });
         let history = &s.goal("a")["no_pr_decisions"];
+        let results = s.run("wait --json --timeout-min 0");
+        assert_eq!(results.matches("decision_applied").count(), 2);
+        assert!(results.contains("\"action\":\"rejected\"") && !results.contains("Check again"));
         assert_eq!(history[1]["decision"], "approved");
         assert_ne!(history[0]["revision"], history[1]["revision"]);
     });
@@ -144,6 +155,10 @@ fn no_pr_changed_evidence_invalidates_a_yes() {
         say_yes(&mut view, "Finish a without a PR");
         s.wait_until("expired", || s.status("a") == "waiting");
         assert_eq!(s.goal("a")["no_pr_decisions"][0]["decision"], "expired");
+        assert!(
+            !s.run("wait --json --timeout-min 0")
+                .contains("decision_applied")
+        );
     });
 }
 

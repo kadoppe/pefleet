@@ -1,8 +1,9 @@
 # Evaluating model workflows
 
 Run at the root with Python 3.10+, jq and the usual build prerequisites.
-Only the optional pilot needs Promptfoo. For a CLI trial start with
-[the Mac check](#isolated-operator-trials). Default tests never run inference.
+Only the pilot and optional judge replay need Promptfoo. For a CLI trial
+start with [the Mac check](#isolated-operator-trials). Only explicit
+collection can start an agent. Default tests never run inference.
 Keep logs under `target/scratch` and leave TMPDIR alone.
 
 ```sh
@@ -157,6 +158,9 @@ quotes, actions and the factual key stay in English. Check translation and
 free prose manually. A matching sample alone cannot establish correctness.
 
 ## Blind reading and factual review
+
+For a one-person comparison on held-out cases, see [the local judge](judge/README.md).
+The forms below exercise the original CSV controls.
 
 Use independent readers. Show only the visible card fields in A/B order,
 then swap positions for a fresh reading. Ask for the decision and scope,

@@ -13,17 +13,19 @@ use std::path::Path;
 const FILE: &str = "wait.json";
 
 const BASE: &str = "delivery-v1";
+const RESULTS: &str = "next-results";
 const CONDITIONS: &str = "next-conditions";
 
 pub(crate) fn reader() -> Value {
     json!({"schema":1, "pid":std::process::id(), "version":env!("CARGO_PKG_VERSION"),
-        "features":[BASE, CONDITIONS]})
+        "features":[BASE, CONDITIONS, RESULTS]})
 }
 
 struct Support {
     version: String,
     base: bool,
     conditions: bool,
+    results: bool,
 }
 
 fn support(home: &Path, pid: i32, announced: i64) -> Option<Support> {
@@ -46,6 +48,7 @@ fn support(home: &Path, pid: i32, announced: i64) -> Option<Support> {
                 version,
                 base: true,
                 conditions,
+                results: false,
             })
         }
         Ok(file) if file.metadata().ok()?.is_file() => {
@@ -77,6 +80,7 @@ fn support(home: &Path, pid: i32, announced: i64) -> Option<Support> {
                 version: d.version,
                 base: has(BASE),
                 conditions: has(CONDITIONS),
+                results: has(RESULTS),
             })
         }
         _ => None,
@@ -98,12 +102,15 @@ impl Reader {
         Self { instance, support }
     }
 
-    fn missing(&self, conditions: bool) -> Option<&'static str> {
+    fn missing(&self, conditions: bool, results: bool) -> Option<&'static str> {
         match &self.support {
             _ if self.instance == Instance::Stopped => None,
             Some(s) if !s.base => Some(BASE),
-            Some(s) if s.conditions => None,
-            _ => conditions.then_some(CONDITIONS),
+            support if conditions && !support.as_ref().is_some_and(|s| s.conditions) => {
+                Some(CONDITIONS)
+            }
+            support if results && !support.as_ref().is_some_and(|s| s.results) => Some(RESULTS),
+            _ => None,
         }
     }
 
@@ -120,8 +127,11 @@ impl Reader {
         };
         let version = self.support.as_ref().map_or("unknown", |s| &s.version);
         let mut line = format!("{client}. Daemon reader: PID {pid}, version {version}");
-        if let Some(feature) = self.missing(true) {
-            if pending.is_some_and(|p| self.missing(!p.next.conditions.is_empty()).is_some()) {
+        if let Some(feature) = self.missing(true, pending.is_some_and(|p| p.next.has_results())) {
+            if pending.is_some_and(|p| {
+                self.missing(!p.next.conditions.is_empty(), p.next.has_results())
+                    .is_some()
+            }) {
                 line.push_str(". Pending batch may be unreadable by this daemon");
             }
             line += &format!(
@@ -144,10 +154,26 @@ impl Reader {
     }
 
     fn check(&self, engine: &Engine, offer: &Offer) -> Result<(), String> {
-        if self.missing(!offer.next.conditions.is_empty()).is_some() {
-            return Err(format!("Batch not saved. {}", self.status(engine, None)));
+        if self
+            .missing(!offer.next.conditions.is_empty(), offer.next.has_results())
+            .is_some()
+        {
+            return Err(format!(
+                "Batch not saved. {}",
+                self.status(engine, Some(offer))
+            ));
         }
         Ok(())
+    }
+}
+
+fn zero(n: &usize) -> bool {
+    *n == 0
+}
+
+impl Position {
+    fn has_results(&self) -> bool {
+        self.confirmed_results != 0 || self.printed_results != 0
     }
 }
 
@@ -167,6 +193,11 @@ pub struct Position {
     pub planned: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub conditions: BTreeMap<String, String>,
+    // Ordinary output cannot acknowledge a result for the original operator.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub confirmed_results: usize,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub printed_results: usize,
     pub version: Option<String>,
 }
 
