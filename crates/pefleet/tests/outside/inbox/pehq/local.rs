@@ -1,4 +1,4 @@
-//! A real producer. Only the optional smoke test needs the pinned Rust peer.
+//! A real producer. Only the ignored tests need a disposable Rust peer.
 use super::{Scene, examples, play_on_one_terminal, write};
 use crate::common::{read, script};
 use serde_json::{Value, json};
@@ -50,6 +50,10 @@ fn restart_replays_without_a_second_answer_store() {
     play_on_one_terminal(|s| {
         s.refused(REGISTER);
         let dir = fake(s);
+        let lease = pefleet::flock::reader(&dir.join("consumer.lock"), true).unwrap();
+        s.refused(REGISTER);
+        assert!(!dir.join("register.in").exists());
+        drop(lease);
         s.run(REGISTER);
         assert_eq!(
             serde_json::from_str::<Value>(&read(&dir.join("register.in"))).unwrap(),
@@ -95,6 +99,12 @@ fn bad_pages_and_uncertain_registration_do_not_consume_anything() {
         write(&dir.join("register.out"), &ok);
         s.run(REGISTER);
         let page = batch().to_string();
+        let launcher = dir.join("subscribe");
+        let original = read(&launcher);
+        write(&launcher, &format!("{original}\n"));
+        s.refused(SYNC);
+        assert!(!dir.join("subscribe.in").exists());
+        write(&launcher, &original);
         for bad in [
             page.replace("studio", "other"),
             page.replace("label", "foreign"),
@@ -259,6 +269,9 @@ fn only_one_reservation_survives_a_restart_and_drain() {
         );
         assert!(s.run(cmd).contains("applied"));
         assert!(s.run(INBOX).contains("applied"));
+        write(&input, r#"{"message":"late","choice":"correction"}"#);
+        let held = s.run(cmd);
+        assert!(held.contains("held") && held.contains("applied"));
         fs::remove_file(dir.join("ledger.json")).unwrap();
         s.refused("card --external init studio");
     });
@@ -271,9 +284,19 @@ fn timeline(dir: &Path, bin: &Path, registration: &str) {
         "goalId":binding["goalId"],"goal":goal,"audiences":["editors"],"complete":true});
     launcher(dir, bin, "append", authority.clone());
     launcher(dir, bin, "history", authority);
+    // Supply a separate synthetic proposal, never a derived human answer.
+    let (question, choices) = if binding["cardId"] == "proof" {
+        ("Which cover?", ["blue", "gray"])
+    } else {
+        ("Which caption?", ["North Trail", "Map"])
+    };
     let note = json!({"v":2,"producer":"studio","goal":goal,"audience":"editors","eventId":"note",
         "cardId":binding["cardId"],"revision":binding["revision"],"occurredAt":"2027-01-01T00:00:00.000Z",
-        "recordedAt":"2027-01-01T00:00:00.000Z","data":{"kind":"proposal","scope":"proof","validity":"This proof only","question":"Use blue?","purpose":"Test printing","impact":"Choose ink","options":[{"choice":"blue","tradeoff":"Cost"},{"choice":"gray","tradeoff":"Contrast"}],"evidence":["Preview"],"uncertainty":"Print quality","aiRecommendation":"blue","replacement":null}});
+        "recordedAt":"2027-01-01T00:00:00.000Z","data":{
+            "kind":"proposal","scope":"proof","validity":"This proof only","question":question,
+            "purpose":"Test printing","impact":"Change the proof",
+            "options":[{"choice":choices[0],"tradeoff":"More ink"},{"choice":choices[1],"tradeoff":"Less detail"}],
+            "evidence":["Preview"],"uncertainty":"Print quality","aiRecommendation":choices[0],"replacement":null}});
     assert_eq!(invoke(dir, "append", note.clone())["status"], "appended");
     assert_eq!(
         invoke(dir, "history", json!({"v":2,"type":"history"}))["history"],
@@ -355,5 +378,137 @@ fn rust_inbox() {
                 && shown.contains(goal.as_str().unwrap()),
             "{shown}"
         );
+    });
+}
+
+#[test]
+fn a_changed_tail_blocks_delivery_even_when_the_requested_event_matches() {
+    play_on_one_terminal(|s| {
+        let dir = fake(s);
+        s.run(REGISTER);
+        let mut second = examples()["question"]["card"].clone();
+        second["id"] = json!("second");
+        write(&s.dir().join("second"), &second.to_string());
+        let response = dir.join("register.out");
+        write(&response, &read(&response).replace("label", "second"));
+        s.run("card --external register second");
+        let mut both = batch();
+        let mut later = both["events"][0].clone();
+        later["sequence"] = json!(2);
+        later["cardId"] = json!("second");
+        later["eventId"] = json!("two");
+        both["events"].as_array_mut().unwrap().push(later);
+        let page = dir.join("subscribe.out");
+        write(&page, &both.to_string());
+        s.run(SYNC);
+        let before = read(&dir.join("ledger.json"));
+        both["events"][1]["answer"]["text"] = json!("changed");
+        write(&page, &both.to_string());
+        assert!(!s.refused(TAKE).contains("sample reply"));
+        assert_eq!(before, read(&dir.join("ledger.json")));
+    });
+}
+
+#[test]
+fn hold_before_collection_preserves_access_to_the_original_reply() {
+    play_on_one_terminal(|s| {
+        let dir = fake(s);
+        s.run(REGISTER);
+        write(&dir.join("subscribe.out"), &batch().to_string());
+        s.run(SYNC);
+        write(
+            &s.dir().join("chat"),
+            r#"{"message":"conflict","choice":"another answer"}"#,
+        );
+        let cmd = "card --external reconcile label 1 chat";
+        assert!(s.run(cmd).contains("held"));
+        assert!(s.run(TAKE).contains("sample reply"));
+        s.refused(TAKE);
+        assert!(s.run(INBOX).contains("held"));
+        write(&s.dir().join("chat"), r#"{"scope":"reply"}"#);
+        assert!(s.run(cmd).contains("held"));
+    });
+}
+
+#[test]
+fn an_uncertain_revision_does_not_discard_a_reply_to_its_predecessor() {
+    play_on_one_terminal(|s| {
+        let dir = fake(s);
+        s.run(REGISTER);
+        let mut card = examples()["question"]["card"].clone();
+        card["revision"] = json!(2);
+        write(&s.dir().join("question"), &card.to_string());
+        let page = dir.join("subscribe.out");
+        let mut empty = batch();
+        empty["events"] = json!([]);
+        empty["next"] = json!("zero");
+        write(&page, &empty.to_string());
+        write(&dir.join("register.out"), "");
+        s.refused(REGISTER);
+        write(&page, &batch().to_string());
+        s.run(SYNC);
+        s.refused(TAKE);
+        write(
+            &dir.join("register.out"),
+            r#"{"v":1,"type":"error","code":"needs_changes","detail":"Check impact"}"#,
+        );
+        assert!(s.refused(REGISTER).contains("needs_changes"));
+        assert!(s.run(TAKE).contains("sample reply"));
+    });
+}
+
+#[test]
+fn a_lost_receipt_at_a_past_stop_does_not_block_the_stream() {
+    play_on_one_terminal(|s| {
+        let dir = fake(s);
+        s.run("add a A");
+        s.edit("a", "status", json!("park"));
+        s.edit("a", "parked_at", json!(10));
+        let response = dir.join("register.out");
+        let ok = read(&response);
+        write(&response, "");
+        s.refused("card --external register question --goal a");
+        s.edit("a", "parked_at", json!(11));
+        let mut second = examples()["question"]["card"].clone();
+        second["id"] = json!("second");
+        write(&s.dir().join("second"), &second.to_string());
+        write(&response, &ok.replace("label", "second"));
+        s.run("card --external register second");
+        let mut both = batch();
+        let mut later = both["events"][0].clone();
+        later["sequence"] = json!(2);
+        later["cardId"] = json!("second");
+        later["eventId"] = json!("two");
+        both["events"].as_array_mut().unwrap().push(later);
+        write(&dir.join("subscribe.out"), &both.to_string());
+        assert!(s.run(SYNC).contains("stale"));
+        s.refused(TAKE);
+        assert!(
+            s.run("card --external take second 1")
+                .contains("sample reply")
+        );
+    });
+}
+
+#[test]
+fn a_damaged_queue_cannot_bind_a_reader_or_consume_an_answer() {
+    play_on_one_terminal(|s| {
+        let dir = setup(s);
+        for op in ["register", "subscribe"] {
+            script(&dir.join(op), "#!/bin/sh\nexit 1");
+        }
+        let path = s.home().join("queue.json");
+        let original = read(&path);
+        write(&path, "{");
+        s.refused("card --external init studio");
+        write(&path, &original);
+        let dir = fake(s);
+        s.run(REGISTER);
+        write(&dir.join("subscribe.out"), &batch().to_string());
+        s.run(SYNC);
+        write(&path, "{");
+        s.refused(TAKE);
+        write(&path, &original);
+        assert!(s.run(TAKE).contains("sample reply"));
     });
 }

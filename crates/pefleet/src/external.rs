@@ -62,6 +62,7 @@ struct Receipt {
     card: String,
     revision: u64,
     state: State,
+    held: bool,
     reservation: Option<String>,
     chat: BTreeMap<String, String>,
 }
@@ -71,7 +72,6 @@ enum State {
     Pending,
     Reading,
     Taken,
-    Held,
     Stale,
     Reserved,
     Applied,
@@ -110,6 +110,7 @@ fn launchers(dir: &Path) -> Result<String, String> {
     Ok(digest(hashes.join("/")))
 }
 fn owner(e: &Engine) -> Result<String, String> {
+    e.store.read()?.check_usable().map_err(|_| LOST)?;
     let sessions = e.askers();
     let [one] = sessions.as_slice() else {
         return Err("Use the original operator session".into());
@@ -126,7 +127,7 @@ fn owner(e: &Engine) -> Result<String, String> {
 fn target(e: &Engine, name: Option<&str>) -> Result<Option<Target>, String> {
     let Some(name) = name else { return Ok(None) };
     let queue = e.store.read()?;
-    queue.check_usable().map_err(|_| STALE)?;
+    queue.check_usable().map_err(|_| LOST)?;
     let goal = queue.goal(name).ok_or(STALE)?;
     if !matches!(goal.status(), Status::Park { .. } | Status::Gate { .. }) {
         return Err(STALE.into());
@@ -249,7 +250,9 @@ impl<'a> Exchange<'a> {
                     .iter()
                     .find(|e| e.card == *id && e.revision == i as u64 + 1);
                 list.push(json!({"cardId":id,"revision":i+1,"goalId":b.target.as_ref().map(|t|&t.incarnation),
-                "current":i+1==versions.len(),"registered":b.accepted,"kind":b.kind,"state":event.map(|r|r.state)}));
+                "current":if versions.last().is_some_and(|b|b.accepted){Some(i+1==versions.len())}else{None},
+                "registered":b.accepted,"kind":b.kind,"state":event.map(|r|r.state),
+                "conflict":event.filter(|r|r.held).map(|_|"held")}));
             }
         }
         json!({"producer":self.data.producer,"draining":self.data.drain,"cards":list,"answerIn":"pehq"})
@@ -285,7 +288,7 @@ impl<'a> Exchange<'a> {
                     .data
                     .events
                     .iter()
-                    .any(|r| r.card == c.id && !matches!(r.state, State::Applied))
+                    .any(|r| r.card == c.id && (r.held || !matches!(r.state, State::Applied)))
             {
                 return Err(STALE.into());
             }
@@ -311,6 +314,14 @@ impl<'a> Exchange<'a> {
             crate::drivers::Registration::Stored(status) => status,
             crate::drivers::Registration::Returned(why) => {
                 if !b.accepted {
+                    if self
+                        .data
+                        .events
+                        .iter()
+                        .any(|r| r.card == c.id && r.revision == c.revision)
+                    {
+                        return Err(HISTORY.into());
+                    }
                     versions.pop();
                     self.save()?;
                 }
@@ -318,6 +329,11 @@ impl<'a> Exchange<'a> {
             }
         };
         b.accepted = true;
+        for old in &mut self.data.events {
+            if old.card == c.id && old.revision < c.revision && old.state == State::Pending {
+                old.state = State::Stale;
+            }
+        }
         let result = json!({"status":status,"cardId":c.id,"revision":c.revision,"goalId":b.target.as_ref().map(|t|&t.incarnation)});
         self.save()?;
         let _lock = self.e.lock()?;
@@ -325,15 +341,31 @@ impl<'a> Exchange<'a> {
         Ok(result)
     }
     fn current(&self, id: &str, rev: u64) -> Result<(), String> {
-        let versions = self.data.cards.get(id).ok_or(STALE)?;
-        let b = versions.last().ok_or(STALE)?;
-        if versions.len() as u64 != rev
-            || !b.accepted
-            || b.target != target(self.e, b.target.as_ref().map(|t| t.goal.as_str()))?
-        {
+        if !self.matches_stop(id, rev)? {
             return Err(STALE.into());
         }
+        if !self.data.cards[id].last().is_some_and(|b| b.accepted) {
+            return Err("Confirm the uncertain registration before collecting the reply".into());
+        }
         Ok(())
+    }
+    // Until an uncertain edit is settled, neither revision may be delivered.
+    // Keep the prior reply pending in case the server rejects the edit.
+    fn matches_stop(&self, id: &str, rev: u64) -> Result<bool, String> {
+        let versions = self.data.cards.get(id).ok_or(STALE)?;
+        let b = versions.get((rev - 1) as usize).ok_or(HISTORY)?;
+        if versions
+            .iter()
+            .skip(rev as usize)
+            .any(|later| later.accepted)
+        {
+            return Ok(false);
+        }
+        match target(self.e, b.target.as_ref().map(|t| t.goal.as_str())) {
+            Ok(now) => Ok(b.target == now),
+            Err(reason) if reason == STALE => Ok(false),
+            Err(reason) => Err(reason),
+        }
     }
     fn page(&self, after: Option<&str>) -> Result<(Vec<Event>, String), String> {
         self.check()?;
@@ -378,10 +410,7 @@ impl<'a> Exchange<'a> {
                     {
                         return Err(HISTORY.into());
                     }
-                    if !b.accepted {
-                        return Err("Confirm the uncertain registration before polling".into());
-                    }
-                    let state = if self.current(&e.card_id, e.revision).is_ok() {
+                    let state = if self.matches_stop(&e.card_id, e.revision)? {
                         State::Pending
                     } else {
                         State::Stale
@@ -392,6 +421,7 @@ impl<'a> Exchange<'a> {
                         card: e.card_id,
                         revision: e.revision,
                         state,
+                        held: false,
                         reservation: None,
                         chat: BTreeMap::new(),
                     });
@@ -408,12 +438,16 @@ impl<'a> Exchange<'a> {
     fn recover(&self, index: usize) -> Result<Event, String> {
         let mut after = None;
         let mut pos = 0;
-        loop {
+        let mut found = None;
+        while pos < self.data.events.len() {
             let (page, next) = self.page(after.as_deref())?;
             if page.is_empty() {
                 return Err(HISTORY.into());
             }
             for e in page {
+                if pos == self.data.events.len() {
+                    return Err("New replies arrived. Sync before reading".into());
+                }
                 if self
                     .data
                     .events
@@ -423,12 +457,13 @@ impl<'a> Exchange<'a> {
                     return Err(HISTORY.into());
                 }
                 if index == pos {
-                    return Ok(e);
+                    found = Some(e);
                 }
                 pos += 1;
             }
             after = Some(next);
         }
+        found.ok_or(HISTORY.into())
     }
     fn locate(&mut self, id: &str, rev: u64) -> Result<usize, String> {
         let index = self
@@ -437,7 +472,10 @@ impl<'a> Exchange<'a> {
             .iter()
             .position(|r| r.card == id && r.revision == rev)
             .ok_or("No collected event. Sync first")?;
-        if self.current(id, rev).is_err() {
+        if let Err(reason) = self.current(id, rev) {
+            if reason != STALE {
+                return Err(reason);
+            }
             let r = &mut self.data.events[index];
             if r.state == State::Pending {
                 r.state = State::Stale;
@@ -471,6 +509,9 @@ impl<'a> Exchange<'a> {
             }
             self.data.events[index].state = State::Reading;
             self.save()?;
+        }
+        if self.data.events[index].held {
+            crate::engine::complain("Chat conflict held. Reconcile before acting");
         }
         writeln!(out, "{}", json!(e))
             .and_then(|()| out.flush())
@@ -528,12 +569,15 @@ impl<'a> Exchange<'a> {
                     Decision::Hold
                 )
             {
-                receipt.state = State::Held;
+                receipt.held = true;
             }
             receipt.chat.insert(message, choice);
         }
         let mut result = json!({"state":receipt.state,"snapshot":snapshot});
-        if let Some(token) = req.complete {
+        if receipt.held {
+            result["prior"] = json!(receipt.state);
+            result["state"] = json!("held");
+        } else if let Some(token) = req.complete {
             if req.snapshot.is_none()
                 || receipt.state != State::Reserved
                 || receipt.reservation.as_deref()

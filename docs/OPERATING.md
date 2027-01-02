@@ -1643,3 +1643,11 @@ rollback may be undetectable. Use `pefleet card --external drain` to stop
 new submissions permanently while retaining intake and retries of uncertain
 registrations. Resolve every outstanding decision before retiring the client.
 Never reopen one locally as a fallback.
+
+If registration is uncertain, the local current revision is unknown.
+Continue to sync. Replies for that ID remain blocked until the exact retry
+confirms acceptance or returns the draft for changes. A rejected edit leaves
+the previous reply available. A changed stop can leave a registration
+unresolved, so compare that ID with the person's pehq view before retiring
+the producer. A held chat conflict still permits reading the original
+answer and preserves any earlier reservation or completion.
