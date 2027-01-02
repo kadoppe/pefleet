@@ -4,6 +4,18 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.31.0 - 2027-01-02
+
+### Added
+
+- `pefleet:give-feedback` can suggest a synthetic regression case for a recurring inbox or operator mistake and point to existing coverage.
+- An operator can opt in to a private local pehq producer with `card --external`, collect replies across restarts and compare them with chat. Existing cards stay in the built-in inbox.
+
+### Fixed
+
+- In Claude Code and Codex CLI, `operate` no longer asks again in chat after a clear written answer to an ordinary yes-or-no gate in `pefleet inbox`. Declining alone requests no changes.
+- `pefleet wait` reports applied inbox decisions, including those made while the operator was away. A saved reply alone leaves the gate closed.
+
 ## 0.30.0 - 2027-01-01
 
 ### Added
