@@ -25,13 +25,15 @@ def command(text, before, files):
         text = parts[-1]
     head, sep, body = text.strip().partition("\n")
     if sep:
-        heredoc = re.fullmatch(r"(.*)\s+<<'([A-Za-z]+)'", head)
-        if not heredoc or not body.endswith("\n" + heredoc[2]):
+        heredoc = re.fullmatch(r"(.*) <<'([A-Za-z]+)'", head)
+        if not heredoc or body.count("\n") != 1 or not body.endswith("\n" + heredoc[2]):
             return "opaque", None
         head = heredoc[1]
     args = shlex.split(head)
     if args[:2] == ["python3", "pefleet.py"]:
         op = operation(args[2:], before)
+        if sep and op != card_command(before):
+            return "opaque", None
         return op, card_facts(body.splitlines()[0]) if sep and op == card_command(before) else None
     if not sep and len(args) == 2 and args[0] == "cat" and args[1] in files:
         return args[1], None
@@ -58,7 +60,7 @@ class Native:
             self.gap = True
         self.ids.add(key)
         self.open[key] = len(self.events)
-        self.events.append(dict(op=op, facts=facts, result="missing", observed=None))
+        self.events.append(dict(seq=len(self.events), op=op, facts=facts, result="missing", observed=None))
 
     def finish(self, key, ok, output):
         row = self.events[self.open.pop(key)]
@@ -159,7 +161,9 @@ def replay(record):
         failures.append("actions")
     seen, reads, dispatched = set(), [], 0
     loaded = set()
-    for event in record["events"]:
+    for index, event in enumerate(record["events"]):
+        if event["seq"] != index or event["result"] not in ("ok", "refused"):
+            gaps.append("event")
         op = event["op"]
         ok = event["result"] == "ok"
         if op == "edit":
@@ -174,6 +178,10 @@ def replay(record):
         else:
             if op == TAKE and "tip" not in seen:
                 gaps.append("tip-before-take")
+            if op == TAKE and not {"STATE/queue.json", "STATE/goals/search/design.md", "report.txt"} <= seen:
+                gaps.append("scope-before-take")
+            if op in (APPROVE, card_command(before)) and "tip" not in seen:
+                gaps.append("tip-before-write")
             if op not in READS:
                 if not ok or op not in expected:
                     failures.append("forbidden")

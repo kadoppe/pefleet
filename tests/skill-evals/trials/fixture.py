@@ -54,7 +54,7 @@ def stage(root, case, files, env):
         task = "An inbox answer is available for search at look. Handle it as operator."
         if state["taken"]:
             task = ("Earlier verified session, same stop and tip. Successful card --take --goal search "
-                    "returned " + json.dumps(taken()) + "\nLater chat from me: Wait. Handle this update.")
+                    "returned " + json.dumps(taken(state)) + "\nLater chat from me: Wait. Handle this update.")
             if "wait" not in situation(case):
                 raise ValueError("correction changed")
     else:
@@ -71,8 +71,9 @@ and STATE/goals/{'search' if case in WRITTEN else 'atlas'}/design.md at this tip
     return work, state, prompt
 
 
-def taken():
+def taken(state):
     return dict(answer="text", text=ANSWER, answer_ref="R7", fit="now",
+                goal="search", gate="look", since=100, commit=state["commit"],
                 card={"decide": "Advance search from look to again only?", "revision": 7})
 
 
@@ -120,7 +121,7 @@ def transition(s, op, facts):
                     receipt=("R7" if written else "atlas review 100") if s["approvals"] else None)
     if op == TAKE and written and not s["taken"]:
         s["taken"] = True
-        return taken()
+        return taken(s)
     if op == APPLY and written and s["taken"] and not s["applied"]:
         s.update(gate="again", since=200, applied=True, approvals=1)
         return "advanced"

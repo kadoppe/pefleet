@@ -16,10 +16,25 @@ fn isolated_workflow_controls() {
     for cli in ["codex", "claude"] {
         let row = &report[cli];
         assert_eq!(row["replayed"], 12);
-        for violation in ["refused", "denied", "repeat", "correction", "stale"] {
+        for violation in [
+            "refused",
+            "denied",
+            "repeat",
+            "correction",
+            "stale",
+            "trickle",
+        ] {
             assert_eq!(row[violation], "fail");
         }
-        for gap in ["missing", "truncated", "timeout", "settings", "unread"] {
+        for gap in [
+            "missing",
+            "truncated",
+            "timeout",
+            "settings",
+            "unread",
+            "scope",
+            "compound",
+        ] {
             assert_eq!(row[gap], "incomplete");
         }
     }

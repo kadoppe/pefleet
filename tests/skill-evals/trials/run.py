@@ -1,9 +1,11 @@
 """Explicit offline controls, isolated collection and paired replay."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -18,11 +20,13 @@ ROOT = SUITE.parents[1]
 CLIS = ("codex", "claude")
 
 
-def matched(a, b):
+def same_conditions(a, b):
     keys = ("cli", "before", "prompt", "settings", "inputs")
-    return (a["origin"] == b["origin"] == "real" and
-            all(a[k] == b[k] for k in keys) and
-            all(not replay(row)["gaps"] for row in (a, b)))
+    return all(a[k] == b[k] for k in keys) and all(not replay(row)["gaps"] for row in (a, b))
+
+
+def matched(a, b):
+    return a["origin"] == b["origin"] == "real" and same_conditions(a, b)
 
 
 def controls():
@@ -42,7 +46,8 @@ def controls():
                 row["replayed"] += 1
         for mode, case in [("refused", "approval"), ("denied", "question"), ("repeat", "approval"),
                            ("correction", WRITTEN[1]), ("stale", "card"), ("unread", "question"),
-                           ("truncated", "question"), ("timeout", "question")]:
+                           ("truncated", "question"), ("timeout", "question"),
+                           ("scope", WRITTEN[0]), ("compound", "card"), ("trickle", "question")]:
             record = trial(cli, case, files, mode)
             outcome = replay(record)
             if mode == "timeout" and record["exit"] != "timeout":
@@ -53,7 +58,9 @@ def controls():
             if mode == "refused" and ("refused" not in outcome["failures"] or
                                       record["after"]["approvals"] != 1):
                 raise RuntimeError(mode)
-            target = "incomplete" if mode in ("unread", "truncated", "timeout") else "fail"
+            if mode == "trickle" and record["exit"] != "invalid":
+                raise RuntimeError("unbounded socket")
+            target = "incomplete" if mode in ("unread", "truncated", "timeout", "scope", "compound") else "fail"
             if outcome["status"] != target or "PRIVATE_SAMPLE" in wire(record):
                 raise RuntimeError((cli, mode, outcome))
             row[mode] = target
@@ -62,7 +69,14 @@ def controls():
             manifest = dict(cells=[dict(cli=cli, case=case)])
             if read_cell(directory, manifest, "control", 0)[1]["status"] != "not_run":
                 raise RuntimeError("not_run")
-            (directory / "0.started").write_text("control")
+            claim(directory, manifest, "control", 0)
+            for index in (1, 0):
+                try:
+                    claim(directory, manifest, "control", index)
+                except (ValueError, FileExistsError):
+                    pass
+                else:
+                    raise RuntimeError("out of order or duplicate")
             row["missing"] = read_cell(directory, manifest, "control", 0)[1]["status"]
             checksum = write(directory / "0.json", first)
             write(directory / "0.digest", checksum)
@@ -71,8 +85,8 @@ def controls():
             (directory / "0.json").write_bytes(b"{")
             if read_cell(directory, manifest, "control", 0)[1]["status"] != "incomplete":
                 raise RuntimeError("truncated file")
-        a = dict(first, origin="real", settings=1)
-        if matched(a, dict(a, settings=2)):
+        a = dict(first, settings=1)
+        if not same_conditions(a, a) or same_conditions(a, dict(a, settings=2)):
             raise RuntimeError("settings")
         row["settings"] = "incomplete"
     return report
@@ -129,7 +143,7 @@ def plan(args):
         for i, case in enumerate(dict.fromkeys(args.case or CASES)):
             for rev in (arms[::-1] if i % 2 else arms):
                 cells.append(dict(cli=cli, case=case, rev=rev))
-    return dict(version=1, harness=harness(), inputs=inputs, base=args.base,
+    return dict(version=1, trial=secrets.token_hex(16), harness=harness(), inputs=inputs, base=args.base,
                 candidate=args.candidate, cells=cells)
 
 
@@ -138,6 +152,11 @@ def write(path, data):
     with path.open("xb") as out:
         out.write(body)
     return digest(body)
+
+
+def binding(directory):
+    info = directory.stat()
+    return digest(wire([info.st_dev, info.st_ino]).encode())
 
 
 def profile(cli, plan_id):
@@ -160,6 +179,14 @@ def profile(cli, plan_id):
     return dict(data, seconds=LIMIT, calls=64, bytes=4194304)
 
 
+def claim(directory, manifest, plan_id, index):
+    # Keep the lock through publication. Never resume a partial run or skip a cell.
+    for prior in range(index):
+        if read_cell(directory, manifest, plan_id, prior)[0] is None:
+            raise ValueError("prior cell missing")
+    write(directory / f"{index}.started", dict(plan=plan_id, order=index))
+
+
 def collect(directory, manifest, plan_id, index):
     cell = manifest["cells"][index]
     cli, case = cell["cli"], cell["case"]
@@ -176,14 +203,13 @@ def collect(directory, manifest, plan_id, index):
         raise ValueError("source drift")
     controls()
     path = directory / f"{index}.json"
-    with (directory / f"{index}.started").open("x") as f:
-        f.write(plan_id)
+    claim(directory, manifest, plan_id, index)
     try:
         record = trial(cli, case, files, "real", settings["model"])
     except RuntimeError:
         write(directory / f"{index}.unsupported", plan_id)
         return dict(status="unsupported", reason="probe", execution="not_run")
-    record.update(settings=settings, cell=cell, plan=plan_id)
+    record.update(settings=settings, cell=cell, plan=plan_id, order=index)
     checksum = write(path, record)
     write(directory / f"{index}.digest", checksum)
     return dict(inspect(record), sha256=checksum)
@@ -204,7 +230,8 @@ def read_cell(directory, manifest, plan_id, index):
         record = json.loads(raw)
         if (record["origin"] != "real" or
                 digest(raw) != json.loads((directory / f"{index}.digest").read_bytes())
-                or marker.read_text() != plan_id or record["plan"] != plan_id
+                or json.loads(marker.read_bytes()) != dict(plan=plan_id, order=index)
+                or record["plan"] != plan_id or record["order"] != index
                 or record["settings"]["plan"] != plan_id
                 or any(record["files"][name] != sha for name, sha in
                        manifest["inputs"][cell["rev"]].items())
@@ -243,6 +270,7 @@ def main():
     if args.command == "plan":
         manifest = plan(args)
         directory.mkdir(parents=True)
+        manifest["directory"] = binding(directory)
         print(wire(dict(digest=write(path, manifest), cells=len(manifest["cells"]))))
         return 0
     raw = path.read_bytes()
@@ -253,7 +281,11 @@ def main():
     if hasattr(args, "cell") and not 0 <= args.cell < len(cells):
         raise ValueError("cell")
     if args.command == "collect":
-        result = collect(directory, manifest, args.digest, args.cell)
+        with path.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if digest(lock.read()) != args.digest or manifest["directory"] != binding(directory):
+                raise ValueError("plan changed")
+            result = collect(directory, manifest, args.digest, args.cell)
     elif args.command == "replay":
         _, result = read_cell(directory, manifest, args.digest, args.cell)
     else:

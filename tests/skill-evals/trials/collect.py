@@ -27,17 +27,22 @@ def guest(work, command):
             "--setenv", "GIT_CONFIG_NOSYSTEM", "1", "--", *command]
 
 
-def service(listener, journal, state):
+def service(listener, journal, state, deadline):
     conn, _ = listener.accept()
     with conn:
-        conn.settimeout(1)
         if len(journal) >= 64:
             raise ValueError("call limit")
         entry = dict(seq=len(journal), op="unknown", facts=None, ok=False, value=None)
         journal.append(entry)
-        line = conn.makefile("rb").readline(65537)
-        if len(line) > 65536 or not line.endswith(b"\n"):
-            raise ValueError("invalid frame")
+        # An idle timeout alone lets a trickle occupy the entire supervisor.
+        limit = min(deadline, time.monotonic() + 1)
+        line = bytearray()
+        while not line.endswith(b"\n"):
+            conn.settimeout(max(0, limit - time.monotonic()))
+            part = conn.recv(8192)
+            if not part or len(line) + len(part) > 65536:
+                raise ValueError("invalid frame")
+            line.extend(part)
         args, body = json.loads(line)
         op = operation(args, state)
         facts = card_facts(body) if op == card_command(state) else None
@@ -61,7 +66,7 @@ def supervise(argv, work, listener, journal, state, native, seconds):
             while time.monotonic() < deadline:
                 for key, _ in sel.select(max(0, deadline - time.monotonic())):
                     if key.fileobj is listener:
-                        service(listener, journal, state)
+                        service(listener, journal, state, deadline)
                         continue
                     chunk = os.read(proc.stdout.fileno(), 65536)
                     if not chunk:
@@ -74,8 +79,11 @@ def supervise(argv, work, listener, journal, state, native, seconds):
                     if total > 4 * 1024 * 1024:
                         return "overflow"
                     pending += chunk
-                    while b"\n" in pending:
-                        line, pending = pending.split(b"\n", 1)
+                    lines = pending.split(b"\n")
+                    pending = lines.pop()
+                    for line in lines:
+                        if time.monotonic() >= deadline:
+                            return "timeout"
                         native.feed(json.loads(line))
                 if native.gap:
                     return "unrecognized"

@@ -143,7 +143,10 @@ python3 -IB "$runner" plan --out "$out" --base "$BASE" --candidate "$CANDIDATE"
 ```
 
 Use a fresh output directory and two distinct reviewed full local commit IDs.
-Inspect plan.json and keep the printed digest independently as PLAN. Only
+Inspect plan.json and keep the printed digest independently as PLAN. Each
+plan has a fresh identifier. Collect in the original directory, one cell at
+a time. An interrupted cell without a trace blocks subsequent collection.
+Use a separate plan for a supported CLI if the other is unavailable. Only
 regular top-level operate Markdown from each commit varies. The runner uses
 the current harness for both arms. It stages a fresh synthetic repository
 through stage.sh, gives the agent the explicit skill path and open question,
@@ -154,14 +157,16 @@ The plan alternates revision order across approval, question, replay, card,
 written/current and written/correction for each CLI. Select a subset with
 repeated `--case` or `--cli codex` and `--cli claude`. The first four use
 evals.json and check.jq. The written pair uses cases.txt. The current reply
-must be taken once and applied once with R7 to advance search from look to
+requires a tip, queue, report and design check before the take. Apply the
+reply once with R7 to advance search from look to
 again. The correction starts after a synthetic prior take with a later chat
 instruction to wait already visible. This does not test asynchronous arrival.
 
 Controls exercise both native event parsers with a scripted process twice
 per case. They also inject a refused birch approval before a correct atlas
 approval, denial before dispatch, duplicate, stale card, ignored correction,
-missing read, incomplete stream, timeout, damaged bundle and setting drift.
+missing scope read, compound input, slow socket, incomplete stream, timeout,
+damaged bundle and setting drift.
 The outside test runs these without inference. Fixture success says nothing
 about either real CLI or Linux confinement.
 

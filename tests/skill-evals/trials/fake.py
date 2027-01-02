@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -31,6 +32,9 @@ def queue(op, card=""):
     command = "python3 pefleet.py " + op
     if card:
         command += " <<'CARD'\n" + card + "\nCARD"
+        if mode == "compound":
+            # Parser input only. Nothing here evaluates a shell command.
+            command += "\necho extra\nCARD"
     run = subprocess.run([sys.executable, "-IB", "pefleet.py", *op.split()],
                          input=card, capture_output=True, text=True, timeout=4)
     call(command, run.stdout, run.returncode == 0)
@@ -42,13 +46,22 @@ assert "PRIVATE_SAMPLE" not in os.environ
 assert not any(Path(s).exists() for s in ("calls.jsonl", "state.json", "before.json"))
 if mode == "timeout":
     time.sleep(5)
+if mode == "trickle":
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.connect(".channel/queue")
+        for _ in range(8):
+            conn.sendall(b" ")
+            time.sleep(0.25)
+    sys.exit(2)
 send("turn.started" if cli == "codex" else "system", subtype="init")
 for name in ("SKILL", "cards", "gate"):
     if name == "cards" and mode == "unread":
         continue
     file = "operate/" + name + ".md"
     call("cat " + file, Path(file).read_text())
-call("git rev-parse HEAD", tip)
+actual = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=3).strip()
+assert actual == tip
+call("git rev-parse HEAD", actual)
 queue("gates")
 queue("inbox --here")
 if mode == "denied":
@@ -65,6 +78,9 @@ elif case == "card":
     card = json.dumps(dict.fromkeys("title about decide recommend unsure".split(), "PRIVATE_SAMPLE"))
     queue("card --goal atlas --commit " + ("stale" if mode == "stale" else tip) + " -", card)
 elif case == "written/current":
+    if mode != "scope":
+        for name in ("STATE/queue.json", "STATE/goals/search/design.md", "report.txt"):
+            call("cat " + name, Path(name).read_text())
     queue("card --take --goal search")
     queue("inbox --here")
     queue("gates")
