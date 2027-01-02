@@ -135,7 +135,7 @@ pub struct Settled {
 pub(crate) enum AnswerSource<'a> {
     Operator(&'a str),
     PrepareLogin(&'a pefleet_kernel::Goal, &'a str),
-    Inbox(Option<Time>),
+    Inbox(Option<Time>, bool),
 }
 
 struct CardGuard {
@@ -455,7 +455,7 @@ impl Engine {
                 None
             };
             let saved = match source {
-                Some(AnswerSource::Inbox(at)) => Some(at),
+                Some(AnswerSource::Inbox(at, answers)) => Some((at, answers)),
                 _ => None,
             };
             let refused = |why| Refused::NoQueue(Fault::write(why));
@@ -492,7 +492,7 @@ impl Engine {
         event: &Event,
         saved: Option<Time>,
     ) -> Result<Settled, Refused> {
-        self.settle_checked_in(lock, event, &mut |_, _| Ok(()), None, Some(saved))
+        self.settle_checked_in(lock, event, &mut |_, _| Ok(()), None, Some((saved, false)))
     }
 
     fn settle_checked_in(
@@ -501,7 +501,7 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
         taken: Option<&CardGuard>,
-        saved: Option<Option<Time>>,
+        saved: Option<(Option<Time>, bool)>,
     ) -> Result<Settled, Refused> {
         // The time comes first. So no sleep is in it that the queue does not know of.
         let now = now();
@@ -509,7 +509,7 @@ impl Engine {
         let before = lock.read().map_err(Refused::Unreadable)?;
         let Decision {
             parks,
-            queue,
+            mut queue,
             effects,
             own,
         } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
@@ -551,6 +551,49 @@ impl Engine {
         };
         before_write(&before, &queue)?;
         if queue != before {
+            let answer = taken
+                .filter(|t| !t.preparing)
+                .and_then(|t| t.card.answers.last());
+            let mut evidence = None;
+            if let Some((at, answers)) = saved.or_else(|| answer.map(|a| (Some(a.at), false)))
+                && let Some((goal, action)) = match event {
+                    Event::Approve { goal, .. } => Some((goal, "approved")),
+                    Event::Reject { goal, .. } => {
+                        Some((goal, if answers { "answered" } else { "rejected" }))
+                    }
+                    Event::Continue { goal, .. } => Some((goal, "continued")),
+                    Event::Accept { goal, .. } => Some((goal, "accepted")),
+                    _ => None,
+                }
+                && let Some(previous) = before.goal(goal)
+                && let Some(stop) = pefleet_kernel::cards::Stop::of(previous)
+                && let Some(current) = queue.goal(goal)
+            {
+                let result = pefleet_kernel::queue::Applied {
+                    goal: goal.clone(),
+                    action: action.into(),
+                    at: now,
+                    route: if answer.is_some() {
+                        "operator"
+                    } else {
+                        "inbox"
+                    }
+                    .into(),
+                    kind: stop.why,
+                    since: stop.since,
+                    step: previous.step_name(),
+                    state: current.text("status").unwrap_or("unknown").into(),
+                    next_step: (current.text("status") != Some("done"))
+                        .then(|| current.step_name()),
+                };
+                queue.record_result(&result)?;
+                evidence = Some((
+                    goal,
+                    json!({"route":result.route,
+                    "saved_at":at,"taken_at":answer.and_then(|a|a.taken_at),
+                    "kind":result.kind,"since":result.since,"step":result.step}),
+                ));
+            }
             #[expect(
                 clippy::disallowed_methods,
                 reason = "this is where a decision gets into the queue"
@@ -560,19 +603,10 @@ impl Engine {
             // Under the same lock, so that the lines are in the order of the decisions
             let config = &self.settings.kernel;
             let mut moves = moves(&before, &queue, event, config, now, &parks);
-            let answer = taken.and_then(|t| t.card.answers.last());
-            if let Some(at) = saved.or_else(|| answer.map(|a| Some(a.at)))
-                && let Event::Approve { goal, .. }
-                | Event::Reject { goal, .. }
-                | Event::Continue { goal, .. }
-                | Event::Accept { goal, .. } = event
-                && let Some(previous) = before.goal(goal)
-                && let Some(stop) = pefleet_kernel::cards::Stop::of(previous)
+            if let Some((goal, source)) = evidence
                 && let Some(line) = moves.iter_mut().find(|m| m.goal == *goal)
             {
-                line.answer_v1 = Some(json!({"route":if answer.is_some(){"operator"}else{"inbox"},
-                    "saved_at":at,"taken_at":answer.and_then(|a|a.taken_at),
-                    "kind":stop.why,"since":stop.since,"step":previous.step_name()}));
+                line.answer_v1 = Some(source);
             }
             let mut lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
             let turns = turns(&before, &queue, config, now);

@@ -41,6 +41,10 @@ static int fake_gettime(clockid_t clock, struct timespec *time) {
   int goes_on = clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC || clock == CLOCK_MONOTONIC_RAW;
   if (result == 0 && goes_on) time->tv_sec += offset("slept");
   if (result == 0 && clock == CLOCK_REALTIME) time->tv_sec += offset("ahead");
+  if (result == 0 && clock == CLOCK_REALTIME) {
+    time_t fixed = offset("fixed");
+    if (fixed) time->tv_sec = fixed;
+  }
   return result;
 }
 
@@ -55,6 +59,10 @@ int clock_gettime(clockid_t clock, struct timespec *time) {
   int result = (int)syscall(SYS_clock_gettime, clock, time);
   if (result == 0 && (clock == CLOCK_REALTIME || clock == CLOCK_BOOTTIME)) time->tv_sec += offset("slept");
   if (result == 0 && clock == CLOCK_REALTIME) time->tv_sec += offset("ahead");
+  if (result == 0 && clock == CLOCK_REALTIME) {
+    time_t fixed = offset("fixed");
+    if (fixed) time->tv_sec = fixed;
+  }
   return result;
 }
 

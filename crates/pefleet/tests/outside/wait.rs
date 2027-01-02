@@ -1875,3 +1875,203 @@ fn continuous_native_batches_a_burst_and_stops_on_missing_progress() {
         assert_eq!(poll(s)["batch"], info["batch"]);
     });
 }
+
+fn inbox_decision(s: &Scene, id: &str, action: &str) {
+    let since = s.goal(id)["gate_since"].clone();
+    let mut verdict =
+        json!({"goal":id,"gate":"review","since":since,"source":"inbox","verdict":action});
+    if action == "reject" {
+        verdict["feedback"] = json!("Private change");
+    }
+    s.verdict_file(&format!("inbox-{id}-{since}"), &verdict.to_string());
+}
+
+#[test]
+fn decision_results_during_follow_survive_interruption() {
+    crate::scene::play_with_fake_clock(|s| {
+        no_daemon_needed(s);
+        s.set("PEFLEET_MAX_PARALLEL", "4");
+        for id in ["a", "b"] {
+            add_gated(s, id);
+        }
+        s.run("tick");
+        s.run("tick");
+        s.run("monitor on");
+        let (child, path) = s.in_background_to(FOLLOW, "stream");
+        let batches = || {
+            lines(&read(&path))
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .collect::<Vec<_>>()
+        };
+        s.wait_until("setup gates", || !batches().is_empty());
+        ack(s, &batches()[0]);
+        let at = now() + 2;
+        write(&s.stage.stub.join("fixed"), &at.to_string());
+        for id in ["a", "b"] {
+            inbox_decision(s, id, "approve");
+        }
+        s.run("tick");
+        for id in ["a", "b"] {
+            assert_eq!(s.goal(id)["approvals"][0]["at"], at, "{}", s.log());
+        }
+        // A later visible event also ends the wait on versions missing both verdicts.
+        s.verdict_file("invalid", "invalid");
+        s.run("tick");
+        s.wait_until("news", || batches().len() > 1);
+        drop(child);
+        let mut offer = poll(s);
+        assert_eq!(offer, batches()[1]);
+        let mut results = vec![];
+        while !offer["batch"].is_null() {
+            results.extend(
+                offer["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e["event"] == "decision_applied")
+                    .cloned(),
+            );
+            ack(s, &offer);
+            offer = poll(s);
+        }
+        assert_eq!(results.len(), 2, "{}", s.log());
+        assert_ne!(
+            results[0]["decision"]["decision_id"],
+            results[1]["decision"]["decision_id"]
+        );
+        for id in ["a", "b"] {
+            let e = results.iter().find(|e| e["goal"] == id).unwrap();
+            assert_eq!(e["at"], at);
+            assert_eq!(e["decision"]["step"], "review");
+            assert_eq!(e["decision"]["next_step"], "impl");
+            assert_eq!(e["decision"]["action"], "approved");
+        }
+    });
+}
+
+#[test]
+fn decision_results_after_rework_without_a_listener() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        add_gated(s, "a");
+        s.run("tick");
+        s.run("tick");
+        inbox_decision(s, "a", "reject");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        inbox_decision(s, "a", "approve");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        s.run("rm a");
+        assert_eq!(news(s), "decision_applied a,decision_applied a");
+        s.run("monitor on");
+        let batch = poll(s);
+        assert!(!batch.to_string().contains("Private change"));
+        assert_eq!(batch["events"][0]["decision"]["action"], "rejected");
+        assert_eq!(batch["events"][0]["decision"]["next_step"], "design");
+        assert_eq!(batch["events"][1]["decision"]["action"], "approved");
+        ack(s, &batch);
+        assert!(poll(s)["batch"].is_null());
+    });
+}
+
+#[test]
+fn decision_results_distinguish_answers_from_rejections() {
+    play_on_one_terminal(|s| {
+        add_gated(s, "a");
+        s.run("tick");
+        s.run("tick");
+        let since = s.goal("a")["gate_since"].clone();
+        let verdict = json!({"source":"inbox","goal":"a","gate":"review","since":since,
+            "verdict":"reject","inbox_text":"Private answer","feedback":"Private answer and questions"});
+        s.verdict_file(&format!("inbox-a-{since}"), &verdict.to_string());
+        s.run("tick");
+        let said = s.run("wait --json --timeout-min 0");
+        assert!(!said.contains("Private answer"));
+        assert!(said.contains("\"action\":\"answered\""), "{said}");
+    });
+}
+
+#[test]
+fn decision_results_stay_pending_after_bound_collection() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        let (watch, epoch) = bound_watch(s, 4);
+        add_gated(s, "a");
+        s.run("tick");
+        s.run("tick");
+        inbox_decision(s, "a", "reject");
+        s.run("tick");
+        let (listener, path) = s.in_background_to(&watch, "bound-results");
+        let ids = bound_line(s, &path, 0);
+        let run = ids.split_whitespace().next().unwrap();
+        let collect = format!("monitor collect {ids}");
+        s.set("CLAUDE_CODE_SESSION_ID", "other");
+        s.refused(&collect);
+        s.set("CLAUDE_CODE_SESSION_ID", "original");
+        let first: Value = serde_json::from_str(&s.run(&collect)).unwrap();
+        assert_eq!(first["events"][0]["event"], "decision_applied");
+        assert!(!first.to_string().contains("Private change"));
+        drop(listener);
+        s.run("tick");
+        inbox_decision(s, "a", "approve");
+        s.run("tick");
+        let (replacement, _) = s.in_background_to(
+            &format!("monitor watch --continue {run} 1 --if-on {epoch}"),
+            "again",
+        );
+        s.wait_until("replacement", || {
+            s.run("monitor inspect").contains("\"generation\":2")
+        });
+        let replay: Value = serde_json::from_str(&s.run(&collect)).unwrap();
+        assert_eq!(replay["batch"], first["batch"]);
+        assert_eq!(replay["events"], first["events"]);
+        let later = replay["later"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["event"] == "decision_applied")
+            .unwrap();
+        assert_eq!(later["decision"]["action"], "approved");
+        s.run(&format!(
+            "monitor finish {ids} {} handled",
+            replay["token"].as_str().unwrap()
+        ));
+        s.run(&format!("monitor revoke {run}"));
+        drop(replacement);
+        let next = poll(s);
+        assert!(next["events"].as_array().unwrap().contains(later));
+        ack(s, &next);
+        assert!(poll(s)["batch"].is_null());
+    });
+}
+
+#[test]
+fn decision_results_page_through_a_log_replacement() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("monitor on");
+        let mut queue: Value = serde_json::from_str(&read(&s.stage.queue())).unwrap();
+        let entry = json!({"goal":"a","at":1,"step":"review","kind":"gate","since":1,
+            "route":"inbox","action":"approved","state":"done","next_step":null});
+        queue["decision_results_v1"] = json!(vec![entry; 130]);
+        write(&s.stage.queue(), &queue.to_string());
+        let log = s.home().join("pefleet.log");
+        write(&log, "2026-12-13 10:00:00 INFO initial\n");
+        let mut seen = 0;
+        for size in [64, 64, 2] {
+            let batch = poll(s);
+            let events = batch["events"].as_array().unwrap();
+            assert_eq!(events.len(), size);
+            for e in events {
+                seen += 1;
+                assert_eq!(e["decision"]["decision_id"], seen.to_string());
+            }
+            ack(s, &batch);
+            write(&log, "2026-12-13 10:00:01 INFO replaced\n");
+        }
+        assert!(poll(s)["batch"].is_null());
+    });
+}

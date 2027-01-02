@@ -1,11 +1,11 @@
 //! `pefleet wait`: end as soon as there is something that a person or their agent has to know.
 //!
-//! This reads the log and not the queue. Crashes, warnings, refused verdicts and the end of `run` are nowhere
+//! Most events come from the log. Crashes, warnings, refused verdicts and the end of `run` are nowhere
 //! else, and a goal that has left its gate again is not at it any more in the queue. Only the kind,
 //! the goal and a few fixed words after them count. The rest is passed on as it is. docs/PATTERN.md has more on this.
 //!
-//! What a command of the caller has decided is left out, because the caller has read it already. The log says whose
-//! command it was, if that is known.
+//! The log can identify commands of the caller to omit. Applied inbox results come from the queue
+//! independently of those lines, so a follow receipt covers every linked decision.
 //!
 //! Answers of the person to cards are not in the log. They are looked up in the cards themselves, where each one knows
 //! whether an agent has taken it. This never prints what an answer says: only `card --take` does, and uses it up.
@@ -216,6 +216,7 @@ fn scan(
         let (mut events, elsewhere) = as_at_first(&queue, &engine.settings.kernel, now());
         events.extend(answers(&mut position));
         position.conditions(engine, &queue, &mut events, true);
+        position.results(&queue, follow, &mut events)?;
         if !events.is_empty() {
             if follow {
                 return Ok(subscription::offer(
@@ -281,7 +282,9 @@ fn scan(
             .map(|event| with_answer(engine, event))
             .collect();
         events.extend(answers(&mut position));
-        position.conditions(engine, &engine.store.read()?, &mut events, false);
+        let queue = engine.store.read()?;
+        position.conditions(engine, &queue, &mut events, false);
+        position.results(&queue, follow, &mut events)?;
         let daemon = daemon::running(home).is_some();
         if daemon {
             position.gone_since = None;
@@ -392,6 +395,7 @@ fn preview(engine: &Engine, p: &Offer) -> Result<(Value, Vec<String>), String> {
         keys.push(monitor::wake::digest(json!(cursor.planned).to_string()));
     }
     cursor.conditions(engine, &queue, &mut news, false);
+    cursor.results(&queue, true, &mut news)?;
     // Count identical visible entries separately. Ignored log traffic,
     // deferred parks and a wait_changed event's scan time are not news.
     let mut occurrences = BTreeMap::new();
@@ -627,6 +631,47 @@ fn answered(engine: &Engine, card: &Card) -> Option<Event> {
 }
 
 impl Position {
+    /// Offer a bounded prefix. Only the receipt installs the proposed follow position.
+    fn results(
+        &mut self,
+        queue: &Queue,
+        follow: bool,
+        events: &mut Vec<Event>,
+    ) -> Result<(), String> {
+        let mut seen = if follow {
+            self.confirmed_results
+        } else {
+            self.printed_results.max(self.confirmed_results)
+        };
+        const PAGE: usize = 64;
+        // Continuous delivery can gather twice for the same offer.
+        let remaining = PAGE.saturating_sub(events.iter().filter(|e| e.decision.is_some()).count());
+        for result in queue.results_after(seen, remaining)? {
+            seen += 1;
+            let next = result
+                .next_step
+                .as_deref()
+                .map(|step| format!(" at {step}"))
+                .unwrap_or_default();
+            let text = format!(
+                "decision {seen}: {} {} {} via {}, {}{next}",
+                result.kind, result.step, result.action, result.route, result.state
+            );
+            let mut event = Event::new("decision_applied", Some(&result.goal), result.at, text);
+            event.decision = Some(
+                json!({"decision_id":seen.to_string(),"step":result.step,"kind":result.kind,
+                "since":result.since,"route":result.route,"action":result.action,"state":result.state,"next_step":result.next_step}),
+            );
+            events.push(event);
+        }
+        if follow {
+            self.confirmed_results = seen;
+        } else {
+            self.printed_results = seen;
+        }
+        Ok(())
+    }
+
     fn conditions(&mut self, engine: &Engine, queue: &Queue, events: &mut Vec<Event>, first: bool) {
         use pefleet_kernel::cards::until::Move;
         let at = now();
@@ -736,6 +781,8 @@ impl Position {
                 // What is known about the daemon may be out of date too, because its start may be in the old log.
                 *self = Position {
                     answers: std::mem::take(&mut self.answers),
+                    confirmed_results: self.confirmed_results,
+                    printed_results: self.printed_results,
                     ..Position::default()
                 };
                 bytes = bytes_from(log, 0)?;
@@ -1036,6 +1083,7 @@ struct Event {
     text: String,
     /// Does the goal wait at a gate that its pipeline calls a quick decision?
     quick: bool,
+    decision: Option<Value>,
 }
 
 impl Event {
@@ -1046,6 +1094,7 @@ impl Event {
             at,
             text: text.into(),
             quick: false,
+            decision: None,
         }
     }
 
@@ -1130,8 +1179,12 @@ impl Event {
     /// What outside programs get. docs/OPERATING.md says what the keys mean, and docs/STABILITY.md promises
     /// that this stays so.
     fn json(&self) -> Value {
-        json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text,
-            "quick_decision": self.quick})
+        let mut value = json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text,
+            "quick_decision": self.quick});
+        if let Some(decision) = &self.decision {
+            value["decision"] = decision.clone();
+        }
+        value
     }
 
     fn line(&self) -> String {

@@ -1287,6 +1287,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `unpaused` | A person has ended the pause, so the goal waits at its gate for them again |
 | `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
+| `decision_applied` | pefleet acted on an inbox verdict or a taken goal reply linked with `--from-answer`. See below |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
@@ -1299,6 +1300,10 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `timeout` | Nothing happened within the limit. It always comes alone |
 
 These keys and events [keep their meaning](STABILITY.md), except for [what can still change](STABILITY.md#output-that-can-still-change). Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+
+A saved `answer` may need attention. Taking it records who read it. Only `decision_applied` reports the resulting queue change. Its `decision` object names the queue-local `decision_id` (a string), original `step`, stop `kind` and `since`, `route` (inbox or operator), `action` (approved, rejected, answered, continued or accepted), resulting `state` and `next_step` (null when done). Answered means the worker gets the answer to its questions. A gate opening can leave work waiting. Check `pefleet list` for subsequent progress.
+
+Results stay in the queue after goal removal. The first wait includes recorded results, even after a long absence. Older writers leave none. Ordinary output cannot acknowledge a follow batch, so both can show the same ID. Follow replays unconfirmed batches until collection is confirmed. Preserve the queue and `wait.json` together. Restoring or downgrading can lose results or repeat them. Collection proves neither host wake nor human attention.
 
 ### Chat and inbox
 

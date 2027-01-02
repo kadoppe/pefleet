@@ -144,6 +144,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         |Timed {
              mut event,
              saved,
+             answers,
              target,
          }| {
             let queue = engine.read()?;
@@ -199,7 +200,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
                 let kind = Kind::No;
                 return Err(Halt::Refused(Refusal { kind, text }));
             }
-            let source = saved.map(crate::engine::AnswerSource::Inbox);
+            let source = saved.map(|at| crate::engine::AnswerSource::Inbox(at, answers));
             let settled = if let Some(target) = target {
                 let stale = || {
                     Halt::Refused(Refusal {
@@ -331,6 +332,7 @@ fn read(file: &Path, name: &str) -> Result<Event, Refusal> {
 struct Timed {
     event: Event,
     saved: Option<Option<Time>>,
+    answers: bool,
     target: Option<String>,
 }
 
@@ -364,6 +366,7 @@ fn read_timed(file: &Path, name: &str) -> Result<Timed, Refusal> {
             Ok(Timed {
                 event,
                 saved,
+                answers: answers_questions(verdict),
                 target,
             })
         }),
@@ -583,6 +586,11 @@ impl Files<'_> {
     }
 }
 
+fn answers_questions(verdict: &Map) -> bool {
+    verdict.get(TYPED).is_some_and(Value::is_string)
+        && verdict.get(CHANGES) != Some(&Value::Bool(true))
+}
+
 fn own(file: &Path) -> Option<Own> {
     let at = fs::metadata(file).ok()?.mtime();
     let verdict: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
@@ -592,7 +600,7 @@ fn own(file: &Path) -> Option<Own> {
         does: match verdict["verdict"].as_str() {
             Some("approve" | "proposal-approve") => Does::Approves,
             Some("ask") => Does::Asks,
-            _ if typed.is_some() && verdict[CHANGES] != true => Does::Answers,
+            _ if verdict.as_object().is_some_and(answers_questions) => Does::Answers,
             _ => Does::Rejects,
         },
         text: text.unwrap_or_default().into(),

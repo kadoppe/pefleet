@@ -42,7 +42,54 @@ pub fn is_of_newer(queue: &Value) -> bool {
     version.is_some_and(|version| version > VERSION)
 }
 
+/// An applied inbox decision, in queue write order. The one-based position
+/// identifies the result even after removal or another visit to the same gate.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Applied {
+    pub goal: String,
+    pub at: Time,
+    pub step: String,
+    pub kind: String,
+    pub since: Option<Time>,
+    pub route: String,
+    pub action: String,
+    pub state: String,
+    pub next_step: Option<String>,
+}
+
+const RESULTS: &str = "decision_results_v1";
+
 impl Queue {
+    pub fn record_result(&mut self, result: &Applied) -> Result<(), String> {
+        let entries = self
+            .top
+            .entry(RESULTS)
+            .or_insert_with(|| Value::Array(vec![]));
+        entries
+            .as_array_mut()
+            .ok_or("invalid decision_results_v1 in queue.json")?
+            .push(serde_json::json!(result));
+        Ok(())
+    }
+
+    pub fn results_after(&self, seen: usize, limit: usize) -> Result<Vec<Applied>, String> {
+        let entries = match self.top.get(RESULTS) {
+            None => &[][..],
+            Some(Value::Array(entries)) => entries.as_slice(),
+            _ => return Err("invalid decision_results_v1 in queue.json".into()),
+        };
+        entries
+            .get(seen..)
+            .ok_or("decision cursor exceeds queue results")?
+            .iter()
+            .take(limit)
+            .map(|entry| {
+                serde_json::from_value(entry.clone())
+                    .map_err(|e| format!("invalid decision result: {e}"))
+            })
+            .collect()
+    }
+
     /// Fails only if the queue has another version, or if there are no goals to be found. `problems` reports everything
     /// else.
     pub fn from_json(value: Value) -> Result<Queue, String> {

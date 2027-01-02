@@ -1038,6 +1038,16 @@ fn answer_timing_for_a_daemon_verdict_needs_no_take() {
         let pending = timings(s);
         let prior: Value = serde_json::from_str(&s.run("insights --until 1m --json")).unwrap();
         let key = taken["answer_ref"].as_str().unwrap();
+        s.run("monitor on");
+        let poll = || -> Value {
+            serde_json::from_str(&s.run("wait --follow --json --timeout-min 0")).unwrap()
+        };
+        let before = poll();
+        assert!(!before.to_string().contains("decision_applied"));
+        s.run(&format!(
+            "monitor ack {}",
+            before["batch"].as_str().unwrap()
+        ));
         let refused = s.try_run(&format!("reject --from-answer {key} search changes"));
         daemon.signal(libc::SIGCONT);
         assert_ne!(refused, Some(0));
@@ -1048,6 +1058,28 @@ fn answer_timing_for_a_daemon_verdict_needs_no_take() {
         s.wait_until("the verdict moves the goal", || {
             s.step("search") == "3/3 again"
         });
+        let reader = s
+            .home()
+            .join(format!("shipped/{}/monitor-reader.json", daemon.pid()));
+        let current = crate::common::read(&reader);
+        let old = json!({"schema":1,"pid":daemon.pid(),"version":"older","features":["delivery-v1","next-conditions"]});
+        write(&reader, &old.to_string());
+        assert!(
+            s.refused("wait --follow --json --timeout-min 0")
+                .contains("next-results")
+        );
+        write(&reader, &current);
+        let batch = poll();
+        let results: Vec<_> = batch["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["event"] == "decision_applied")
+            .collect();
+        assert_eq!(results.len(), 1, "{batch}");
+        assert_eq!(results[0]["decision"]["route"], "inbox");
+        assert_eq!(results[0]["decision"]["action"], "approved");
+        assert!(!batch.to_string().contains("Send it back"));
         s.ahead(100);
         assert_eq!(
             pending["action"]["outstanding"]["apply"]["count"], 1,
@@ -1141,10 +1173,23 @@ fn workflow_written_answer() {
         assert_eq!(s.step("search"), "2/3 look");
         let key = taken["answer_ref"].as_str().unwrap();
         let action = format!("approve --from-answer {key} search");
+        let news = || s.run("wait --json --timeout-min 0");
+        assert!(!news().contains("decision_applied"));
         s.run(&action);
         s.run("tick");
         assert_eq!(s.step("search"), "3/3 again");
         s.refused(&action);
+        let said = news();
+        assert!(!said.contains(text) && !said.contains(key));
+        let results: Vec<Value> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|e| e["event"] == "decision_applied")
+            .collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["decision"]["route"], "operator");
+        assert_eq!(results[0]["decision"]["state"], "gate");
+        assert!(!news().contains("decision_applied"));
         assert_eq!(s.step("search"), "3/3 again");
         let cases = crate::common::read(&crate::common::root().join("tests/skill-evals/cases.txt"));
         assert!(cases.contains(text));
