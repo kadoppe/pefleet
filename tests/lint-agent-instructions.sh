@@ -70,7 +70,9 @@ lint_agnix() {
   bounded "$agnix" --format json CLAUDE.md AGENTS.md claude-plugin/skills > report.json || status=$?
   if ! jq -se --argjson expected "$((skills + 2))" --argjson status "$status" '
     length == 1 and (.[0] | .files_checked == $expected and (.diagnostics | type == "array")
-      and (.summary.errors | type == "number") and (.summary.warnings | type == "number")
+      and all(.diagnostics[]; .level | IN("error", "warning", "info"))
+      and .summary.errors == ([.diagnostics[] | select(.level == "error")] | length)
+      and .summary.warnings == ([.diagnostics[] | select(.level == "warning")] | length)
       and ($status == 0 or ($status == 1 and (.summary.errors + .summary.warnings > 0))))
   ' report.json >/dev/null; then
     echo "agnix did not complete the staged check." >&2
@@ -150,6 +152,7 @@ else
   done
 fi
 
+trap 'echo "Could not prepare the staged snapshot." >&2; exit 2' ERR
 mkdir -p target/scratch
 snapshot=$(mktemp -d "$PWD/target/scratch/instructions.XXXXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
@@ -157,6 +160,7 @@ trap 'rm -rf "$snapshot"' EXIT
 # Keep the pin and instruction blobs together if another process stages edits.
 cp "$(git rev-parse --git-path index)" "$snapshot/index"
 export GIT_INDEX_FILE="$snapshot/index"
+trap - ERR
 
 # Keep errexit inside each adapter even when collecting failures in the parent.
 result=0

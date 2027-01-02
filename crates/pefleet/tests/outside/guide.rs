@@ -468,7 +468,10 @@ fn instruction_linters_compare_the_same_index_and_report_independent_results() {
 if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
 [[ $(cat claude-plugin/skills/guide/SKILL.md) == staged ]] || exit 2
 if [[ $WARN == timeout ]]; then exit 142; fi
-echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
+diagnostics='[]'
+if [[ $WARN != 0 ]]; then diagnostics='[{"level":"warning","file":"CLAUDE.md","line":1,"rule":"demo","message":"check"}]'; fi
+if [[ $WARN == inconsistent ]]; then WARN=0; fi
+echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":$diagnostics}"
 "#,
         );
         script(
@@ -492,6 +495,13 @@ if grep -q '"error"' "$0.findings"; then exit 1; fi
         let runner = dir.join("runner");
         let source = read(&root().join("tests/lint-agent-instructions.sh"));
         script(&runner, &source);
+        let missing = Command::new(&runner)
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .env("GIT_INDEX_FILE", dir.join("missing-index"))
+            .output()
+            .unwrap();
+        assert_eq!(missing.status.code(), Some(2));
         let check = |args: &[&str], warnings: &str, findings: &str, expected: i32| {
             write(&dir.join("node.findings"), findings);
             let result = Command::new(&runner)
@@ -511,6 +521,7 @@ if grep -q '"error"' "$0.findings"; then exit 1; fi
             output
         };
         assert!(check(&[], "0", "[]", 0).contains("agnix (required): passed"));
+        assert!(check(&["agnix"], "inconsistent", "[]", 2).contains("incomplete"));
         assert!(check(&["skill-validator", "unknown"], "0", "[]", 2).contains("Unknown linter"));
         assert!(!dir.join("npm.called").exists());
         let both = &["agnix", "skill-validator"];
