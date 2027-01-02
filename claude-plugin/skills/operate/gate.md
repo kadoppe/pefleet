@@ -1,5 +1,7 @@
 # At a gate
 
+After a `REPAIR` notice, wait for repeated checks and a new review gate. Show the revised evidence. Never reuse the previous yes. For an exhausted repair or an older pipeline see “When land reports a repair” in OPERATING.md.
+
 If help lists `--purpose`, check REPLIES, review requirements and approval scope. At questions gates written answers return to workers.
 
 If `pefleet help` lists `--no-pr` for `pefleet card` and the gate is `finish-without-pr`, show the person the reason, result links and work they would waive, including manual verification. Leave both answers to them in `pefleet inbox`. Never substitute `approve` or `done`. See “Finishing without a pull request” in GATES.md.

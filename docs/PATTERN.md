@@ -1595,6 +1595,8 @@ assumption. To continue the same step, resume it instead.
 
 ### Landing
 
+A worker can find a defect in the approved work while it runs the full checks, before it reports completion. No extension has an answer yet. An explicit, request-bound [repair report](PIPELINES.md#return-to-implementation) allows one rewind through rejection with feedback. A human question still stops the worker. Returning only to the gate would skip implementation and testing. Limiting this to one per goal prevents a new step attempt or approval from silently renewing permission. Approval of the revised work remains a separate decision.
+
 The gate before a merge is one of the typical ones above. Without pull requests, somebody then has to do
 the merge, and with several approved goals, each one needs the trunk with the one before it, and a new
 run of the tests. This can be a step after the gate. An approval there means that the work may go in.

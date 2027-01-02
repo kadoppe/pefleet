@@ -207,7 +207,7 @@ impl Work<'_> {
     /// the branch is. A warning of a check does not count here, unlike for conditions: whoever has merged the work has
     /// decided about it. Nor does a rejection, if the work has changed after it.
     fn why_held(&self, goal: &Goal, commit: Option<&str>, tip: &str) -> Option<String> {
-        if goal.asks_person() {
+        if goal.asks_person() || goal.reviewing_repair() {
             return Some("a person wants to decide".into());
         }
         if !self.config.approve_if {

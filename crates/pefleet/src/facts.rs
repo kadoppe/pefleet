@@ -4,6 +4,7 @@
 //! silence means are questions for the kernel, so there is no limit and no judgement here.
 
 pub(crate) mod login;
+mod repair;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -351,6 +352,7 @@ pub fn supply(
     facts: &mut Facts,
 ) -> Result<(), String> {
     match need {
+        Need::Repair => facts.repair = Some(repair::observe(settings, goal).unwrap_or_default()),
         Need::Worker => facts.worker = Some(state(presence(settings, goal))),
         Need::Record => facts.record = Some(record(&*settings.harness_for(goal), goal)),
         Need::Screen => {
@@ -493,11 +495,30 @@ fn declaration(screen: &str, id: &str, token: &str) -> Screen {
         lines.filter(|(_, line)| line.contains(mark)).last()
     };
     let done = last(&format!("{DONE_MARK}: {id} {token}"));
+    let repair = format!("{}: {id} {token}", crate::request::REPAIR_MARK);
+    let marked = screen.lines().any(|line| {
+        let line = line.trim();
+        let line = line
+            .strip_prefix("⏺ ")
+            .or_else(|| line.strip_prefix("• "))
+            .unwrap_or(line);
+        line == repair
+    });
+    if marked && last(&human_mark).is_none() {
+        return if done.is_some() {
+            Screen::Human {
+                human: "Conflicting completion and repair declarations".into(),
+                after_done: false,
+            }
+        } else {
+            Screen::Repair
+        };
+    }
     match (done, last(&human_mark)) {
         (None, None) => Screen::Nothing,
         (Some(_), None) => Screen::Done,
         // If both are there, the later one is what the worker finally meant.
-        (Some((done, _)), Some((human, _))) if done >= human => Screen::Done,
+        (Some((done, _)), Some((human, _))) if !marked && done >= human => Screen::Done,
         (done, Some((_, line))) => {
             let reason = line.rsplit(&human_mark).next().unwrap_or_default();
             Screen::Human {

@@ -279,6 +279,9 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }
     for (i, step) in steps.iter().enumerate() {
+        if !get(step, "repair_to").is_null() && repair_route(steps, i).is_none() {
+            out.push(format!("{id}: step {}: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate", name(step)));
+        }
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
         let for_questions = i > 0 && truthy(get(&steps[i - 1], "only_if_asked"));
@@ -402,6 +405,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "resources",
     "past_limit",
     "gate_again_min",
+    "repair_to",
     "checks",
     "timeout_min",
     "push",
@@ -634,6 +638,36 @@ fn has_parent(s: &str) -> bool {
 /// `^\.git(/|$)`
 fn is_in_git(s: &str) -> bool {
     line(s).split('/').next() == Some(".git")
+}
+
+/// Resolve the route again from the effective steps on each attempt.
+pub(crate) fn repair_route(steps: &[Value], at: usize) -> Option<(usize, &str)> {
+    let source = steps.get(at)?;
+    let route = source.get("repair_to")?.as_object()?;
+    let name = route.get("step")?.as_str()?;
+    let file = route.get("evidence")?.as_str()?;
+    let work = |s: &Value| get(s, "type").is_null() || get(s, "type") == "agent";
+    let gate = at.checked_sub(1)?;
+    let mut matches = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| get(s, "name") == name);
+    let (to, _) = matches.next()?;
+    (route.len() == 2
+        && is_id(file, 64)
+        && !file.contains('\n')
+        && matches.next().is_none()
+        && to < gate
+        && at + 1 == steps.len()
+        && work(source)
+        && steps[to..gate].iter().all(work)
+        && get(&steps[gate], "type") == "gate"
+        && !truthy(get(&steps[gate], "only_if_asked"))
+        && get(&steps[gate], "approve_if").is_null()
+        && steps[to..=at]
+            .iter()
+            .all(|s| !truthy(get(s, "push")) && !truthy(get(s, "any_branch"))))
+    .then_some((to, file))
 }
 
 #[cfg(test)]

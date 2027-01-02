@@ -231,6 +231,9 @@ impl Work<'_> {
         let (id, called) = (wish.id, wish.pipeline);
         let before = self.queue.clone();
         let goal = self.goal(id).clone();
+        if !goal.get("step_repair").is_null() {
+            return no("Keep the review and checks of the repaired goal until it finishes");
+        }
         let old = items(goal.get("steps"));
         if old.is_empty() && (!goal.not_started() || goal.begun() > 0) {
             return no(format!(

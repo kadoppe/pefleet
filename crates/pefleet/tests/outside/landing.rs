@@ -6,6 +6,7 @@ use crate::common::{read, write};
 use crate::scene::{Scene, play_on_one_terminal};
 
 mod release_after;
+mod repair;
 
 /// A goal with the pipeline `quick-trunk` at its gate, with one commit that is tested
 fn at_the_gate(s: &Scene, id: &str) {

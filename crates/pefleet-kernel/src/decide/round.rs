@@ -63,7 +63,7 @@ impl Look<'_> {
     }
 
     /// The transcript, and for how long the worker has been silent
-    fn silence(&self) -> Result<Option<(&Transcript, i64)>, Refusal> {
+    pub(super) fn silence(&self) -> Result<Option<(&Transcript, i64)>, Refusal> {
         match self
             .facts
             .record
@@ -142,6 +142,9 @@ impl Look<'_> {
             (Screen::Human { human, .. }, _) | (_, Some(Screen::Human { human, .. })) => {
                 Some(human_decision(human))
             }
+            (Screen::Repair, _) | (_, Some(Screen::Repair)) => {
+                Some("Repair requested during checks. Inspect the work.".into())
+            }
             _ => None,
         })
     }
@@ -208,6 +211,7 @@ impl Look<'_> {
         };
         match screen {
             Screen::Nothing
+            | Screen::Repair
             | Screen::Human {
                 after_done: false, ..
             } => {
@@ -222,6 +226,9 @@ impl Look<'_> {
         }
         if self.agent_running()? {
             return why("an agent of the worker is still running");
+        }
+        if !self.repair_changed()? {
+            return why("repair work is unchanged or unreadable");
         }
         let unmet = self.unmet()?;
         if self.facts.git_silent {
@@ -301,7 +308,7 @@ impl Work<'_> {
             let limit = look.goal.usage_limit();
             let is_trying = limit.is_some_and(|limit| limit.again_at.is_none());
             let declared = match screen {
-                Screen::Human { .. } => true,
+                Screen::Human { .. } | Screen::Repair => true,
                 // With an agent in the background, the declaration can be from before the limit.
                 Screen::Done => is_trying && !look.agent_running()?,
                 Screen::Nothing => false,
@@ -313,7 +320,15 @@ impl Work<'_> {
                 Screen::Human { human, .. } => {
                     return give_up(self, &human_decision(human), ParkReason::WorkerRequest);
                 }
+                Screen::Repair => return self.repair(id, look),
                 Screen::Done if !look.agent_running()? => {
+                    if !look.repair_changed()? {
+                        return give_up(
+                            self,
+                            "Repair work is unchanged or unreadable. Inspect the failed check.",
+                            ParkReason::WorkerRequest,
+                        );
+                    }
                     let unmet = look.unmet()?.join("\n");
                     if unmet.is_empty() {
                         if !look.goal.get("no_pr_request").is_null() {

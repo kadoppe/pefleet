@@ -106,6 +106,10 @@ impl World {
         set("PEFLEET_STEP_COMMIT")
     }
 
+    pub fn checking_repair(&self) -> bool {
+        set("PEFLEET_STEP_REPAIR").is_some_and(|v| v == "1")
+    }
+
     /// When the step has started, in seconds since 1970, or 0 if nobody knows
     pub fn step_started(&self) -> Result<i64, End> {
         let name = "PEFLEET_STEP_STARTED_AT";

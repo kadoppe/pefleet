@@ -143,6 +143,18 @@ impl Work<'_> {
         }
         // After the errand, which can still change the commit
         Self::at_commit(id, stop, commit)?;
+        if goal.reviewing_repair()
+            && ((by.kind() != By::Person
+                && !(by.is_inbox() && stop.and_then(|s| s.commit.as_deref()) == Some(commit)))
+                || commit.is_empty()
+                || commit != goal.reached_commit()
+                || goal.get("step_repair")["head"] == commit
+                || goal.get("step_repair")["approved"] == commit)
+        {
+            return Err(Refusal::no(
+                "A repaired change needs personal approval of the revised commit that reached review.",
+            ));
+        }
         let pass = self.reviewed(goal, approval)?;
         let (label, gate) = (goal.step_label(), goal.step_name());
         let next = goal.next_work();

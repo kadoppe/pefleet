@@ -11,6 +11,7 @@ mod limit;
 mod no_pr;
 mod person;
 mod reading;
+mod repair;
 mod round;
 mod themes;
 mod watch;
@@ -640,6 +641,15 @@ impl Work<'_> {
     /// Give the current step to the worker, with what a person has said about it. Every step and every attempt gets a
     /// new token. The goal is `launching` until the prompt has arrived.
     fn start_step(&mut self, id: &str, token: &str, what: What) -> Done {
+        if self.goal(id).missing_reapproval() {
+            self.give_up(
+                id,
+                "Missing fresh approval after repair. Inspect the review and commit.",
+                false,
+                times::ParkReason::WorkerRequest,
+            );
+            return Ok(());
+        }
         let goal = self.goal(id);
         let name = text::agent_name(id);
         // clean leaves an agent that was taken over running, but its worktree is gone.

@@ -444,6 +444,19 @@
     "unreadable": "cannot read queue.json: a: urgent_at: not a number"
   },
   {
+    "name": "repair needs an explicit earlier work step and mandatory review",
+    "queue": {"goals": [
+      {"id":"unknown","steps":[{"name":"build","prompt":"x"},{"name":"review","type":"gate"},{"name":"land","prompt":"x","repair_to":{"step":"impl","evidence":"tested"}}]},
+      {"id":"question","steps":[{"name":"build","prompt":"x"},{"name":"review","type":"gate","only_if_asked":true},{"name":"land","prompt":"x","repair_to":{"step":"build","evidence":"tested"}}]},
+      {"id":"unsafe","steps":[{"name":"build","prompt":"x"},{"name":"review","type":"gate"},{"name":"land","prompt":"x","repair_to":{"step":"build","evidence":"../tested"}}]}
+    ]},
+    "problems": [
+      "unknown: step land: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate",
+      "question: step land: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate",
+      "unsafe: step land: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate"
+    ]
+  },
+  {
     "name": "which step may send its goal back to the gate",
     "queue": {
       "goals": [

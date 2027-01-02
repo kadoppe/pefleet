@@ -29,6 +29,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then among those that come with pefleet |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
+| `repair_to` | Allow one [return to implementation](#return-to-implementation) before declaring the last step complete |
 | `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals that are not [urgent](CONCEPTS.md#putting-a-goal-first). Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
 | `gate_again_min` | If a check of this step needs a person and nobody looks for this many minutes, the goal goes [back to its gate](#back-to-the-gate) and gives up its resources. Only for a work step with `resources` of its own, right after a gate, but not after one with `only_if_asked` |
 | `checks` | Programs that decide whether the step is complete. See [Checks](EXTENSIONS.md#checks) |
@@ -260,6 +261,20 @@ Set these in `pefleet.conf`:
 - `PEFLEET_PR_LINES` is the limit per part, a whole number from zero up. A part exactly at the limit passes.
 - `PEFLEET_PR_DELETED` is the percentage of deletions to add, a whole number from 0 to 100. At 25 the cleanup counts as 440. Fractions count too.
 - `PEFLEET_PR_IGNORE` replaces the exclusions. By default the check skips directories named `tests`, `test`, `generated` and `docs`, and files matching `*.md`, `*.lock` or `package-lock.json` at any depth. Use comma-separated Git globs from the repository root, such as `PEFLEET_PR_IGNORE='**/tests/**,**/*_test.go,api/generated/**'`, or `-` to count every path.
+
+### Return to implementation
+
+In `quick-trunk` and `full-trunk`, a worker at `land` can find a reproducible failure in the approved change itself. For example, the approved event list contains a sentence where the format permits only an event name. The expected behavior must already be clear. The worker records the failed full run, leaves the work committed and requests a repair. pefleet releases the resources, sends the failure to `impl` in the same worktree and notifies you. The full pipeline repeats `verify` too. Both repeat `suite` and stop at `await-review`. Check the revised commit and approve it separately. The old approval stays in the history.
+
+A copied pipeline can add `"repair_to": {"step":"impl","evidence":"tested"}` to the last work step. Name the actual earlier implementation step. Use a mandatory gate immediately before landing, with no `approve_if` or questions. Only work steps may run from implementation up to review. They and landing must stay on the goal branch without push. Use a worktree. Keep the blocking checks for review, tests and landing. If implementation leads directly to review, require the full run there with `suite/ran` and write the report and tested ID there. Check that every repeated step is safe to repeat. A pipeline with `base` must opt in explicitly, for example:
+
+```json
+{"base":"quick-trunk","change":{"land":{"repair_to":{"step":"impl","evidence":"tested"}}}}
+```
+
+After updating, restart the daemon for the new shipped files. Review local prompt replacements and use `pefleet preview` to check the effective steps. Existing goals keep their steps. [Changing a pipeline](OPERATING.md#other-steps) only replaces steps that have not begun. For a goal already at land use manual rejection if needed. Keep the pipeline intact during repair.
+
+**Worker protocol.** Only use the offer in the current ground rules, before completion. Clear the evidence file in the goal directory (a single name in goal ID format, up to 64 characters). Atomically replace `repair.json` there with a regular UTF-8 JSON file of at most 4096 bytes. Supply only numeric `version` 1 and strings for `kind` (`approved-change`), `goal`, `step`, `token`, `approved`, `head`, `target` (full commit IDs for the last three), `check`, `expected`, `actual` and `reproduction` (safe single lines of at most 400 bytes each). End with `PEFLEET_REPAIR: ID TOKEN` on its own line. Do not declare completion or ask for a decision alongside it. The worker judges cause and scope. pefleet checks request identity, evidence and the clean integrated branch. A report alone cannot start a repair.
 
 ### On top of a shipped pipeline
 

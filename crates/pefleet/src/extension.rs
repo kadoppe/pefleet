@@ -421,6 +421,10 @@ pub(crate) fn environment(
     };
     let request = [
         ("PEFLEET_STEP", text(&duty.name).into()),
+        (
+            "PEFLEET_STEP_REPAIR",
+            if goal.checking_repair() { "1" } else { "" }.into(),
+        ),
         ("PEFLEET_STEP_STARTED_AT", own(started)),
         ("PEFLEET_STEP_ATTEMPT", own(alt(attempts, &Value::from(1)))),
         ("PEFLEET_STEP_COMMIT", own(get(arrival, "commit"))),

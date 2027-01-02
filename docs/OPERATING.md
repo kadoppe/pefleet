@@ -959,6 +959,10 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 
 “Withdraw search and close its issue #71” also authorizes closing the linked issue as not planned. The shared [operate skill](../claude-plugin/skills/operate/withdraw.md) checks the queue, source, dependencies and work before removal. Its read-only helper needs Python 3.9+ and Git. The operator checks that the goal is gone and the branch remains before closing the issue, then checks the tracker again. A closed card proves neither outcome. If the tracker fails after removal, only the issue remains to check and possibly close.
 
+### When land reports a repair
+
+A `REPAIR` log entry means the goal has already returned to implementation. Wait for fresh verification and review. The target has not moved. The old approval cannot land the repair. If the tree stays unchanged or another repair is requested, inspect the park, failed run and worktree. Keep missing tools, uncertain scope and permission questions with the person. For a confirmed defect in an older pipeline use `pefleet reject ID "feedback" --to impl` at the park, substituting the actual work step. See [Return to implementation](PIPELINES.md#return-to-implementation).
+
 ### Pausing a goal at its gate
 
 Sometimes work at a gate should rest for a while: the reviewer is away for a week, or a decision elsewhere comes first. Its [watchers](EXTENSIONS.md#watching-goals-that-wait) would go on looking at it in every round and sending its worker on errands for work that nobody looks at now. Pause it instead of sending it back or removing it:

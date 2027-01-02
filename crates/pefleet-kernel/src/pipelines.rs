@@ -109,6 +109,13 @@ pub fn compose(base_name: &str, base: &Value, file: &Value) -> Result<Composed, 
     }
     let names: Vec<String> = base.iter().map(|step| text(get(step, "name"))).collect();
     let mut steps: Vec<Value> = base.clone();
+    // An existing overlay may have different rules for repeating steps.
+    // Only an explicit change can opt it into automatic rewinds.
+    for step in &mut steps {
+        if let Some(fields) = step.as_object_mut() {
+            fields.shift_remove("repair_to");
+        }
+    }
     let mut parts: Vec<Part> = names
         .iter()
         .map(|name| Part {

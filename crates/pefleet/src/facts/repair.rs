@@ -1,0 +1,61 @@
+//! Observe a worker's bounded report and the clean integrated revision outside the queue lock.
+use super::{Goal, Path, Repo, Settings, files, fs};
+use pefleet_kernel::event::{RepairFacts, RepairReport};
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+fn report(dir: &Path) -> Option<RepairReport> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join("repair.json"))
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(4097).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 4096 {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub(super) fn observe(settings: &Settings, goal: &Goal) -> Option<RepairFacts> {
+    let repo = Repo {
+        git: &settings.git_for_questions(),
+        dir: Path::new(goal.text("worktree")?),
+    };
+    let branch = goal.text("branch")?;
+    let head = repo.branch_tip(branch)?;
+    if repo.current_branch()? != branch || repo.commit("HEAD")? != head || repo.changes()? != 0 {
+        return None;
+    }
+    let mut facts = RepairFacts {
+        head,
+        tree: repo.settled_tree()?,
+        ..Default::default()
+    };
+    if let Some((_, file, approved)) = goal.repair_request() {
+        let dir = files::goal_state_path(settings, goal.id()).ok()?;
+        if !dir.parent()?.symlink_metadata().ok()?.is_dir()
+            || !dir.symlink_metadata().ok()?.is_dir()
+            || !crate::drivers::git::is_full(approved)
+        {
+            return None;
+        }
+        facts.report = report(&dir);
+        facts.cleared = match dir.join(file).symlink_metadata() {
+            Ok(meta) => meta.is_file() && meta.nlink() == 1 && meta.len() == 0,
+            Err(err) => err.kind() == ErrorKind::NotFound,
+        };
+        facts.target = repo.branch_tip(goal.text("target")?)?;
+        facts.integrated = repo.contains(&facts.head, approved)?
+            && repo.contains(&facts.head, &facts.target)?
+            && !repo.contains(&facts.target, approved)?
+            && repo.branch_tip(goal.text("target")?)? == facts.target
+            && super::commands(settings, goal) != Some(true);
+    }
+    (repo.branch_tip(branch)? == facts.head && repo.changes()? == 0).then_some(facts)
+}

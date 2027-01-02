@@ -25,6 +25,8 @@ pub fn ran(world: &World) -> Result<Answer, End> {
     let text = fs::read(&file).unwrap_or_default();
     if let Some(tested) = commit_in(&text)
         && git.commit(tested)?.as_deref().map(OsStr::new) == Some(tested)
+        && (!world.checking_repair()
+            || git.commit(&branch)?.as_deref().map(OsStr::new) == Some(tested))
         && git.tree(tested)? == Some(now)
     {
         return Ok(Answer::Fine);

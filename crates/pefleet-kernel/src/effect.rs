@@ -129,6 +129,7 @@ pub enum Need {
     Commands,
     /// A fresh process list and worktree status. Unknown is an error here.
     Quiescence,
+    Repair,
     /// [`crate::Facts::commit`]
     Commit,
     /// [`crate::Facts::head`]

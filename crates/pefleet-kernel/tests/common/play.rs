@@ -1330,6 +1330,7 @@ impl Player {
                     .then(|| "uncommitted changes: 1".to_string());
                 facts.unmet = Some(unmet.into_iter().collect());
             }
+            Need::Repair => facts.repair = Some(Default::default()),
             Need::Quiescence => {
                 facts.commands = Some(self.rng.chance(50));
                 facts.uncommitted = Some(0);

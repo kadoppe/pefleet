@@ -26,6 +26,7 @@ use crate::settings::{ByName, Settings};
 /// (word, ID and token in a row): the terminal shows the request, and that would be taken for a declaration.
 pub const DONE_MARK: &str = "PEFLEET_DONE";
 pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
+pub const REPAIR_MARK: &str = "PEFLEET_REPAIR";
 
 const MANUAL_STEPS: &str = "For verification, list all known manual steps still needed in order as a numbered checklist in `decide`. For each, say where (safe address and window), which account by role or label if needed, and what to do. Never ask for credentials or put them in cards or logs, including the stop reason.";
 
@@ -577,6 +578,17 @@ impl Requests<'_> {
             FIXED[0].to_string(),
             FIXED[1].to_string(),
         ];
+        if goal.checking_repair() && !goal.has_errand() {
+            lines.push("- This work returned for repair. Repeat this step's checks. The last work step before review must run all required checks on the exact revised commit and replace the evidence and review card.".into());
+        }
+        if matches!(request, What::Step | What::ResumedStep)
+            && let Some((_, file, approved)) = goal.repair_request()
+            && goal.get("step_repair").is_null()
+        {
+            let dir = files::goal_state_path(self.settings, id)?;
+            let step = goal.step_name();
+            lines.push(format!("- Only for a reproducible failed full check caused by this approved change before merge, with a settled in-scope fix beyond merge resolution, request implementation again once. Stop all work on the clean integrated branch. Clear {file} in the goal state. Atomically replace {}/repair.json with a JSON object containing only version (number 1), kind (approved-change), goal ({id}), step ({step}), token ({token}), approved ({approved}), head (full HEAD ID), target (full integrated target ID), check, expected, actual and reproduction. Use strings except version, each summary one safe line up to 400 bytes. No logs, secrets or instructions. Then end with only `{REPAIR_MARK}`, a colon and space, then `{id}` and `{token}` separated by a space, plain text on its own line. No completion or park card for this request.",dir.display()));
+        }
         let what = if goal.has_errand() { "errand" } else { "step" };
         if goal.has_errand() {
             let card = match goal.writes_card() {

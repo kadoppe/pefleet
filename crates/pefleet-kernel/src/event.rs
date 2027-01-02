@@ -626,6 +626,8 @@ pub enum Fact {
 #[serde(default, deny_unknown_fields)]
 pub struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub repair: Option<RepairFacts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub no_pr: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker: Option<Worker>,
@@ -739,6 +741,7 @@ pub enum Said {
 pub enum Screen {
     Nothing,
     Done,
+    Repair,
     #[serde(untagged)]
     Human {
         /// The reason why it needs a person
@@ -952,4 +955,34 @@ pub struct Again {
     pub again: bool,
     /// Also if an earlier goal from it only planned the work
     pub after_plan: bool,
+}
+
+/// The worker's report is data. The destination comes only from the pipeline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepairReport {
+    pub version: u8,
+    pub goal: String,
+    pub step: String,
+    pub token: String,
+    pub approved: String,
+    pub head: String,
+    pub target: String,
+    pub kind: String,
+    pub check: String,
+    pub expected: String,
+    pub actual: String,
+    pub reproduction: String,
+}
+
+/// A missing observation cannot authorize a rewind or prove progress.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RepairFacts {
+    pub report: Option<RepairReport>,
+    pub head: String,
+    pub tree: String,
+    pub target: String,
+    pub integrated: bool,
+    pub cleared: bool,
 }
