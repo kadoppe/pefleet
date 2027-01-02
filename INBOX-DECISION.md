@@ -243,3 +243,20 @@ corrections, worker and program delivery, reviewed gates, options, wait
 reports, notifications and matching v2 facts. Freeze the old writer and
 reconcile every outstanding revision and effect before any migration or
 rollback. Neither migration nor live rollout is part of this producer.
+
+## Opt-in timeline trial
+
+The [private producer](docs/OPERATING.md#private-decision-timeline) now
+supports a separate v2 append path for one explicitly bound review stream.
+Its source must independently attest completeness and human actions. pehq
+still owns the wire schema, audience, admission, storage and projection.
+The existing v1 connection alone remains insufficient. Run the ignored
+`inbox::pehq::local::producer::rust_timeline` test with the disposable
+inbox build above for the combined path.
+
+Before migration, provide an authenticated source for inbox and chat,
+freeze both writers during reconciliation, compare the full ordered source
+and stored history, and keep outstanding effects and replacements tied to
+their original stops. The peer does not emit this attestation. Local
+application receipts do not consume wait notifications. No default change,
+general card conversion, complete-view grant or cutover is included.

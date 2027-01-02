@@ -1032,6 +1032,11 @@ fn a_parked_goal_is_reviewed_and_accepted_with_a_yes_in_inbox() {
         view.wait_until_it_shows("as accept does?");
         press(&mut view, "\r");
         s.wait_until("it is accepted", || s.log().contains("ACCEPT a"));
+        let results = s.run("wait --json --timeout-min 0");
+        assert!(
+            results.contains("decision_applied") && results.contains("\"action\":\"accepted\""),
+            "{results}"
+        );
         assert_eq!(s.status("a"), "done");
     });
 }
@@ -1149,6 +1154,13 @@ fn n_in_inbox_sends_a_reviewed_parked_goal_back_with_the_text() {
         press(&mut view, "Name it better");
         press(&mut view, "\r");
         view.wait_until_it_shows("the next round resumes it");
+        let results = s.run("wait --json --timeout-min 0");
+        assert!(
+            results.contains("decision_applied")
+                && results.contains("\"action\":\"rejected\"")
+                && !results.contains("Name it better"),
+            "{results}"
+        );
         s.behave("a", "working");
         s.run("tick");
         s.wait_until("the worker hears it", || {

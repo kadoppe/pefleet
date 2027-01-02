@@ -1552,16 +1552,27 @@ pub(crate) fn external(e: &Engine, args: &[&str]) -> Done {
         return told("Only the original operator can collect external answers");
     }
     let init = match args {
-        ["init", producer] => Some(*producer),
+        ["init", producer] | ["init", producer, "--timeline", _, _] => Some(*producer),
         _ => None,
     };
-    let mut exchange = crate::external::Exchange::open(e, init)?;
+    let timeline = match args {
+        ["init", _, "--timeline", recipient, audience] => Some((*recipient, *audience)),
+        _ => None,
+    };
+    let mut exchange = crate::external::Exchange::open(e, init, timeline)?;
     let revision = |s: &str| {
         s.parse::<u64>()
             .map_err(|_| "Expected a revision".to_string())
     };
     let result = match args {
-        ["init", _] | ["status"] => exchange.status(),
+        ["init", _] | ["init", _, "--timeline", _, _] | ["status"] => exchange.status(),
+        ["timeline", "sync"] => exchange.publish()?,
+        ["timeline", "status"] => exchange.timeline_status()?,
+        ["timeline", "bind", file, "--goal", goal] => exchange.register(
+            &read_text(&e.settings, file, "timeline card")?,
+            Some(goal),
+            true,
+        )?,
         ["drain"] => {
             exchange.drain()?;
             exchange.status()
@@ -1569,6 +1580,7 @@ pub(crate) fn external(e: &Engine, args: &[&str]) -> Done {
         ["register", file] | ["register", file, "--goal", _] => exchange.register(
             &read_text(&e.settings, file, "external card")?,
             args.get(3).copied(),
+            false,
         )?,
         ["sync"] => exchange.sync()?,
         ["take", id, rev] | ["take", id, rev, "--again"] => {

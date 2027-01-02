@@ -644,7 +644,11 @@ impl<'a> AtGate<'a> {
             );
         }
         self.check_park_card()?;
-        let said = pefleet(self.settings, &["accept", self.at.goal])?;
+        let since = self.at.since.to_string();
+        let said = pefleet(
+            self.settings,
+            &["accept", "--inbox-park", &since, self.at.goal],
+        )?;
         Ok(self.given(Kind::Yes, "", said))
     }
 
