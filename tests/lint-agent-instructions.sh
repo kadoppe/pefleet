@@ -11,7 +11,7 @@ run_linter() {
 }
 
 export GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
-export MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
+export MISE_OFFLINE=true MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false
 # Bound tool lookups and checks on macOS and Linux.
 bounded() {
   perl -e 'alarm 30; exec {$ARGV[0]} @ARGV or die $!' -- "$@"
@@ -26,10 +26,10 @@ materialize() {
     done
 }
 
-staged_agnix_version() {
-  git cat-file blob :mise.toml > "$snapshot/staged.toml" || return 1
+staged_version() {
+  git cat-file blob ":$1" > "$snapshot/staged.toml" || return 1
   # Accept one X.Y.Z line before Bash can discard NULs or trailing newlines.
-  bounded mise config get --file "$snapshot/staged.toml" 'tools."github:agent-sh/agnix"' |
+  bounded mise config get --file "$snapshot/staged.toml" "$2" |
     perl -0777 -e '
       my $number = qr/0|[1-9][0-9]*/;
       <STDIN> =~ /\A($number\.$number\.$number)\n\z/ or exit 1;
@@ -39,7 +39,7 @@ staged_agnix_version() {
 
 lint_agnix() {
   echo "agnix checks skill Markdown, CLAUDE.md and AGENTS.md."
-  if ! pin=$(staged_agnix_version); then
+  if ! pin=$(staged_version mise.toml 'tools."github:agent-sh/agnix"'); then
     echo 'Expected an exact github:agent-sh/agnix version in staged mise.toml. See CONTRIBUTING.md.' >&2
     exit 2
   fi
@@ -87,8 +87,23 @@ lint_agnix() {
   echo "Checked $((skills)) skill files and both agent rules."
 }
 
-isolated() {
-  bounded env -i PATH="$PATH" HOME="$snapshot/home" MISE_AUTO_INSTALL=false MISE_NOT_FOUND_AUTO_INSTALL=false "$@"
+validator_tools() {
+  node_pin=$(staged_version mise.skills.toml tools.node)
+  pin=$(staged_version mise.skills.toml 'tools."npm:@skillland/validator"')
+  # Load only exact tool requests from the index, never staged tasks or hooks.
+  printf '[tools]\nnode = "%s"\n"npm:@skillland/validator" = "%s"\n' "$node_pin" "$pin" > "$tree/mise.skills.toml"
+  deps=".mise/locks/mise.skills/npm-skillland-validator/$pin"
+  materialize mise.skills.lock "$deps/package.json" "$deps/aube-lock.yaml"
+  test -s "$tree/mise.skills.lock"
+  test -s "$tree/$deps/package.json"
+  node=$(cd "$tree" && bounded mise -E skills --locked where node)/bin/node
+  package=$(cd "$tree" && bounded mise -E skills --locked where npm:@skillland/validator)/node_modules/@skillland/validator
+  mkdir "$snapshot/home"
+  bounded env -i HOME="$snapshot/home" "$node" --version | cmp -s - <(echo "v$node_pin")
+  jq -e --arg pin "$pin" '.name == "@skillland/validator" and .version == $pin' "$package/package.json" >/dev/null
+  # mise's Aube layout puts yaml beside the real (symlinked) package.
+  yaml=$(jq -er 'select(.name == "yaml") | .version' "$package/../../yaml/package.json")
+  grep -Fxq "  yaml@$yaml:" "$tree/$deps/aube-lock.yaml"
 }
 
 lint_skill_validator() {
@@ -104,16 +119,13 @@ lint_skill_validator() {
       print "$_\t$count{$_}\n" for sort keys %main;
     }
   ' > "$snapshot/expected"
-  # Fetch locked packages before writing the skill files.
-  mkdir "$snapshot/home" "$snapshot/tool"
-  for manifest in package.json package-lock.json; do
-    git cat-file blob ":tests/lint-agent-instructions/$manifest" > "$snapshot/tool/$manifest"
-  done
-  (cd "$snapshot/tool" && isolated npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier)
+  trap 'echo "Check staged pins and run mise -E skills install --locked node npm:@skillland/validator." >&2; exit 2' ERR
+  validator_tools
+  trap 'exit 2' ERR
   materialize claude-plugin/skills
   cd "$tree"
   status=0
-  isolated node "$snapshot/tool/node_modules/@skillland/validator/dist/cli.js" check claude-plugin/skills --json > report || status=$?
+  bounded env -i HOME="$snapshot/home" "$node" "$package/dist/cli.js" check claude-plugin/skills --json > report || status=$?
   jq -se --rawfile expected "$snapshot/expected" --argjson status "$status" '
     def present: type == "string" and length > 0;
     length == 1 and (.[0] |

@@ -451,17 +451,30 @@ fn instruction_linters_compare_the_same_index_and_report_independent_results() {
         write(&dir.join("CLAUDE.md"), "Rules");
         std::os::unix::fs::symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
         write(&dir.join("mise.toml"), "pin");
-        let lock = dir.join("tests/lint-agent-instructions/package-lock.json");
+        let lock = dir.join("mise.skills.lock");
         write(&lock, "locked");
-        write(
-            &dir.join("tests/lint-agent-instructions/package.json"),
-            "{}",
-        );
-        s.git("add claude-plugin CLAUDE.md AGENTS.md mise.toml tests/lint-agent-instructions");
+        write(&dir.join("mise.skills.toml"), "pins");
+        let deps = dir.join(".mise/locks/mise.skills/npm-skillland-validator/1.2.3");
+        write(&deps.join("aube-lock.yaml"), "  yaml@4.5.6:\n");
+        write(&deps.join("package.json"), "{}");
+        s.git("add claude-plugin CLAUDE.md AGENTS.md mise.toml mise.skills.toml mise.skills.lock .mise");
         write(&lock, "edited");
         write(&dir.join("claude-plugin/skills/guide/SKILL.md"), "edited");
         write(&dir.join("claude-plugin/skills/local/SKILL.md"), "private");
-        script(&dir.join("mise"), "#!/bin/bash\necho 1.2.3");
+        script(
+            &dir.join("mise"),
+            r#"#!/bin/bash
+[[ $MISE_OFFLINE == true && $MISE_AUTO_INSTALL == false ]] || exit 2
+if [[ $1 == config ]]; then
+  if [[ $5 == tools.node ]]; then echo 7.8.9; else echo 1.2.3; fi
+  exit
+fi
+[[ $* == "-E skills --locked where "* && $(cat mise.skills.lock) == locked ]] || exit 2
+touch "$0.called"
+[[ ! -e "$0.missing" ]] || exit 2
+dirname "$0"
+"#,
+        );
         script(
             &dir.join("agnix"),
             r#"#!/bin/bash
@@ -474,15 +487,19 @@ if [[ $WARN == inconsistent ]]; then WARN=0; fi
 echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":$diagnostics}"
 "#,
         );
-        script(
-            &dir.join("npm"),
-            r#"#!/bin/bash
-touch "$0.called"
-[[ $1 == ci && $* == *--ignore-scripts* && $(cat package-lock.json) == locked ]]"#,
+        let package = dir.join("node_modules/@skillland/validator/package.json");
+        let yaml = dir.join("node_modules/yaml/package.json");
+        write(
+            &package,
+            r#"{"name":"@skillland/validator","version":"1.2.3"}"#,
         );
+        write(&yaml, r#"{"name":"yaml","version":"4.5.6"}"#);
+        let node = dir.join("bin/node");
+        std::fs::create_dir_all(node.parent().unwrap()).unwrap();
         script(
-            &dir.join("node"),
+            &node,
             r#"#!/bin/bash
+if [[ $1 == --version ]]; then cat "$0.version"; exit; fi
 [[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
 [[ $(cat "$3/guide/SKILL.md") == staged && ! -e "$3/local" ]] || exit 2
 printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs | {path:.,report:{stats:{files:1},$findings,blocked:[],skipped:[]}}]'
@@ -503,7 +520,7 @@ if grep -q '"error"' "$0.findings"; then exit 1; fi
             .unwrap();
         assert_eq!(missing.status.code(), Some(2));
         let check = |args: &[&str], warnings: &str, findings: &str, expected: i32| {
-            write(&dir.join("node.findings"), findings);
+            write(&dir.join("bin/node.findings"), findings);
             let result = Command::new(&runner)
                 .args(args)
                 .current_dir(&dir)
@@ -523,12 +540,32 @@ if grep -q '"error"' "$0.findings"; then exit 1; fi
         assert!(check(&[], "0", "[]", 0).contains("agnix (required): passed"));
         assert!(check(&["agnix"], "inconsistent", "[]", 2).contains("incomplete"));
         assert!(check(&["skill-validator", "unknown"], "0", "[]", 2).contains("Unknown linter"));
-        assert!(!dir.join("npm.called").exists());
+        assert!(!dir.join("mise.called").exists());
+        let optional = &["skill-validator"];
+        let missing = dir.join("mise.missing");
+        write(&missing, "");
+        check(optional, "0", "[]", 2);
+        std::fs::remove_file(missing).unwrap();
+        write(&dir.join("bin/node.version"), "v7.8.8\n");
+        check(optional, "0", "[]", 2);
+        write(&dir.join("bin/node.version"), "v7.8.9\n");
+        write(
+            &package,
+            r#"{"name":"@skillland/validator","version":"1.2.4"}"#,
+        );
+        check(optional, "0", "[]", 2);
+        write(
+            &package,
+            r#"{"name":"@skillland/validator","version":"1.2.3"}"#,
+        );
+        write(&yaml, r#"{"name":"yaml","version":"4.5.7"}"#);
+        check(optional, "0", "[]", 2);
+        write(&yaml, r#"{"name":"yaml","version":"4.5.6"}"#);
         let both = &["agnix", "skill-validator"];
         let output = check(both, "1", "[]", 1);
         assert!(output.contains("agnix (required): findings"));
         assert!(output.contains("skill-validator (advisory): passed"));
-        assert!(dir.join("npm.called").exists());
+        assert!(dir.join("mise.called").exists());
         let error =
             r#"[{"severity":"error","ruleId":"missing","message":"empty","fix":"write it"}]"#;
         let output = check(&["skill-validator", "agnix"], "0", error, 0);
@@ -569,9 +606,12 @@ if grep -q '"error"' "$0.findings"; then exit 1; fi
         s.git("add claude-plugin/skills/local");
         check(both, "0", "[]", 2);
         s.git("rm --cached claude-plugin/skills/local/SKILL.md");
-        script(&dir.join("node"), "#!/bin/bash\necho '[]'");
+        script(
+            &node,
+            "#!/bin/bash\nif [[ $1 == --version ]]; then echo v7.8.9; else echo '[]'; fi",
+        );
         check(both, "0", "[]", 2);
-        script(&dir.join("node"), "#!/bin/bash\nexit 1");
+        script(&node, "#!/bin/bash\nexit 1");
         check(both, "0", "[]", 2);
     });
 }
