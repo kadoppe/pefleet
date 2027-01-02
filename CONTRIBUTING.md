@@ -386,7 +386,7 @@ CI 52976861873 tested `780af76c`. Daily release 52976858389 tested its child `0b
 
 | Check | Before | With matching evidence |
 | --- | --- | --- |
-| CI on main | Both Rust jobs, both Outside, release build jobs and both Update jobs | Same six checks |
+| CI on main | Both Rust jobs, Mac debug outside, Mac inventory, both optimized outside jobs and both Update jobs | Same eight checks |
 | Mac workspace on the candidate | All tests on aarch64-apple-darwin | All pefleet, kernel and extension unit tests, plus the seven extension outside tests in `start::` |
 | Extension outside tests across both Mac workspaces | 399 twice | 399 on main and seven on the candidate |
 | Linux workspace on the candidate | Both aarch64 and x86_64 with musl | Both in full |
@@ -397,9 +397,24 @@ The extension tests use stand-ins for pefleet. Only the `--version` branch in th
 
 The release predicts the whole Git tree from the base, the new version and the date. Even a change to a terminal row or an extra change inside Cargo.lock sends it through full testing. Both jobs check the reviewed source digest in `packaging/mac-inputs.sh`, the Mac image, tools, native and explicit target and locked default features of the test builds. After a change to the audited files, review the extension code, tests, stand-ins, scripts, manifests and profile settings for new inputs, including reads of the version and released files. Only then take the digest from `packaging/mac-inputs.sh audit` at the committed revision and update `reviewed`. Leaving it alone runs all tests.
 
-The Mac tests start while CI runs. After testing the other parts, the job looks once for matching evidence from the successful first attempt of the current CI run on that exact main commit. Without it the remaining tests run. A rehearsal and publication both check the result for that candidate again. After reuse, a changed CI run, attempt or artifact stops the release. Repeating the Mac job runs all tests. If only other jobs repeat, GitHub must still show the original successful Mac job and version test. Before landing, start Daily release again with `full=true` for a fresh check. If the commit has already landed, follow the interrupted release instructions below and verify the draft and test evidence before publication.
+### How the Mac jobs fit together
 
-For capacity planning, count occupied runner time separately from elapsed time. For example, suppose the omitted tests cost three minutes and the extra work costs half a minute on the candidate. With one Mac slot, 94 Mac minutes for the two workflows would become 91.5, and 98 minutes to publication would become 95.5 if that slot determined the finish. With two slots and the archive finishing last, elapsed time could stay at 53 minutes with the same saving in runner time. These are illustrations. No hosted timings were measured. A miss can cost the extra half minute.
+Daily release prepares the candidate while CI runs. On main, Rust (macos-latest) runs lint, workspace tests including extension outside, and the `wait::` part of pefleet outside. Mac debug outside takes every other pefleet outside case. Both use the native debug build, Bash 3.2 and the required fake clock. Each compares the names and ignored cases it actually saw with its share of the harness list. Mac inventory on Linux requires the two complete lists to match. When adding a test target, check the ownership list in `packaging/mac-tests.sh` against `cargo test --workspace --locked --no-run`. Keep doctests and compilation of examples. Rebalance by module using timings, including the extra cold build on the second Mac.
+
+On the candidate, Mac core runs the non-outside workspace tests. Test (aarch64-apple-darwin) runs all pefleet outside tests before looking once for evidence. This gives CI time to finish without holding a Mac idle. Only the current successful first attempt on the exact base can supply evidence. An ineligible tree, unfinished run, missing proof or rerun of this outside leg runs extension outside in full. Mac verification requires both candidate jobs. Rehearsal and publication check the receipt again, including the base run, attempt, three Mac check IDs and artifact on a match. Changed evidence then stops the release. After a failed-only rerun, GitHub must still show the successful version step on the original outside job for reuse and both other checks green. Before landing, start Daily release again with `full=true` for fresh tests. After landing follow the interrupted release instructions below.
+
+**Measured on e33dfe49.** CI 53265466605 attempts 1 and 2 spent 47s on Clippy, 121/116s building tests, 1103/1072s on pefleet outside and 395/358s on parts. Both reached the 30-minute limit during extension outside. The 73 wait cases finished over roughly 150s in each log, an estimate of their weight with parallel test threads. Daily release 53265471477 took 32m18s for the full candidate workspace including 223s for extension outside. The optimized main job took 20m05s (121s build, 64s harness build, 1008s tests). The candidate build took 2m20s and the unpacked suite 16m27s including another 65s harness build. The first attempts occupied Macs for 101m33s before retries. No publication time was observed.
+
+**Estimates in seconds.** The replay in `tests/parts/daily.rs` queues base core, debug outside and optimized CI first, then candidate build, outside, core and unpacked tests. It assumes the old base could finish in 1920s without a cap, the observed full candidate and optimized jobs, a 43s candidate start delay, Linux readiness at 990/1020s, all builds required before unpacking, 10s joins and 60s for final checks and publication. Split estimates including builds are 1020/1080s on main and 600/1240s on the candidate with reuse. A miss adds 213s. The retry column repeats only debug outside after 60s and uses full candidate verification.
+
+| Mac slots | Old, full | Split, match | Split, retry |
+| --- | ---: | ---: | ---: |
+| 1 | 6250 | 6332 | 7635 |
+| 2 | 3343 | 3507 | 3975 |
+| 8 | 2041 | 1353 | 2415 |
+| Occupied Mac seconds | 6190 | 6272 | 7565 |
+
+Extra builds can outweigh the 392 avoided tests. The two short Linux joins also cost runner time. Queue order, image changes and later CI completion can prevent reuse. On the next ordinary CI and rehearsal compare job start and finish times, the Mac summary, retries and runner totals. Check the interval from push through publication separately on the next real release.
 
 ### Before and after
 

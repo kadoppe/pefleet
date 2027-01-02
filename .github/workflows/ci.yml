@@ -19,39 +19,61 @@ defaults:
     shell: bash
 
 jobs:
-  rust:
-    name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: Rust (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/mise-tool
-        if: runner.os == 'Linux'
       - name: Check staged agent instructions
-        if: runner.os == 'Linux'
         timeout-minutes: 2
         run: mise exec --locked github:agent-sh/agnix -- tests/lint-agent-instructions.sh
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - uses: ./.github/actions/bash-3.2
-        if: runner.os == 'macOS'
       # The release tests a static program on Linux, which cannot have the fake clock. So the tests with it have to run here
       - name: Test the workspace
         run: cargo test --workspace --locked --no-fail-fast
+        env:
+          FAKE_CLOCK: required
+      # Not a part of the tests, because it asks GitHub for the newest release
+      - name: Compare what was promised with the newest release
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: packaging/promised.sh
+
+  rust:
+    name: Rust (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      inventory: ${{ steps.tests.outputs.inventory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bash-3.2
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the workspace core
+        id: tests
+        run: |
+          failed=0
+          packaging/mac-tests.sh ci-core || failed=$?
+          if [ "$failed" -ge 128 ]; then exit "$failed"; fi
+          packaging/mac-tests.sh ci-wait || failed=1
+          exit "$failed"
         env:
           FAKE_CLOCK: required
       # Optional evidence for the first attempt on main. Only this job can
       # produce it, after testing all the extension cases.
       - name: Compare Mac inputs
         id: mac
-        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && github.event_name != 'pull_request'
         continue-on-error: true
         timeout-minutes: 2
         run: |
@@ -65,14 +87,39 @@ jobs:
         timeout-minutes: 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mac-v1-${{ github.sha }}-${{ github.run_id }}-1-${{ steps.mac.outputs.fingerprint }}
+          name: mac-v2-${{ github.sha }}-${{ github.run_id }}-1-${{ steps.mac.outputs.fingerprint }}
           path: ${{ runner.temp }}/mac-inputs
           if-no-files-found: error
-      # Not a part of the tests, because it asks GitHub for the newest release
-      - name: Compare what was promised with the newest release
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        timeout-minutes: 5
-        run: packaging/promised.sh
+
+  mac_outside:
+    name: Mac debug outside
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      inventory: ${{ steps.tests.outputs.inventory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bash-3.2
+      - name: Test the outside complement
+        id: tests
+        run: packaging/mac-tests.sh ci-outside
+        env:
+          FAKE_CLOCK: required
+
+  inventory:
+    name: Mac inventory
+    needs: [rust, mac_outside]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare test lists
+        env:
+          CORE: ${{ needs.rust.outputs.inventory }}
+          OUTSIDE: ${{ needs.mac_outside.outputs.inventory }}
+        run: |
+          [[ "$CORE" =~ ^[0-9a-f]{64}$ && "$CORE" == "$OUTSIDE" ]]
 
   # The rust job tests a debug build. Test the release build too, including the shipped extensions.
   outside:

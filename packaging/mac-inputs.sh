@@ -8,7 +8,8 @@ audit() {
   git ls-tree -z HEAD -- crates/pefleet-extensions extensions examples/extensions tests \
     .cargo rust-toolchain rust-toolchain.toml crates/pefleet/Cargo.toml crates/pefleet-kernel/Cargo.toml \
     crates/pefleet/build.rs crates/pefleet-kernel/build.rs .github/actions/bash-3.2 \
-    .github/workflows/ci.yml .github/workflows/release.yml packaging/mac-tests.sh
+    .github/workflows/ci.yml .github/workflows/release.yml packaging/mac-tests.sh \
+    packaging/mac-proof.sh packaging/github.sh packaging/expected-tree.sh .github/workflows/daily.yml
   git show HEAD:Cargo.toml | sed '/^\[workspace.package\]$/,/^\[/s/^version = "[0-9.]*"$/version = "local"/'
   git show HEAD:Cargo.lock | sed -E '/^name = "pefleet(-extensions|-kernel)?"$/{
     n
@@ -44,20 +45,22 @@ cargo metadata --locked --no-deps --format-version 1 | jq -e '
 
 # Versions and sources are pinned above. Check feature unification as well.
 features() {
-  cargo tree --locked --prefix none --format '{lib} {f}' "$@" | sed 's/ (\*)$//' | sort -u
+  # Cargo separates workspace members with blank lines, absent for -p.
+  cargo tree --locked --prefix none --format '{lib} {f}' "$@" | sed '/^$/d; s/ (\*)$//' | sort -u
 }
 native=$(features --workspace)
 explicit=$(features --workspace --target "$target")
 split=$(
   {
-    features --workspace --exclude pefleet-extensions --target "$target" || exit 1
+    features -p pefleet --target "$target" || exit 1
     features -p pefleet-extensions --target "$target" || exit 1
   } | sort -u
 )
-[ "$native" = "$explicit" ] && [ "$explicit" = "$split" ] || exit 1
+native_split=$({ features -p pefleet || exit 1; features -p pefleet-extensions || exit 1; } | sort -u)
+[ "$native_split" = "$native" ] && [ "$native" = "$explicit" ] && [ "$explicit" = "$split" ] || exit 1
 {
   printf '%s\n' "$digest" "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" \
-    "$target" 'v1 test locked default features' "$explicit"
+    "$target" 'v2 test locked default features' "$explicit"
   sw_vers
   xcrun --show-sdk-version
   rustc -vV

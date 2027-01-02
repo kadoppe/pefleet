@@ -41,7 +41,7 @@ judge() {
   confirmed=""
   jobs=$(gh api "$run/attempts/$1/jobs?per_page=100" --jq '{total_count,
     complete: (.total_count == (.jobs|length)),
-    skipped: any(.jobs[]; .conclusion == "skipped"),
+    skipped: any(.jobs[]; .conclusion == "skipped" and .name != "Mac inventory"),
     bad: [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | {id, name, conclusion, steps}]}') || return 2
   names=$(jq -r '[.bad[].name] | join("; ")' <<< "$jobs") || return 2
   if jq -e '.complete and (.skipped|not) and .total_count <= 100 and (.bad | length > 0 and
@@ -49,6 +49,7 @@ judge() {
         any(.conclusion == "failure") and
         all(.[] | select(.conclusion != "success" and .conclusion != "skipped");
           .conclusion == "failure" and (.name == "Test the workspace" or
+            .name == "Test the workspace core" or .name == "Test the outside complement" or
             .name == "Build the release executables" or .name == "Test the release build" or
             .name == "Update from it")))))' <<< "$jobs" >/dev/null; then
     confirmed=true

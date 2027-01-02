@@ -32,9 +32,15 @@ case "$mode" in
     prefix="$GITHUB_RUN_ID:1:$BASE:$COMMIT:$VERSION"
     if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
       gh api "$repository/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
-        jq -se --argjson run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+        jq -se --argjson run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+          def passed($name):
+            [.jobs[] | select(.name == $name)] |
+            length == 1 and (.[0] | .run_id == $run and .head_sha == $sha and
+              (.run_attempt | type == "number" and . >= 1 and . <= $attempt and floor == .) and
+              .status == "completed" and .conclusion == "success");
           length == 1 and (.[0] |
             (.jobs|type) == "array" and .total_count == (.jobs|length) and
+            passed("Build / Mac core") and passed("Build / Mac verification") and
             ([.jobs[] | select(.name == "Build / Test (aarch64-apple-darwin)")] |
              length == 1 and (.[0] | .run_id == $run and .head_sha == $sha and
                .run_attempt == 1 and .status == "completed" and .conclusion == "success" and
@@ -50,7 +56,7 @@ esac
 # Only the Rust job uploads this name. Do not download any bytes from CI.
 artifact=$(gh api "$repository/actions/runs/$run/artifacts?per_page=100" |
   jq -ser --argjson repo "$GITHUB_REPOSITORY_ID" --argjson run "$run" --arg base "$BASE" \
-    --arg name "mac-v1-$BASE-$run-1-$fingerprint" '
+    --arg name "mac-v2-$BASE-$run-1-$fingerprint" '
     select(length == 1) | .[0] |
     select((.artifacts|type) == "array" and .total_count == (.artifacts|length)) |
     [.artifacts[] | select(.name == $name)] | select(length == 1) | .[0] |
@@ -59,15 +65,19 @@ artifact=$(gh api "$repository/actions/runs/$run/artifacts?per_page=100" |
     .id | select(type == "number" and . > 0 and floor == .)')
 jobs=$(verified_ci_jobs "$BASE" "$run" 1)
 job=$(jq -er '
-  select((.jobs|type) == "array" and ([.jobs[].id]|unique|length) == 6 and
-    all(.jobs[]; .run_attempt == 1 and (.id|type == "number" and . > 0 and floor == .))) |
-  .jobs[] | select(.name == "Rust (macos-latest)") |
-  [.steps[] | select(.name == "Test the workspace" or .name == "Record Mac inputs")] as $steps |
-  select([$steps[].name] == ["Test the workspace","Record Mac inputs"] and
-    all($steps[]; .status == "completed" and .conclusion == "success")) | .id' <<< "$jobs")
+  def checked($name; $steps):
+    .jobs[] | select(.name == $name) |
+    [.steps[] | select(.name as $n | $steps | index($n))] as $found |
+    select([$found[].name] == $steps and
+      all($found[]; .status == "completed" and .conclusion == "success")) | .id;
+  select(all(.jobs[]; .run_attempt == 1)) |
+  [checked("Rust (macos-latest)"; ["Test the workspace core","Record Mac inputs"]),
+   checked("Mac debug outside"; ["Test the outside complement"]),
+   checked("Mac inventory"; ["Compare test lists"])] |
+  select(length == 3) | join(":")' <<< "$jobs")
 head=$(gh api "$repository/commits/main" --jq .sha)
 [ "$head" = "$BASE" ] || { [ "$mode" = land ] && [ "$head" = "$COMMIT" ]; } || exit 1
-proof="$EXPECTED_TREE:$run:$job:$artifact:$fingerprint"
+proof="$EXPECTED_TREE:$run:1:$job:$artifact:$fingerprint"
 if [ "$mode" = probe ]; then
   echo "$proof"
 else
