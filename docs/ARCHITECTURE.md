@@ -274,3 +274,11 @@ Do not take these as examples.
 For explanations, the command in `card/clarification.rs` accepts operator labels and selects fixed writing checks. The orchestrator in `cards.rs` associates applied inbox verdicts and worker replies with the card. Kernel `card_times/clarification.rs` validates categories and groups decision observations for insights. None of these observations are queue events.
 
 Kernel `cards/until.rs` parses the condition, binds the target and classifies observed facts. Orchestrator `cards.rs` supplies snapshots, `facts.rs` checks work and `follow.rs` polls outside locks. The extension owns repository validation, PR queries and private review metadata. Commands consume the classification. The wait cursor remembers which transition was announced. Kernel `card_times.rs` intersects samples with the report period and supplies park intervals to insights.
+
+### Private card exchange
+
+Settings selects the request driver behind `drivers::CardExchange`.
+`external.rs` owns the consumer lease, queue and recipient checks and
+atomic intake ledger. Commands share that path for chat and inbox references.
+Only the external service owns card bodies, human answers and decision history.
+No network or process call holds the queue lock.

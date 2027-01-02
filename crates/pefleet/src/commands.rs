@@ -344,6 +344,9 @@ fn missing_inbox_queue(settings: &Settings) -> String {
 
 /// Everything that needs the person, from all queues or just this one. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
+    if rest == ["--here", "--external"] {
+        return card::external(&engine, &["status"]);
+    }
     let mut request = None;
     let mut offer = None;
     let here = match rest {

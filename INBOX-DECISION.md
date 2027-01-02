@@ -218,3 +218,28 @@ cards. Keep one answer writer per card and keep local stops visible during
 outages. On rollback, stop new submissions to pehq and reconcile outstanding
 answers before restoring local writes. The decision record alone does not
 complete #271.
+
+## Local producer for new cards
+
+The [operator path](docs/OPERATING.md#private-external-cards) uses the Rust
+request CLI, pinned at `3d1961c366f836d61aef59b38c979fdcd3158449`.
+The separate inbox and admission build at
+`8fc109626272c2aa254c0684df505ddcf5c67aed` keeps v1. Its deterministic
+admission and human viewer are owned by pehq. Neither request nor respond
+populates v2. A separate authorized timeline writer can reuse the registration
+receipt's cardId, revision and goalId (the goal incarnation, derived from
+wait_id, or null for a standalone card). Never infer a human event or claim
+complete history from subscription data.
+
+Build pefleet and run `cargo test -p pefleet --test outside inbox::pehq::`
+for the stand-ins. With PEHQ_TEST_BIN set to the absolute disposable Rust
+binary, run the same command with filter `inbox::pehq::local::rust_peer`
+and `-- --ignored`. On the inbox build also run `inbox::pehq::local::rust_inbox`.
+The latter checks that v1 alone leaves history incomplete, then appends a
+separate synthetic v2 proposal. No authority for a real history is implied.
+
+Retiring local ownership still needs authenticated handoff and recovery,
+corrections, worker and program delivery, reviewed gates, options, wait
+reports, notifications and matching v2 facts. Freeze the old writer and
+reconcile every outstanding revision and effect before any migration or
+rollback. Neither migration nor live rollout is part of this producer.
