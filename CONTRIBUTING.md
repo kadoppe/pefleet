@@ -36,7 +36,7 @@ If nothing got in the way, write “none” for the obstacle. Otherwise, fix it 
 
 ## Building and testing
 
-You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
+You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The landing experiment's outside tests also use Python 3.9 or later. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
 
 Leave `TMPDIR` at its system default for these directories, or choose a short path outside checkouts. A test can find a parent repository or pick up its shipped files. Even a symlink into a checkout has this problem. If the tests warn about `TMPDIR`, unset it for the run or choose another directory. Long paths can also push text off a simulated screen.
 
@@ -122,6 +122,53 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 For offline checks of shipped skills, worker requests and inbox cards, see
 [Evaluating model workflows](tests/skill-evals/README.md). Model runs are optional.
 
+### Timing a local landing
+
+This experiment is for developing pefleet on a Mac. All normal checks still apply. Try
+`cargo test --locked -p pefleet --test outside pilot::` after building. It uses disposable
+repositories, a real gate and stand-ins for the worker and the checks.
+
+To time the actual checks without landing, use a clean worktree one commit ahead of local
+`main`. Rewrap one plain paragraph at the start of `docs/PATTERN.md`, keeping the words and
+spaces between them the same. Run `time python3 tests/landing.py quick`. This checks the
+diff, formatting, Clippy, the debug build and the document tests. Keep its output and the
+printed log directory. For the comparison, time the ordinary full procedure on the same
+commit in a separate idle window with the same cache conditions. Measure the time holding
+`land` separately from the wait for it and the wait for the next verified base.
+
+**An opt-in rehearsal.** Use a disposable clone first. This needs a trusted checkout with
+`main` checked out, one writer, one outstanding change and a supervised verifier. Nobody
+else may switch branches, rewrite history, run a suite or start work outside the guard.
+If you cannot ensure this, use the ordinary full procedure. The pilot has no effect on CI
+or on the mandatory release checks.
+
+1. Use absolute paths to the reviewed helper and the private programs. In the main checkout,
+   run `python3 HELPER verify SUITE` once to establish a full pass. SUITE is the existing
+   local `suite.sh DIR` program that writes results and a summary. Keep its output private.
+   Use `python3 HELPER guard` before admitting work and as the first part of setup in every
+   new worktree. Drain prior work first. Setup does not repeat on an existing worktree.
+2. Only with separate permission to defer the suite for new trial goals, use private steps
+   with the existing review and history checks and a personal gate. In the primary checkout
+   run `python3 HELPER watch pefleet/ID SUITE PUBLIC` in the foreground. PUBLIC is the
+   existing public-history check. Wait for ready with the
+   exact proposed commit, then approve that commit with `pefleet approve ID`.
+3. The private land step holds `land`, checks `trunk/merged` and the local public-history
+   safeguard, then runs a final check marked `# pefleet-changes: advances local main` that
+   calls `python3 HELPER land PUBLIC` from the goal worktree.
+   Allow enough time for the checks within the extension timeout. Keep the normal steps,
+   prompts, `suite/ran` and `trunk/land` intact for strict work. A quick run never earns
+   `tested`. On refusal inspect the reason and return to the full procedure before landing.
+4. After the fast-forward the verifier runs SUITE on a detached copy of the approved commit.
+   Check `python3 HELPER status`. The slot is free but new work waits for a full pass.
+   After interruption check Git and any surviving processes, then run `python3 HELPER resume SUITE`
+   for pending work. If the watcher stopped before reservation, start it again. At three
+   hours the verifier reports a failure. Let any surviving suite finish before retrying.
+5. On failure the goal owner inspects the logs and the proposed inverse diff against today's
+   main. Repair separately under full review. Nothing reverts automatically. Run
+   `python3 HELPER verify SUITE` on the repaired tip. To disable, stop selecting the private
+   steps, drain pending work and require a passing guard before retiring the guard and verifier.
+   Keep `.git/landing-pilot` and the evidence under `target/scratch/` until then.
+
 ### Checking instructions
 
 Run `tests/lint-agent-instructions.sh` from the root after staging. The Linux Rust job and optional hk hook run the same check. Put the exact agnix version in [mise.toml](mise.toml) on PATH from a verified archive for your platform, or use mise as below. The check needs Bash, Git, Perl (30-second timeout per agnix call) and jq. It reads the index in an isolated directory, including both agent rule names, all skill Markdown and their local links. Incomplete discovery, errors and warnings fail. AS-021 estimates tokens. Cut unnecessary rules and examples before considering a split. Check [marketplace layouts](claude-plugin/README.md#changing-the-skills) separately.
@@ -131,6 +178,21 @@ The check needs mise on PATH to read the staged version with `mise config get --
 In a trusted clone with mise, run `mise exec --locked hk github:agent-sh/agnix -- hk check --all` for a one-off check. This can install the two named tools. No separate Pkl installation is needed. The [lockfile](mise.lock) covers Linux x64 and macOS arm64. On other platforms use verified binaries from the releases. These tools are optional for contributors. Running pefleet needs no mise. Rust and the system Bash stay separate, as does actionlint, which has no version specified in the workflows.
 
 To upgrade a tool, edit its exact version in `mise.toml` and run `mise lock --platform linux-x64,macos-arm64` with the mise version in [the shared setup](.github/actions/mise-tool/action.yml). Review the release URLs and SHA-256 checksums against the published archives, especially the Linux x64 GNU archive for agnix. Stage both files and rerun the affected check. CI and Dependencies each install only the tool they use with `--locked`.
+
+To compare linters, give `tests/lint-agent-instructions.sh` one name, several names separated by spaces (such as `agnix skill-validator`), or `all`. With no arguments it runs only required checks. Each selected tool reads its inputs from the same copy of the index, even after another fails. Exit 1 means required findings. Unknown names and incomplete checks return 2. Advisory findings alone return 0.
+
+For [Skill Validator](https://github.com/skillland-io/skill-validator), install the optional [skills profile](mise.skills.toml) once in a trusted clone with the shared mise release. Installation needs network access. The runner works offline and never installs tools.
+
+```bash
+mise -E skills install --locked node npm:@skillland/validator
+tests/lint-agent-instructions.sh skill-validator
+```
+
+The runner checks the installed Node, validator and YAML versions against the staged pins. It expects mise's Aube layout and trusts the installed files between runs. To upgrade, edit `mise.skills.toml`, run `mise -E skills lock --platform linux-x64,macos-arm64 node npm:@skillland/validator` and review and stage the profile, `mise.skills.lock` and generated files under `.mise/locks/mise.skills/` together. Check the Node archive checksums and both npm integrity hashes before installing.
+
+Skill Validator checks the six bundled folders locally and links to its rules. It cannot check CLAUDE.md or AGENTS.md. It counts .jq files without reading them and skips supporting content over 200,000 bytes. Check sibling links with agnix before acting on `broken-links`.
+
+To try another tool, add `name:advisory` to `linters` and a case in `run_linter` calling its function. Pin the tool, state its coverage, use `materialize` for staged inputs in `$tree` and `bounded` for the CLI. Verify completeness before reporting. In the adapter exit 10 for findings, 2 for incomplete checks and 0 for success. Remove the entry, case, function and unused pins to drop it. See the [stand-in test](crates/pefleet/tests/outside/guide.rs).
 
 For optional local [hk](https://hk.jdx.dev/cli/install.html) hooks, check existing hooks and `core.hooksPath` first. Global hk may already run this configuration. Git 2.54+ supports local hk alongside existing hooks. If hook paths conflict on older Git, leave them intact and check manually. Never force replacement.
 
