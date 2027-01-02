@@ -72,8 +72,11 @@ For `reuse`, cite the path and add nothing. For `propose`, review the five
 fields of `row` before adding it to cases.txt. Rerun to confirm `reuse`.
 All three examples are now registered.
 
-For an uncovered decision, extend [feedback.py](feedback.py) with reviewed
-labels, a source excerpt and a fictional row. Check for equivalent decisions
+For an uncovered written decision, add a `Decision` in [feedback.py](feedback.py)
+with reviewed labels, a source excerpt and a `candidate` tuple of observation,
+required and forbidden choices. To reference an existing row instead, set
+`reviewed` to its SHA-256 (UTF-8, all five fields with pipes, no newline).
+Recheck the decision before updating a digest. Check for equivalent decisions
 by hand too. The helper catches matching observations and choices across
 paths, including reversed choices, but cannot recognize every paraphrase.
 Add an independent faulty and corrected choice to [controls.py](controls.py).

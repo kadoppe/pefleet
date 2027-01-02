@@ -113,6 +113,9 @@ for condition, failure, path in examples:
     else:
         assert proposal == accepted
         rejects(feedback.propose, raw, {k: v for k, v in inputs.items() if k != path})
+        case = inputs[path]
+        for change in [dict(situation="different decision"), dict(right=case["wrong"], wrong=case["right"])]:
+            rejects(feedback.propose, raw, inputs | {path: case | change})
 
     # A different name, spacing or reversed choices cannot create a new decision.
     case = inputs[path]
@@ -126,7 +129,17 @@ rejects(feedback.propose, raw, inputs | {"written/refusal": dict(refusal, wrong=
 with patch.object(feedback, "DECISIONS", feedback.DECISIONS * 2):
     rejects(feedback.propose, raw, inputs)
 with patch.object(feedback, "DECISIONS", [feedback.DECISIONS[-1]._replace(quote="missing excerpt")]):
-    rejects(feedback.propose, raw, inputs)
+    rejects(feedback.propose, raw, before)
+
+# Exercise another candidate without adding a row to the suite.
+extra = feedback.Decision("ambiguous", "guess", "written/ambiguous", "Clarify ambiguous scope",
+                          "approve", candidate=("Scope of reply unclear.", "clarify scope", "guess scope"))
+with patch.object(feedback, "DECISIONS", (*feedback.DECISIONS, extra)):
+    request = classify("ambiguous", "guess")
+    proposed = feedback.propose(request, inputs)
+    assert proposed["status"] == "propose" and proposed["path"] == extra.path
+    row = dict(zip(("path", "anchor", "situation", "right", "wrong"), proposed["row"].split("|"), strict=True))
+    assert feedback.propose(request, inputs | {extra.path: row})["status"] == "reuse"
 
 
 def run_feedback(raw, cwd):
