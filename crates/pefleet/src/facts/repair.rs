@@ -33,12 +33,20 @@ pub(super) fn observe(settings: &Settings, goal: &Goal) -> Option<RepairFacts> {
     };
     let branch = goal.text("branch")?;
     let head = repo.branch_tip(branch)?;
-    if repo.current_branch()? != branch || repo.commit("HEAD")? != head || repo.changes()? != 0 {
+    let clean = || {
+        Some(
+            repo.current_branch()? == branch
+                && repo.commit("HEAD")? == head
+                && repo.branch_tip(branch)? == head
+                && repo.changes()? == 0,
+        )
+    };
+    if !clean()? {
         return None;
     }
     let mut facts = RepairFacts {
-        head,
-        tree: repo.settled_tree()?,
+        tree: repo.settled_tree(&head)?,
+        head: head.clone(),
         ..Default::default()
     };
     if let Some((_, file, approved)) = goal.repair_request() {
@@ -50,18 +58,22 @@ pub(super) fn observe(settings: &Settings, goal: &Goal) -> Option<RepairFacts> {
             return None;
         }
         facts.report = report(&dir);
-        facts.cleared = match dir.join(file).symlink_metadata() {
+        let cleared = || match dir.join(file).symlink_metadata() {
             Ok(meta) => meta.is_file() && meta.nlink() == 1 && meta.len() == 0,
             Err(err) => err.kind() == ErrorKind::NotFound,
         };
+        facts.cleared = cleared();
         facts.target = repo.branch_tip(goal.text("target")?)?;
         facts.integrated = repo.contains(&facts.head, approved)?
             && repo.contains(&facts.head, &facts.target)?
-            && !repo.contains(&facts.target, approved)?
-            && repo.branch_tip(goal.text("target")?)? == facts.target;
+            && !repo.contains(&facts.target, approved)?;
         facts.commands = super::verified_commands(settings, goal);
         facts.declaration = super::screen(settings, goal);
         facts.worker = Some(super::state(super::presence(settings, goal)));
+        // Terminal and process probes can take time. Reject changed observations.
+        facts.integrated &=
+            repo.branch_tip(goal.text("target")?)? == facts.target && report(&dir) == facts.report;
+        facts.cleared &= cleared();
     }
-    (repo.branch_tip(branch)? == facts.head && repo.changes()? == 0).then_some(facts)
+    (clean()? && repo.settled_tree(&head)? == facts.tree).then_some(facts)
 }

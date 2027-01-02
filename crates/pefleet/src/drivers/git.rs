@@ -341,14 +341,14 @@ impl Repo<'_> {
     }
 
     /// A clean index alone does not rule out an unfinished merge.
-    pub fn settled_tree(&self) -> Option<String> {
+    pub fn settled_tree(&self, commit: &str) -> Option<String> {
         let path = self
             .dir
             .join(self.ask(&["rev-parse", "--git-path", "MERGE_HEAD"])?);
         if path.try_exists().ok()? {
             return None;
         }
-        self.ask(&["rev-parse", "--verify", "HEAD^{tree}"])
+        self.ask(&["rev-parse", "--verify", &format!("{commit}^{{tree}}")])
     }
 
     pub fn merge_base(&self, one: &str, other: &str) -> Option<String> {

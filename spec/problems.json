@@ -451,9 +451,9 @@
       {"id":"unsafe","steps":[{"name":"build","prompt":"x","checks":["suite/ran"]},{"name":"review","type":"gate"},{"name":"land","prompt":"x","checks":["trunk/land"],"repair_to":{"step":"build","evidence":"../tested"}}]}
     ]},
     "problems": [
-      "unknown: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review",
-      "question: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review",
-      "unsafe: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review"
+      "unknown: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review without watchers",
+      "question: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review without watchers",
+      "unsafe: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review without watchers"
     ]
   },
   {

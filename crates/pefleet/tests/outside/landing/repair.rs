@@ -327,6 +327,40 @@ fn repair_requires_an_object_with_named_evidence() {
 }
 
 #[test]
+fn repair_refuses_a_watcher_that_can_replace_the_checked_commit() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name":"impl","prompt":"work","checks":["suite/ran"]},
+            {"name":"review","type":"gate","watch":["ci"]},
+            {"name":"land","prompt":"land","checks":["trunk/land"],
+             "repair_to":{"step":"impl","evidence":"tested"}}
+        ]));
+        assert!(
+            s.refused("add a A --steps-file steps.json")
+                .contains("repair_to")
+        );
+    });
+}
+
+#[test]
+fn repair_refuses_evidence_replaced_during_verification() {
+    play_on_one_terminal(|s| {
+        start(s, "quick-trunk");
+        let mark = report(s);
+        let file = s.goal_dir("a").join("tested");
+        s.before_git(
+            "merge-base --is-ancestor",
+            1,
+            &format!("echo stale > '{}'", file.display()),
+        );
+        send(s, &mark);
+        assert_eq!(read(&file).trim(), "stale");
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
 fn repair_requires_a_blocking_pre_review_check() {
     play_on_one_terminal(|s| {
         s.repository();

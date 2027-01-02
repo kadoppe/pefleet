@@ -280,7 +280,7 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
     }
     for (i, step) in steps.iter().enumerate() {
         if !get(step, "repair_to").is_null() && repair_route(steps, i).is_none() {
-            out.push(format!("{id}: step {}: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review", name(step)));
+            out.push(format!("{id}: step {}: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review without watchers", name(step)));
         }
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
@@ -671,6 +671,8 @@ pub(crate) fn repair_route(steps: &[Value], at: usize) -> Option<(usize, &str)> 
         && get(&steps[gate], "type") == "gate"
         && !truthy(get(&steps[gate], "only_if_asked"))
         && get(&steps[gate], "approve_if").is_null()
+        // An errand can replace the commit after the pre-review checks.
+        && items(get(&steps[gate], "watch")).is_empty()
         && steps[to..=at]
             .iter()
             .all(|s| !truthy(get(s, "push")) && !truthy(get(s, "any_branch"))))
