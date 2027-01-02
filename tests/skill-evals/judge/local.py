@@ -3,12 +3,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
-from scoring import GRADES, RULES, SIDES, blank, require, validate
+from scoring import GRADES, RULES, SIDES, blank, require, unique, validate
 from workflows import HERE, ROOT, digest
 
 SCRATCH = ROOT / "target/scratch"
@@ -28,10 +27,10 @@ def checked(output, shape, work, env):
             and row["response"]["output"] == output, "Promptfoo replay mismatch")
 
 
-def ask(prompt, shape, model, settings, env, trace):
+def ask(prompt, shape, model, settings, env, trace, adapter):
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         work = Path(tmp)
-        shutil.copyfile(HERE / "provider.py", work / "provider.py")
+        (work / "provider.py").write_bytes(adapter)
         local = dict(env, HOME=tmp)
         run = subprocess.run([sys.executable, "-IB", "provider.py"], cwd=work, env=local,
             input=json.dumps(dict(prompt=prompt, provider="llama-cpp", model=str(model))),
@@ -44,7 +43,6 @@ def ask(prompt, shape, model, settings, env, trace):
         checked(output, shape, work, local)
         trace.append(dict(prompt=digest(prompt), output=digest(output), finish=result["finish"],
                           tokens=result["tokens"]))
-        from run import unique
         return json.loads(output, object_pairs_hook=unique)
 
 
@@ -58,14 +56,30 @@ def prompts(stage, case, language):
         yield None, dict(base, task="Give only the vote and reason.", shape=dict(vote=None, reason=None))
 
 
+def identity(model):
+    stat = model.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def checksum(model):
+    sha = hashlib.sha256()
+    with model.open("rb") as f:
+        require(f.read(4) == b"GGUF", "Expected GGUF")
+        f.seek(0)
+        while block := f.read(1 << 20):
+            sha.update(block)
+    return sha.hexdigest()
+
+
 def infer(args, manifest, cases, display, save, seal):
     require("CI" not in os.environ and args.provider == "llama-cpp" and args.isolated
             and args.model.is_file(), "Select local GGUF outside CI in an isolated environment")
     model = args.model.resolve()
-    with model.open("rb") as f:
-        require(f.read(4) == b"GGUF", "Expected GGUF")
-        f.seek(0)
-        require(hashlib.file_digest(f, "sha256").hexdigest() == args.sha256, "Wrong model")
+    original = identity(model)
+    adapter = (HERE / "provider.py").read_bytes()
+    require(hashlib.sha256(adapter).hexdigest() == manifest["files"]["provider.py"],
+            "Changed adapter")
+    require(checksum(model) == args.sha256, "Wrong model")
     SCRATCH.mkdir(parents=True, exist_ok=True)
     env = dict(PATH=os.environ["PATH"], PROMPTFOO_DISABLE_TELEMETRY="1",
                PROMPTFOO_DISABLE_UPDATE="1", PYTHONNOUSERSITE="1")
@@ -77,6 +91,10 @@ def infer(args, manifest, cases, display, save, seal):
                        timeout=10, capture_output=True, check=True)
     settings = dict(model=args.sha256, python=sys.version.split()[0], promptfoo=version,
                     seed=17, temperature=0, context=32768, limit=512, timeout=60, template="chatml")
+    return measure(args, manifest, cases, display, save, seal, model, original, adapter, env, settings)
+
+
+def measure(args, manifest, cases, display, save, seal, model, original, adapter, env, settings):
     record = dict(manifest=args.manifest, settings=settings, provider=args.provider, trace={})
     # Exclusive creation leaves a visible incomplete attempt on interruption.
     save(args.out / "started.json", dict(settings=settings, manifest=args.manifest))
@@ -91,8 +109,10 @@ def infer(args, manifest, cases, display, save, seal):
                 trace = record["trace"][stage + "/" + token] = []
                 answer = {}
                 for side, request in prompts(stage, case, args.language):
+                    require(identity(model) == original, "Model file changed")
                     result = ask(json.dumps(request, ensure_ascii=False), request["shape"],
-                                 model, settings, env, trace)
+                                 model, settings, env, trace, adapter)
+                    require(identity(model) == original, "Model file changed")
                     if side:
                         answer[side] = result
                     else:
@@ -104,4 +124,5 @@ def infer(args, manifest, cases, display, save, seal):
         if stage == "blind":
             record["freeze"] = save(args.out / "model-blind.json", packets)
     require(record["freeze"] == seal(record["blind"]), "Model reading changed")
+    require(checksum(model) == args.sha256, "Changed model")
     return dict(model_receipt=save(args.out / "model.json", record), rank=None)

@@ -1,5 +1,6 @@
 """Failure injections only. No human labels, quality scores or persistent reviews."""
 import copy
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -50,11 +51,54 @@ def boundary(work):
         local.checked('{"vote":"tie"}', {"vote": None}, work, {})
     with patch.object(local, "SCRATCH", work), patch.object(local.subprocess, "run") as run:
         run.side_effect = subprocess.TimeoutExpired("stand-in", 60)
-        timeout = rejected(local.ask, "trial", {}, None, {}, {}, [])
+        timeout = rejected(local.ask, "trial", {}, None, {}, {}, [], b"")
         run.side_effect = None
         run.return_value.stdout = '{"finish":"length"}'
-        truncated = rejected(local.ask, "trial", {}, None, {}, {}, [])
+        truncated = rejected(local.ask, "trial", {}, None, {}, {}, [], b"")
     return dict(timeout=timeout, truncated=truncated)
+
+
+def model_controls(api, args, manifest, cases, work):
+    """Replace all child processes. Never import an inference library."""
+    trial = copy.copy(args)
+    trial.out = work / "simulation"
+    trial.out.mkdir()
+    trial.provider = "stand-in"
+    trial.model = work / "stand-in"
+    trial.model.write_bytes(b"GGUF stand-in")
+    trial.sha256 = hashlib.sha256(trial.model.read_bytes()).hexdigest()
+    calls = []
+
+    def simulate(prompt, shape, model, settings, env, trace, adapter):
+        request = json.loads(prompt)
+        case = request["pair"]
+        stage = "evidence" if "sources" in case else "blind"
+        assert (trial.out / "model-blind.json").exists() == (stage == "evidence")
+        calls.append(stage)
+        form = fixture(case, stage)
+        if "vote" in shape:
+            return {key: form[key] for key in shape}
+        return form[request["task"][-1]]
+
+    def replace(*unused):
+        trial.model.write_bytes(b"GGUF changed")
+        return {}
+
+    params = (trial, manifest, cases, api.display, api.save, api.seal, trial.model,
+              local.identity(trial.model), b"", {}, {})
+    with patch.object(local, "ask", simulate):
+        receipt = local.measure(*params)
+        assert calls == ["blind"] * 72 + ["evidence"] * 48
+        record = api.load(trial.out / "model.json")
+        assert api.seal(record) == receipt["model_receipt"]
+        for stage in GRADES:
+            api.check(manifest, cases, stage, record[stage], "model")
+        assert len(api.collect(manifest, record)) == 12
+        trial.out = work / "replacement"
+        trial.out.mkdir()
+        with patch.object(local, "ask", replace):
+            assert rejected(local.measure, *params)
+        assert not (trial.out / "model.json").exists()
 
 
 def exercise(api, options):
@@ -97,18 +141,27 @@ def exercise(api, options):
             args.frozen = "wrong"
             args.command = "evidence"
             blocked["receipt"] = rejected(api.execute, args)
-            assert not (args.out / "evidence-0.json").exists()
+            assert not (args.out / "evidence").exists()
             args.frozen = correct
             example["answer"]["reason"] = "Changed"
             blocked["altered"] = rejected(api.execute, args)
             example["answer"]["reason"] = "Control"
+            with patch.object(api, "save", side_effect=[None, ValueError("interrupted")]):
+                blocked["interrupted"] = rejected(api.execute, args)
+            assert not (args.out / "evidence").exists()
             api.execute(args)
+            assert len(list((args.out / "evidence").glob("*.json"))) == 2
+        if options.language == "en":
+            false = cases["csv-false"]
+            assert false["B"]["unsure"] in false["sources"]["uncertainty"]
+            assert "No upload" in false["sources"]["evidence"]
         for case in cases.values():
             answer = fixture(case, "evidence")
             validate("evidence", case, answer)
             answer["A"]["decision"]["source"] = "tradeoff"
             blocked["wrong_source"] = rejected(validate, "evidence", case, answer)
         blocked.update(boundary(work))
+        model_controls(api, args, manifest, cases, work)
         args.language = "ja"
         args.fixture_file = args.out / "manifest.json"
         args.suite_file = args.fixture_file

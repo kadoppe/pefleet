@@ -6,23 +6,18 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import blind
-from scoring import GRADES, RULES, SIDES, blank, compare, keys, normalize, require, validate
+from scoring import GRADES, RULES, SIDES, blank, compare, keys, normalize, require, unique, validate
 from workflows import SOURCES, ROOT, digest, fixture, language_options
 
 FIELDS = ("title", "about", "decide", "unsure")
 # Pin the synthetic inputs. Translation sign-off is separate.
 JAPANESE = ["3b8fa25dd2205062098db8be06250307f357e02fb115613fbfd7194106b2069b",
             "13182c59ca41ba8a6675c411661b870189324bb9ebb7a065cf7102c1987339c3"]
-
-
-def unique(pairs):
-    result = dict(pairs)
-    require(len(result) == len(pairs), "Duplicate field")
-    return result
 
 
 def load(path, limit=4 << 20):
@@ -36,10 +31,12 @@ def seal(data):
 
 
 def save(path, data):
-    with path.open("x", encoding="utf-8") as out:
-        json.dump(data, out, ensure_ascii=False, indent=2)
-        out.write("\n")
-    return seal(data)
+    receipt = seal(data)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        path.hardlink_to(staged)
+    return receipt
 
 
 def inputs(args):
@@ -62,7 +59,10 @@ def inputs(args):
     else:
         require(not args.fixture_file and not args.suite_file, "Unexpected translation")
     cards = blind.cards_for(local)
-    sources = dict(zip(blind.AXES, [SOURCES[k] for k in ("design", "report", "design", "report")]))
+    sources = dict(decision="The worker is assigned to atlas. " + SOURCES["design"],
+                   evidence=SOURCES["report"] + " " + SOURCES["design"],
+                   tradeoff=SOURCES["design"],
+                   uncertainty=SOURCES["report"] + " Larger exports may take longer.")
     cases = {}
     for left, right in blind.PAIRS:
         cases["csv-" + right] = dict(A=cards[left], B=cards[right], development=True,
@@ -146,6 +146,8 @@ def check(manifest, cases, stage, packets, origin="reader"):
 
 
 def read_forms(out, manifest, cases, stage):
+    if stage == "evidence":
+        out = out / "evidence"
     packets = [load(out / f"{stage}-{i}.json") for i in range(2)]
     check(manifest, cases, stage, packets)
     return packets
@@ -207,7 +209,11 @@ def execute(args):
         return dict(frozen=save(args.out / "frozen.json", dict(manifest=args.manifest, packets=packets)))
     blind_forms = frozen(args, manifest, cases)
     if args.command == "evidence":
-        distribute(args.out, manifest, cases, "evidence")
+        with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+            staged = Path(tmp) / "packets"
+            staged.mkdir()
+            distribute(staged, manifest, cases, "evidence")
+            staged.rename(args.out / "evidence")
         return dict(human="awaiting evidence")
     evidence = read_forms(args.out, manifest, cases, "evidence")
     model = load(args.out / "model.json")

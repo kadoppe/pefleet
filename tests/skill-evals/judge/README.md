@@ -35,7 +35,7 @@ python3 -IB "$judge" freeze --out "$OUT" --manifest "$PLAN"
 python3 -IB "$judge" evidence --out "$OUT" --manifest "$PLAN" --frozen "$FROZEN"
 ```
 
-4. Give each reader only their evidence-N.json. Fill and attest as before.
+4. Give each reader only their evidence/evidence-N.json. Fill and attest as before.
    Use the axis name as source. Quote its exact text in citation. Explain
    secondary claims in reason. For an omitted constraint cite the requirement
    and leave field and quote null. Reviewers must check the meaning, coverage
@@ -72,7 +72,9 @@ Promptfoo gets a saved response and checks JSON through the existing Python
 provider, with 30 seconds per replay. The runner validates the detailed form.
 Keep the printed MODEL receipt. Never choose a successful subset. A timeout,
 truncation, changed input, missing dependency or interrupted write leaves no
-usable result. Retain the failed attempt, correct the cause and start fresh.
+usable result. Both evidence packets appear together. If publication was
+interrupted before the evidence directory appeared, repeat evidence with
+the same receipt. For failed inference retain the attempt and start fresh.
 Never reuse an opened holdout for tuning or as a new independent sample.
 
 After verifying reader independence and checking all citations against the
@@ -86,7 +88,7 @@ python3 -IB "$judge" report --out "$OUT" --manifest "$PLAN" --frozen "$FROZEN" \
 ## Reading the report
 
 report.json links the two orders by opaque question ID in mapping. Follow
-each ID to frozen.json, evidence-N.json and model.json for exact quotes and
+each ID to frozen.json, evidence/evidence-N.json and model.json for exact quotes and
 reasons. model.json includes prompt and response hashes and token counts.
 manifest.json binds the suite, language, adapter, rubric and scorer. Keep
 the files together. A successful command only means the report was written.

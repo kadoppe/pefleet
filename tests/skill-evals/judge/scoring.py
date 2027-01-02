@@ -15,6 +15,12 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "Duplicate field")
+    return result
+
+
 def keys(obj, expected):
     require(type(obj) is dict and obj.keys() == set(expected), "Unexpected or missing fields")
 
