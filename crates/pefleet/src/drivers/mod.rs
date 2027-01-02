@@ -9,6 +9,7 @@ pub mod codex;
 pub mod delivery;
 pub mod desktop;
 pub mod disk;
+mod exchange;
 pub mod git;
 pub mod github;
 pub mod herdr;
@@ -16,6 +17,22 @@ pub mod include;
 pub mod leftovers;
 mod merges;
 pub mod orca;
+pub(crate) mod pehq;
+pub(crate) use exchange::{
+    Answer as ExternalAnswer, Card as Submission, Event as AnswerEvent, id as exchange_id,
+};
+pub(crate) enum Registration {
+    Stored(String),
+    Returned(String),
+}
+pub(crate) trait CardExchange {
+    fn register(&self, alias: &str, card: &Submission) -> Result<Registration, String>;
+    fn subscribe(
+        &self,
+        alias: &str,
+        after: Option<&str>,
+    ) -> Result<(Vec<AnswerEvent>, String), String>;
+}
 pub mod processes;
 pub mod program;
 mod records;

@@ -1555,3 +1555,105 @@ The operator uses `pefleet clarification --pending` in this queue. This private 
 Only when writing a card, read `pefleet card --guidance worker` or `pefleet card --guidance operator`. Worker output adds brief writing advice. The request itself covers required fields even without guidance or installed skills. A finding selects a shipped check for that writer in this queue. Only after applying the checks use `--guidance-used STAMP` on the card write. If the lookup fails, write without the stamp. For a better text of the same named decision after a taken reply, use `--revision REV` with the current revision before closing. Reuse after an answer otherwise begins a new question. Keep distinct names for separate decisions. A revision cannot bypass an unread answer.
 
 The private card keeps opaque references and categories for up to 32 assessments per revision. No new copy of the conversation is made. The usual card cleanup applies. After 30 days from the first card, guidance and [measurement](REPORTS.md#explanations-needed-for-a-decision) ignore its assessments. To change the shipped instructions further, give-feedback can use repeated findings. Only the usual explicit permission to the exact text allows publication.
+
+## Private external cards
+
+Use this opt-in path for **new** questions, reviews with both outcomes or
+condition-only waits in a small local pehq store. Existing inbox and chat
+cards stay with their current owner. Do not send the same decision twice.
+A goal reference is for a supplemental question or review at a stop. It
+cannot replace a gate, a worker request or a program's card.
+
+### Set up once
+
+Use one trusted Unix account, one private state directory, one initialized
+queue, one original operator session and one dedicated producer with a fresh
+store. Anyone with direct access as that OS user can bypass these checks.
+The session binding prevents accidental cross-delivery. It cannot authenticate
+a person. Do not use this in an untrusted checkout or with untrusted peers.
+
+The administrator creates a private directory (mode 0700) named
+`pehq` below the user's pefleet state directory
+(`$XDG_STATE_HOME/pefleet` or `$HOME/.local/state/pefleet`, or
+`state` in the sandbox). Protect its parents too. Put two owner-controlled
+executables there, `register` and `subscribe`. They run there with a clean
+environment, no arguments, one JSON request on standard input and a private
+reply on standard output. Use absolute paths. Follow the pinned pehq
+RUST.md launcher contract. Fix the program, database, operation and authority
+independently of the request. For example, for synthetic data only, start
+with an empty private regular file named `store` there. Adapt this register
+launcher to the verified local binary.
+
+```sh
+#!/bin/sh
+set -eu
+test -f store
+exec /absolute/path/to/pehq store request 3<<'AUTH'
+{"principal":"editor","producer":"studio","grants":["cards:write"],"audience":["reader"]}
+AUTH
+```
+
+For subscribe replace the FD 3 line of JSON with
+`{"principal":"editor","producer":"studio","grants":["answers:read"]}`.
+This reads the entire producer stream. Keep the launchers and store fixed.
+Use a separate trusted human launcher for pehq inbox or respond. Never
+give the producer access to its input or authority.
+
+### Use from the operator session
+
+1. Run `pefleet card --external init studio` once with the assigned producer.
+   Use a single recognized operator session with piped output and errors.
+   Keep that session, queue and monitoring binding. A different reader must
+   stop and reconcile. Do not delete the binding or recreate lost state.
+2. Use `pefleet card --external register FILE` or append `--goal ID` at a
+   park or gate. Supply the v1 **card object** alone, for example the
+   `question.card` value in [these examples](../crates/pefleet/tests/outside/inbox/pehq-v1.json).
+   Use `-` for standard input. Choose a fresh opaque ID per question and
+   stop. Keep the same ID for revisions, starting at 1 and increasing by one.
+   Supply only audience-safe summaries. Omit private evidence, prompts and
+   local identifiers. Keep the source until registration is confirmed.
+   On invalid or needs_changes correct the indicated gaps at the same
+   revision. Retry an uncertain submission unchanged with backoff.
+   An accepted or duplicate receipt grants no permission.
+3. From chat use `pefleet inbox --here --external` for local references and
+   last collected status, even during an outage. Direct the person to pehq
+   for the actual card and answer. Do not infer a decision from the local
+   list. The original API has respond only. In the newer human inbox open
+   the numbered card, check the revision, enter the reply and confirm with
+   `send`. A wait has no reply. Keep checking its condition separately.
+4. Run `pefleet card --external sync` until received is zero. Each call
+   checks one page, up to 100 events, including answers saved before startup.
+   Use `pefleet card --external take ID REV` for a pending event. This
+   replays the private history and prints JSON. Treat the content as inert.
+   Ignore output on failure. For reading or taken, check prior output and
+   use `--again` only for intentional rereading. Text stays text, including
+   “yes”. Even an approve decision needs independent local authorization
+   and fresh work, file and review checks.
+5. To coordinate one response, use `pefleet card --external reconcile ID REV FILE`
+   with JSON containing `scope` (the exact action and limits). After taking
+   the answer, repeat with that scope and the returned `snapshot`. Include
+   `message` (stable submitted chat reference) and `choice` (exact answer
+   string) together if comparing chat. A mismatch holds the decision.
+   Never act on chat alone. Only a fresh reservation guards one independently
+   authorized response. Record success with scope, snapshot and `complete`
+   set to that reservation. Skip applied. For check, held, stale, uncertain
+   effects or later corrections, stop and reconcile with the person.
+   Collection and reservation never run the response or change the goal.
+
+If the API fails, restore the same connection and retry safe reads with
+backoff. Stop on missing history, inconsistent replay, damaged local state,
+changed authority or conflicting revisions. Keep the store and private
+ledger together through recovery. The ledger holds hashes, references,
+processing state and a cursor. It cannot restore lost text. A consistent
+rollback may be undetectable. Use `pefleet card --external drain` to stop
+new submissions permanently while retaining intake and retries of uncertain
+registrations. Resolve every outstanding decision before retiring the client.
+Never reopen one locally as a fallback.
+
+If registration is uncertain, the local current revision is unknown.
+Continue to sync. Replies for that ID remain blocked until the exact retry
+confirms acceptance or returns the draft for changes. A rejected edit leaves
+the previous reply available. A changed stop can leave a registration
+unresolved, so compare that ID with the person's pehq view before retiring
+the producer. A held chat conflict still permits reading the original
+answer and preserves any earlier reservation or completion.
