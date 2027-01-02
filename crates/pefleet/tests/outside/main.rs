@@ -25,6 +25,7 @@ mod guide;
 mod inbox;
 mod insights;
 mod issues;
+mod judge;
 mod landing;
 mod limits;
 mod mentions;

@@ -1,0 +1,107 @@
+"""A supervised local child generates JSON. Promptfoo checks a saved response."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from scoring import GRADES, RULES, SIDES, blank, require, validate
+from workflows import HERE, ROOT, digest
+
+SCRATCH = ROOT / "target/scratch"
+
+
+def checked(output, shape, work, env):
+    (work / "response.json").write_text(output, encoding="utf-8")
+    schema = dict(type="object", required=list(shape))
+    suite = dict(prompts=["trial"], providers=["file://provider.py"],
+                 tests=[{"assert": [{"type": "is-json", "value": schema}]}])
+    (work / "suite.json").write_text(json.dumps(suite))
+    subprocess.run(["promptfoo", "eval", "-c", "suite.json", "-o", "result.json",
+                    "--no-share", "--no-write", "--no-cache", "-j", "1"],
+                   cwd=work, env=env, capture_output=True, check=True, timeout=30)
+    row, = json.loads((work / "result.json").read_text())["results"]["results"]
+    require(not row.get("error") and row["success"] is True and (work / "called").is_file()
+            and row["response"]["output"] == output, "Promptfoo replay mismatch")
+
+
+def ask(prompt, shape, model, settings, env, trace):
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+        work = Path(tmp)
+        shutil.copyfile(HERE / "provider.py", work / "provider.py")
+        local = dict(env, HOME=tmp)
+        run = subprocess.run([sys.executable, "-IB", "provider.py"], cwd=work, env=local,
+            input=json.dumps(dict(prompt=prompt, provider="llama-cpp", model=str(model))),
+            capture_output=True, text=True, timeout=60, check=True)
+        result = json.loads(run.stdout)
+        require(result["finish"] == "stop", "Truncated response")
+        require(settings.setdefault("llama_cpp", result["version"]) == result["version"],
+                "Provider changed")
+        output = result["output"]
+        checked(output, shape, work, local)
+        trace.append(dict(prompt=digest(prompt), output=digest(output), finish=result["finish"],
+                          tokens=result["tokens"]))
+        from run import unique
+        return json.loads(output, object_pairs_hook=unique)
+
+
+def prompts(stage, case, language):
+    base = dict(language=language, axes=RULES["axes"], instructions=RULES[stage],
+                pair=case, response="Fill only the requested JSON object. Keep reasons brief. "
+                "Use the requested language for reasons. Copy quotes exactly.")
+    for side in SIDES:
+        yield side, dict(base, task="Grade only side " + side, shape=blank(stage))
+    if stage == "blind":
+        yield None, dict(base, task="Give only the vote and reason.", shape=dict(vote=None, reason=None))
+
+
+def infer(args, manifest, cases, display, save, seal):
+    require("CI" not in os.environ and args.provider == "llama-cpp" and args.isolated
+            and args.model.is_file(), "Select local GGUF outside CI in an isolated environment")
+    model = args.model.resolve()
+    with model.open("rb") as f:
+        require(f.read(4) == b"GGUF", "Expected GGUF")
+        f.seek(0)
+        require(hashlib.file_digest(f, "sha256").hexdigest() == args.sha256, "Wrong model")
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    env = dict(PATH=os.environ["PATH"], PROMPTFOO_DISABLE_TELEMETRY="1",
+               PROMPTFOO_DISABLE_UPDATE="1", PYTHONNOUSERSITE="1")
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+        clean = dict(env, HOME=tmp)
+        version = subprocess.check_output(["promptfoo", "--version"], cwd=tmp, env=clean,
+                                           text=True, timeout=10).strip()
+        subprocess.run([sys.executable, "-IB", "-c", "import llama_cpp"], cwd=tmp, env=clean,
+                       timeout=10, capture_output=True, check=True)
+    settings = dict(model=args.sha256, python=sys.version.split()[0], promptfoo=version,
+                    seed=17, temperature=0, context=32768, limit=512, timeout=60, template="chatml")
+    record = dict(manifest=args.manifest, settings=settings, provider=args.provider, trace={})
+    # Exclusive creation leaves a visible incomplete attempt on interruption.
+    save(args.out / "started.json", dict(settings=settings, manifest=args.manifest))
+    for stage in GRADES:
+        packets = record[stage] = []
+        for mapping in manifest["mapping"]:
+            questions = {}
+            packets.append(dict(language=args.language, axes=RULES["axes"],
+                                instructions=RULES[stage], independent=False, questions=questions))
+            for token, (name, swap) in sorted(mapping.items()):
+                case = display(cases[name], swap, stage)
+                trace = record["trace"][stage + "/" + token] = []
+                answer = {}
+                for side, request in prompts(stage, case, args.language):
+                    result = ask(json.dumps(request, ensure_ascii=False), request["shape"],
+                                 model, settings, env, trace)
+                    if side:
+                        answer[side] = result
+                    else:
+                        require(type(result) is dict and set(result) == {"vote", "reason"},
+                                "Invalid vote")
+                        answer.update(result)
+                validate(stage, case, answer)
+                questions[token] = dict(case, answer=answer)
+        if stage == "blind":
+            record["freeze"] = save(args.out / "model-blind.json", packets)
+    require(record["freeze"] == seal(record["blind"]), "Model reading changed")
+    return dict(model_receipt=save(args.out / "model.json", record), rank=None)
