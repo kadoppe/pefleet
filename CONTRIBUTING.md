@@ -179,6 +179,21 @@ In a trusted clone with mise, run `mise exec --locked hk github:agent-sh/agnix -
 
 To upgrade a tool, edit its exact version in `mise.toml` and run `mise lock --platform linux-x64,macos-arm64` with the mise version in [the shared setup](.github/actions/mise-tool/action.yml). Review the release URLs and SHA-256 checksums against the published archives, especially the Linux x64 GNU archive for agnix. Stage both files and rerun the affected check. CI and Dependencies each install only the tool they use with `--locked`.
 
+To compare linters, give `tests/lint-agent-instructions.sh` one name, several names separated by spaces (such as `agnix skill-validator`), or `all`. With no arguments it runs only required checks. Each selected tool reads its inputs from the same copy of the index, even after another fails. Exit 1 means required findings. Unknown names and incomplete checks return 2. Advisory findings alone return 0.
+
+For [Skill Validator](https://github.com/skillland-io/skill-validator), install the optional [skills profile](mise.skills.toml) once in a trusted clone with the shared mise release. Installation needs network access. The runner works offline and never installs tools.
+
+```bash
+mise -E skills install --locked node npm:@skillland/validator
+tests/lint-agent-instructions.sh skill-validator
+```
+
+The runner checks the installed Node, validator and YAML versions against the staged pins. It expects mise's Aube layout and trusts the installed files between runs. To upgrade, edit `mise.skills.toml`, run `mise -E skills lock --platform linux-x64,macos-arm64 node npm:@skillland/validator` and review and stage the profile, `mise.skills.lock` and generated files under `.mise/locks/mise.skills/` together. Check the Node archive checksums and both npm integrity hashes before installing.
+
+Skill Validator checks the six bundled folders locally and links to its rules. It cannot check CLAUDE.md or AGENTS.md. It counts .jq files without reading them and skips supporting content over 200,000 bytes. Check sibling links with agnix before acting on `broken-links`.
+
+To try another tool, add `name:advisory` to `linters` and a case in `run_linter` calling its function. Pin the tool, state its coverage, use `materialize` for staged inputs in `$tree` and `bounded` for the CLI. Verify completeness before reporting. In the adapter exit 10 for findings, 2 for incomplete checks and 0 for success. Remove the entry, case, function and unused pins to drop it. See the [stand-in test](crates/pefleet/tests/outside/guide.rs).
+
 For optional local [hk](https://hk.jdx.dev/cli/install.html) hooks, check existing hooks and `core.hooksPath` first. Global hk may already run this configuration. Git 2.54+ supports local hk alongside existing hooks. If hook paths conflict on older Git, leave them intact and check manually. Never force replacement.
 
 Run `mise install --locked hk github:agent-sh/agnix` once and put mise shims on PATH in every environment that starts Git, including editors. From the repository root, check `hk --version` and `agnix --version`. The project selects both without global versions. Only if you want local hooks, run:
