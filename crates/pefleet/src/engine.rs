@@ -133,6 +133,12 @@ pub struct Settled {
 /// Evidence for one settlement only. Never inherited by follow-up events.
 #[derive(Clone, Copy)]
 pub(crate) enum AnswerSource<'a> {
+    Migrated {
+        verify: &'a dyn Fn(&Queue) -> Result<(), String>,
+        snapshot: &'a str,
+        reference: &'a str,
+        revision: &'a str,
+    },
     Operator(&'a str),
     PrepareLogin(&'a pefleet_kernel::Goal, &'a str),
     Inbox(Option<Time>, AnswerRoute),
@@ -553,6 +559,10 @@ impl Engine {
             .filter(|t| !t.preparing)
             .and_then(|t| t.card.answers.last());
         let (route, saved) = match source {
+            Some(AnswerSource::Migrated { verify, .. }) => {
+                verify(&before)?;
+                (Some(AnswerRoute::Operator), None)
+            }
             Some(AnswerSource::Inbox(at, route)) => (Some(route), Some(at)),
             Some(AnswerSource::Park) => (Some(AnswerRoute::Inbox), None),
             Some(AnswerSource::Operator(_)) => {
@@ -570,6 +580,28 @@ impl Engine {
         before_write(&before, &queue)?;
         let mut queue = queue;
         if queue != before {
+            if let Some(AnswerSource::Migrated {
+                snapshot,
+                reference,
+                revision,
+                ..
+            }) = source
+            {
+                queue.record_application(
+                    event,
+                    snapshot.into(),
+                    reference.into(),
+                    revision.into(),
+                    None,
+                    now,
+                );
+                if queue
+                    .application(snapshot)
+                    .is_none_or(|v| v["reference"] != reference)
+                {
+                    return Err("Cannot record the external decision".to_string().into());
+                }
+            }
             // Preserve the exact source before replacing the queue. A later
             // notification may repeat, or outlive both the card and the goal.
             if (taken.is_some() || saved.is_some())

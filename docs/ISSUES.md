@@ -353,8 +353,26 @@ issue still works unless your instructions require a grant or exact review.
 ### Grant and revoke
 
 Use the installed personal skill with Python 3.9 or later and an existing gh login on github.com.
-Keep your home, the skill, gh and the directories on PATH outside worker control.
-Use an installation outside a checkout. The helper uses the normal personal gh configuration,
+Keep your home and skill outside worker control. Keep the helper and its private history
+outside Git checkouts. A checkout in either location stops the helper with `Stopped: checkout`.
+
+**You choose and must trust gh.** Keep every directory on PATH and the executable it
+selects, including link targets, outside project and worker control. An empty or relative
+entry stops the helper with `Stopped: unsafe PATH`. The helper resolves the first gh on
+PATH to its absolute path. It does not verify who installed it. Git metadata above gh is
+allowed, including in a Homebrew prefix.
+
+To check the selection locally without running gh or posting anything, use the same
+environment as the skill. Inspect the printed path privately. Stop if you do not trust it.
+
+```sh
+python3 -I -B -c 'import os, pathlib, shutil, sys
+if not all(pathlib.Path(p).is_absolute() for p in os.environ["PATH"].split(os.pathsep)):
+    sys.exit("unsafe PATH")
+print(pathlib.Path(shutil.which("gh") or sys.exit("missing gh")).resolve(strict=True))'
+```
+
+The helper uses the normal personal gh configuration,
 ignoring token, host and config overrides. Do not switch accounts during filing.
 Files private to your OS user cannot stop another process running as you.
 If workers can change the files or run the same tools without restriction, keep exact review.

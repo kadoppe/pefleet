@@ -6,7 +6,7 @@ const INIT: &str = "card --external init studio --timeline reader editors";
 const SEND: &str = "card --external timeline sync";
 const REGISTER_GOAL: &str = "card --external register review --goal a";
 
-fn source(dir: &Path, facts: &Value) {
+pub(super) fn source(dir: &Path, facts: &Value) {
     let bytes = facts.to_string();
     write(&dir.join("facts.out"), &bytes);
     write(
@@ -14,7 +14,7 @@ fn source(dir: &Path, facts: &Value) {
         &format!("{:x}", Sha256::digest(bytes)),
     );
 }
-fn install(dir: &Path) {
+pub(super) fn install(dir: &Path) {
     for op in ["facts", "seal", "append", "subscribe", "register"] {
         script(
             &dir.join(op),
@@ -31,7 +31,7 @@ fn install(dir: &Path) {
         r#"{"v":1,"type":"batch","producer":"studio","events":[],"next":"page"}"#,
     );
 }
-fn proposal(goal: Value) -> Value {
+pub(super) fn proposal(goal: Value) -> Value {
     json!({"generation":"trial","producer":"studio","recipient":"reader","audience":"editors","goal":goal,
       "rows":[{"id":"draft","seq":1,"at":1700000000,"revision":1,
       "fact":{"kind":"proposal","card":examples()["review"]["card"],"scope":"cover","validity":"One proof","purpose":"Print the sample"}}]})

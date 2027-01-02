@@ -1,5 +1,7 @@
 //! One private subscriber per producer. The lease never blocks the queue.
-//! Only bindings, fingerprints and collection receipts survive a command.
+//! The sandbox migration also preserves pre-existing delivery evidence.
+mod migration;
+pub(crate) use migration::Proof;
 mod timeline;
 use crate::{
     drivers::{
@@ -28,6 +30,8 @@ const FILE: &str = "ledger.json";
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Ledger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    migration: Option<migration::Trial>,
     producer: String,
     owner: String,
     launchers: String,
@@ -212,7 +216,7 @@ impl<'a> Exchange<'a> {
             }
             ledger
         };
-        let this = Self {
+        let mut this = Self {
             e,
             dir,
             lease,
@@ -221,6 +225,25 @@ impl<'a> Exchange<'a> {
         };
         if init.is_some() {
             this.save()?
+        }
+        this.verify_fence()?;
+        if this.migration_complete() {
+            let queue = e.store.read()?;
+            for r in &mut this.data.events {
+                if r.state == State::Reserved
+                    && let Some(binding) = this
+                        .data
+                        .cards
+                        .get(&r.card)
+                        .and_then(|v| v.first())
+                        .and_then(|b| b.target.as_ref())
+                    && queue
+                        .application(&binding.snapshot)
+                        .is_some_and(|a| a["reference"] == r.hash)
+                {
+                    r.state = State::Applied;
+                }
+            }
         }
         Ok(this)
     }
@@ -265,6 +288,9 @@ impl<'a> Exchange<'a> {
         Ok(())
     }
     pub fn drain(&mut self) -> Result<(), String> {
+        if self.data.migration.is_some() && !self.migration_complete() {
+            return Err("Finish the migration before draining".into());
+        }
         self.data.drain = true;
         self.save()
     }
@@ -297,6 +323,12 @@ impl<'a> Exchange<'a> {
         goal: Option<&str>,
         local: bool,
     ) -> Result<Value, String> {
+        if self.data.migration.is_some() && !self.migration_complete() {
+            return Err("Finish the migration first".into());
+        }
+        self.submit(input, goal, local)
+    }
+    fn submit(&mut self, input: &str, goal: Option<&str>, local: bool) -> Result<Value, String> {
         let c = Card::parse(input)?;
         let existing = self.data.cards.get(&c.id);
         let retry = existing
@@ -317,6 +349,15 @@ impl<'a> Exchange<'a> {
             let _lock = self.e.lock()?;
             target(self.e, goal)?
         };
+        if self.migration_complete()
+            && self
+                .data
+                .migration
+                .as_ref()
+                .is_some_and(|m| m.protects(&c.id, bound.as_ref()))
+        {
+            return Err("A migration already owns this ID or stop".into());
+        }
         let hash = digest(json!(c).to_string());
         let proposal = self.prepare(&c, bound.as_ref(), local)?;
         let versions = self.data.cards.entry(c.id.clone()).or_default();
@@ -549,6 +590,9 @@ impl<'a> Exchange<'a> {
         found.ok_or(HISTORY.into())
     }
     fn locate(&mut self, id: &str, rev: u64) -> Result<usize, String> {
+        if self.data.migration.is_some() && !self.migration_complete() {
+            return Err("Confirm the migration before delivery".into());
+        }
         let index = self
             .data
             .events
@@ -661,6 +705,14 @@ impl<'a> Exchange<'a> {
             result["prior"] = json!(receipt.state);
             result["state"] = json!("held");
         } else if let Some(token) = req.complete {
+            if self
+                .data
+                .migration
+                .as_ref()
+                .is_some_and(|m| m.transferred_review(id))
+            {
+                return Err("Only a queue result can complete a migrated review".into());
+            }
             if req.snapshot.is_none()
                 || receipt.state != State::Reserved
                 || receipt.reservation.as_deref()

@@ -11,7 +11,7 @@ const WRONG: &str = "Timeline authority or recipient changed. Stop and reconcile
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Journal {
-    recipient: String,
+    pub(super) recipient: String,
     audience: String,
     rows: Vec<Stamp>,
     acknowledged: usize,
@@ -328,7 +328,7 @@ impl Exchange<'_> {
             let _lock = self.e.lock()?;
             let queue = self.e.store.read()?;
             let applied = target
-                .filter(|_| local.is_some())
+                .filter(|_| local.is_some() || self.migration_complete())
                 .and_then(|t| queue.application(&t.snapshot));
             let current = if applied.is_none() {
                 self.current(id, versions.len() as u64)?;
@@ -499,7 +499,18 @@ impl Exchange<'_> {
                         .find(|r| r.id == *key)
                         .and_then(|r| r.at)
                         .ok_or(GAP)?;
-                    let matches = if !receipt["saved"].is_null() {
+                    let matches = if p.local.is_none() && self.migration_complete() {
+                        self.data.events.iter().any(|r| {
+                            r.id == reference
+                                && r.card == id
+                                && r.revision == revision
+                                && r.state == State::Applied
+                                && receipt["reference"] == r.hash
+                        }) && matches!(
+                            (receipt["action"].as_str(), choice.as_str()),
+                            (Some("approved"), "approve") | (Some("rejected"), "decline")
+                        )
+                    } else if !receipt["saved"].is_null() {
                         receipt["reference"] == reference
                             && p.displayed.is_some()
                             && receipt["card"] == json!(p.displayed)

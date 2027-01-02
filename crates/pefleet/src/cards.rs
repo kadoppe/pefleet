@@ -69,6 +69,7 @@ const OPEN: &str = ".open";
 
 pub struct Cards {
     dir: PathBuf,
+    sandbox: bool,
 }
 
 /// What tells this text from any other one, also from an earlier one of the same name. An answer is for one of them.
@@ -167,10 +168,25 @@ fn key_in(place: &str, kind: &str, name: &str) -> String {
 }
 
 impl Cards {
+    pub(crate) fn external_only(&self) -> bool {
+        if !self.sandbox {
+            return false;
+        }
+        let present = |path: PathBuf| !matches!(path.symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound);
+        present(self.dir.join(".pehq"))
+            || self
+                .dir
+                .parent()
+                .is_some_and(|state| present(state.join(".pehq-frozen")))
+    }
     pub fn of(given: Option<&Given>) -> Result<Cards, String> {
         let dir = given.and_then(queues::dir_of_user).ok_or(queues::NO_DIR)?;
         Ok(Cards {
             dir: dir.join("cards"),
+            sandbox: given.is_some_and(|g| {
+                g.environment
+                    .contains_key(std::ffi::OsStr::new(crate::sandbox::NAME))
+            }),
         })
     }
 
@@ -180,6 +196,9 @@ impl Cards {
     }
 
     pub(crate) fn open_in(&self, home: Option<&str>) -> Vec<Card> {
+        if self.external_only() {
+            return Vec::new();
+        }
         let prefix = home.map(|h| format!("{}-", fingerprint(h.as_bytes())));
         let files = fs::read_dir(&self.dir).into_iter().flatten().flatten();
         let cards = files.filter_map(|file| {
@@ -200,16 +219,25 @@ impl Cards {
 
     /// The open card with the same name and place as this one
     pub fn same(&self, card: &Card) -> Option<Card> {
+        if self.external_only() {
+            return None;
+        }
         read(&self.path(&key(card)))
     }
 
     /// The same for a program, which would ask once more if there were no card. So a file that cannot be read is an error.
     pub fn look(&self, card: &Card) -> Result<Option<Card>, String> {
+        if self.external_only() {
+            return Err("Use pehq".into());
+        }
         try_read(&self.path(&key(card)))
     }
 
     /// Whatever is in the place of this card, for the kernel to say what it means. Null if nothing can be read
     pub fn kept(&self, card: &Card) -> Value {
+        if self.external_only() {
+            return Value::Null;
+        }
         let text = fs::read(self.path(&key(card))).unwrap_or_default();
         serde_json::from_slice(&text).unwrap_or_default()
     }
@@ -428,6 +456,9 @@ impl Cards {
                 return Err(failed(error));
             }
             thread::sleep(Duration::from_millis(20));
+        }
+        if self.external_only() {
+            return Err("Use pehq".into());
         }
         Ok(Locked {
             cards: self,

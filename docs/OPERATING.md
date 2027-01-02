@@ -1739,3 +1739,88 @@ Free text outside the two choices, an isolated question without a proposal,
 withdrawal without replacement and unverifiable history need reconciliation.
 Do not fabricate choices, reasons, checks or dates. Keep private launcher
 output below 2 MiB and operations within ten seconds each.
+
+### Rehearse inbox migration
+
+Only use disposable synthetic fixtures in a fresh `PEFLEET_SANDBOX`. This
+changes the **whole sandbox card directory**. Use one queue, one original
+operator, a dedicated empty v1 producer and the private launchers above.
+Stop all writers and viewers first. Keep the same launcher authority, store,
+queue and operator throughout. Never reuse an existing ledger.
+The Rust peer tested here is 8fc109626272c2aa254c0684df505ddcf5c67aed.
+
+Run these operations after `pefleet card --external`. Keep the output private.
+
+1. Run `init studio` then `migrate setup reader` **before** creating the
+   sample cards. For one review you can instead initialize with
+   `init studio --timeline reader editors` and the independent launchers
+   in [Private decision timeline](#private-decision-timeline). Supply the
+   attested proposal with the original occurrence time before registration.
+   Setup pins the empty card directory. Use the actual synthetic
+   recipient alias instead of reader throughout. Create the cards using
+   ordinary pefleet commands. No old binaries or concurrent writers.
+2. `migrate dry-run` lists source digests, routes and reply counts.
+   Match name_hash against the SHA-256 of the filename including .json.
+   Inspect the original cards, effects and pending verdicts privately.
+   Stop for unknown formats, missing facts, uncertain effects or conflicting
+   authorization. Use a fresh trial for archives or multiple queues.
+3. Prepare a private JSON file called plan. Give it an audience string
+   and a rows array with one object per source. Each object has source
+   (the digest) and card (a complete v1 card, revision 1, fresh ID).
+   Copy the [example card shapes](../crates/pefleet/tests/outside/inbox/pehq-v1.json).
+   For question, review and wait, title, context, first evidence and risk
+   must match the original title, purpose, about and unsure. Check every slot,
+   outcome, recipient and reply mode independently. Only use single-intent
+   fixtures. For replacement, write a fresh question explaining the remaining
+   choice. Never interpret its text as program input or a verdict.
+   For answered use null and verify no new decision is needed. A held
+   conflict requires a replacement. Resolve pending reservations first. Original
+   replies stay in private delivery records. Never resubmit them as answers.
+4. `migrate preflight plan` returns a digest D. Verify the counts and
+   mappings. `migrate freeze plan D` disables local card management.
+   Before dispatch only, `migrate rollback D` abandons the plan without
+   changing any card. Use this if freeze stopped before writing both markers.
+   After dispatch **there is no rollback**, even if a receipt is lost.
+5. `migrate resume plan D` registers the summaries. On interruption or
+   outage restore the same installation and rerun unchanged. Never change
+   the plan, advance a revision or create a local fallback. In a timeline
+   trial sync replies and publish the sealed proposal via `timeline sync`
+   before removal. Check the
+   original peer after a refusal. A permanently rejected draft can leave
+   this trial fenced. Do not remove the fence.
+6. Verify each current revision, content and audience in pehq with the
+   trusted launcher administrator. Check old replies and their effects
+   independently. `migrate confirm D reader` records your witness and
+   **deletes the original synthetic cards**, including incompatible ones.
+   Repeat confirm after interruption. `migrate prepare-removal D reader`
+   optionally stops after recording deletion intent. `migrate check D`
+   requires all sources accounted for. Transferred plus deleted must equal
+   total. Replacements are included in deleted. Check is local and cannot
+   detect rollback of the peer.
+7. In the original operator session use `pefleet inbox --here` or
+   `pefleet inbox` with piped output for external references. In a terminal
+   these commands show the queue and direct the person to the human launcher.
+   Answer in pehq. Use sync, take and reconcile as above. For a migrated
+   review reserve with scope approve or reject and independently check the
+   work. Only with separate permission, run the normal command, for example
+   `pefleet approve --from-answer pehq-TOKEN ID` with that reservation.
+   Check decision_applied in wait. Do not manually complete the reservation
+   for this action. Lost output requires checking the queue result first.
+   For an old untaken single operator reply, `migrate take SOURCE` records
+   consumption before output. `migrate inspect SOURCE` shows preserved
+   operator evidence after interruption, including corrections. Reading
+   grants no authority. Reconcile taken or uncertain actions before proceeding.
+   A single taken goal reply without a conflict can retain its original
+   operator and answer_ref. Use the ordinary --from-answer checks. For
+   a transferred wait inspect SOURCE again to evaluate the condition.
+   In a timeline trial supply attested human and execution rows and run
+   `timeline sync` again. Independently check the peer history.
+
+**Limits.** This trial cannot restore a legacy inbox. The peer has no
+authenticated machine readback of frozen recipients, historical answer
+import, withdrawal, resolved-wait operation or typed option/correction API.
+A duplicate receipt cannot prove visibility. v1 cannot attest the original
+channel or time. Automatic program delivery, worker and mixed reply modes,
+redemption of corrections, additional revisions of migrated IDs, automatic
+wait notifications and multi-card timeline publication remain outside the
+trial. Do not use it for a live queue.

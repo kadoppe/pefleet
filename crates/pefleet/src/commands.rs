@@ -344,6 +344,20 @@ fn missing_inbox_queue(settings: &Settings) -> String {
 
 /// Everything that needs the person, from all queues or just this one. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
+    if engine.settings.sandbox().is_some()
+        && cards::Cards::of(engine.settings.given.as_ref())?.external_only()
+    {
+        if !matches!(rest, [] | ["--here"] | ["--here", "--external"]) {
+            return told("Use pehq");
+        }
+        if screen::has_terminal() && rest != ["--here", "--external"] {
+            say(
+                "Cards are frozen here. Open pehq inbox through the trusted human launcher. Queue status follows.",
+            );
+            return show_list(&engine);
+        }
+        return card::external(&engine, &["status"]);
+    }
     if rest == ["--here", "--external"] {
         return card::external(&engine, &["status"]);
     }
@@ -1253,6 +1267,35 @@ fn from_answer<'a>(
     }
 }
 
+fn settle_from(
+    engine: &Engine,
+    event: &Event,
+    source: Option<crate::engine::AnswerSource<'_>>,
+) -> Result<crate::engine::Settled, crate::engine::Refused> {
+    use crate::engine::AnswerSource;
+    if let Some(AnswerSource::Operator(reference)) = source
+        && engine.settings.sandbox().is_some()
+        && cards::Cards::of(engine.settings.given.as_ref())?.external_only()
+    {
+        if card::worker(engine).is_some() {
+            return Err("Only the operator can redeem a reservation"
+                .to_string()
+                .into());
+        }
+        let proof = crate::external::Proof::prepare(engine, reference, event)?;
+        return engine.settle_answer(
+            event,
+            Some(AnswerSource::Migrated {
+                verify: &|queue| proof.verify(queue),
+                snapshot: &proof.snapshot,
+                reference: &proof.reference,
+                revision: &proof.revision,
+            }),
+        );
+    }
+    engine.settle_answer(event, source)
+}
+
 fn approve(engine: &Engine, words: &[&str]) -> Done {
     let (source, words) = from_answer(words);
     need_queue(engine)?;
@@ -1281,35 +1324,35 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     }
     let reviews = goal.and_then(|goal| reviews::needed(&engine.settings, goal));
     let left = comments_left(engine, &id);
-    let settled = engine
-        .settle_answer(
-            &Event::Approve {
-                seen: queue.stamp(&id),
-                goal: id.clone(),
-                by: by_cli(),
-                text,
-                stop: None,
-                commit,
-                reviews,
-                whole_issue: if told.whole {
-                    if card::worker(engine).is_some() {
-                        return Err(Failure::Told(
-                            "only the owner can confirm the whole issue".into(),
-                        ));
-                    }
-                    Some(
-                        queue
-                            .issue_group(&id)
-                            .ok_or_else(|| String::from("--whole-issue needs --from"))?,
-                    )
-                } else {
-                    None
-                },
-                without_review: told.without_review,
+    let settled = settle_from(
+        engine,
+        &Event::Approve {
+            seen: queue.stamp(&id),
+            goal: id.clone(),
+            by: by_cli(),
+            text,
+            stop: None,
+            commit,
+            reviews,
+            whole_issue: if told.whole {
+                if card::worker(engine).is_some() {
+                    return Err(Failure::Told(
+                        "only the owner can confirm the whole issue".into(),
+                    ));
+                }
+                Some(
+                    queue
+                        .issue_group(&id)
+                        .ok_or_else(|| String::from("--whole-issue needs --from"))?,
+                )
+            } else {
+                None
             },
-            source,
-        )
-        .map_err(failure)?;
+            without_review: told.without_review,
+        },
+        source,
+    )
+    .map_err(failure)?;
     finish(engine, engine.follow(settled))?;
     say_left(left);
     Ok(())
@@ -1532,7 +1575,7 @@ fn change_and_warn_from(
     source: Option<crate::engine::AnswerSource<'_>>,
     event: &Event,
 ) -> Done {
-    let settled = engine.settle_answer(event, source).map_err(failure)?;
+    let settled = settle_from(engine, event, source).map_err(failure)?;
     let park_holds = engine.settings.kernel.park_holds;
     // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
     // looking for its last work step could take for ever.
