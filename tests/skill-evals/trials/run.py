@@ -75,13 +75,14 @@ def controls():
             if read_cell(directory, manifest, "control", 0)[1]["status"] != "not_run":
                 raise RuntimeError("not_run")
             claim(directory, manifest, "control", 0)
-            for index in (1, 0):
-                try:
-                    claim(directory, manifest, "control", index)
-                except (ValueError, FileExistsError):
-                    pass
-                else:
-                    raise RuntimeError("out of order or duplicate")
+            for check in (eligible, claim):
+                for index in (1, 0):
+                    try:
+                        check(directory, manifest, "control", index)
+                    except ValueError:
+                        pass
+                    else:
+                        raise RuntimeError("out of order or duplicate")
             row["missing"] = read_cell(directory, manifest, "control", 0)[1]["status"]
             checksum = write(directory / "0.json", first)
             write(directory / "0.digest", checksum)
@@ -129,6 +130,25 @@ def controls():
     with patch("collect.supervise", return_value="timeout"):
         if trial("claude", "question", files, "real") is not None:
             raise RuntimeError("failed probe claimed cell")
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        manifest = dict(directory=binding(directory), harness=harness(),
+                        cells=[dict(cli="codex", case="question", rev="a")],
+                        inputs={"a": hashes(files)})
+        plan_id = write(directory / "plan.json", manifest)
+        for probe_only in (True, False):
+            with (patch("collect.supervise", isolated),
+                  patch(__name__ + ".skills", return_value=files),
+                  patch(__name__ + ".controls"),
+                  patch(__name__ + ".blocker", return_value=None),
+                  patch(__name__ + ".profile", side_effect=[dict(model="test"), None])):
+                try:
+                    collect(directory, manifest, plan_id, 0, probe_only)
+                except ValueError as error:
+                    if str(error) != "changed during probe" or (directory / "0.started").exists():
+                        raise
+                else:
+                    raise RuntimeError("revoked profile accepted")
     report["preflight"] = "checked"
     return report
 
@@ -140,12 +160,17 @@ def inspect(record):
 
 
 def sources():
-    return [*sorted(HERE.glob("*.py")), *(SUITE / n for n in
-            ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet"))]
+    modules = ("client", "collect", "fake", "fixture", "isolation", "probe", "run", "trace")
+    paths = [HERE / (name + ".py") for name in modules]
+    if set(HERE.glob("*.py")) != set(paths):
+        raise ValueError("review modules")
+    return paths + [SUITE / n for n in ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet")]
 
 
-def harness():
-    return digest(wire({p.name: digest(p.read_bytes()) for p in sources()}).encode())
+def harness(captured=None):
+    if captured is None:
+        captured = {p: p.read_bytes() for p in sources()}
+    return digest(wire({p.name: digest(body) for p, body in captured.items()}).encode())
 
 
 def skills(commit):
@@ -190,18 +215,18 @@ def snapshot(root, expected, rev):
 
 def prepare(directory, args):
     # Explicit list: never copy Git metadata, extra modules or user configuration.
-    modules = {"client", "collect", "fake", "fixture", "isolation", "probe", "run", "trace"}
-    if {p.stem for p in HERE.glob("*.py")} != modules:
-        raise ValueError("review modules")
+    paths = sources()
     arms = {rev: skills(rev) for rev in (args.base, args.candidate)}
     if hashes(arms[args.base]) == hashes(arms[args.candidate]):
         raise ValueError("identical instructions")
     data = {rev: {k: v.decode() for k, v in files.items()} for rev, files in arms.items()}
     payload = {"skills.json": wire(data).encode()}
-    for path in sources() + [ROOT / "claude-plugin/skills" / name for name in SKILLS]:
+    captured = {}
+    for path in paths + [ROOT / "claude-plugin/skills" / name for name in SKILLS]:
         if path.resolve() != path or not path.is_file():
             raise ValueError("nonregular source")
-        payload[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+            payload[path.relative_to(ROOT).as_posix()] = captured[path] = src.read()
     directory.mkdir(parents=True)
     archive = directory / "inputs.tar"
     with tarfile.open(archive, "x") as out:
@@ -210,7 +235,7 @@ def prepare(directory, args):
             info.size = len(body)
             out.addfile(info, io.BytesIO(body))
     return dict(archive=digest(archive.read_bytes()), snapshot=digest(payload["skills.json"]),
-                harness=harness())
+                harness=harness({p: captured[p] for p in paths}))
 
 
 def plan(args):
@@ -262,11 +287,20 @@ def profile(cli, plan_id):
     return dict(data, seconds=LIMIT, calls=64, bytes=4194304)
 
 
-def claim(directory, manifest, plan_id, index):
-    # Keep the lock through publication. Never resume a partial run or skip a cell.
+def eligible(directory, manifest, plan_id, index):
+    if any(os.path.lexists(directory / f"{index}.{suffix}")
+           for suffix in ("started", "unsupported", "json", "digest")):
+        raise ValueError("cell already used")
     for prior in range(index):
         if read_cell(directory, manifest, plan_id, prior)[0] is None:
             raise ValueError("prior cell missing")
+
+
+def claim(directory, manifest, plan_id, index, validate=None):
+    # Keep the lock through publication. Never resume a partial run or skip a cell.
+    eligible(directory, manifest, plan_id, index)
+    if validate:
+        validate()
     write(directory / f"{index}.started", dict(plan=plan_id, order=index))
 
 
@@ -279,17 +313,28 @@ def collect(directory, manifest, plan_id, index, probe_only):
     settings = None if reason else profile(cli, plan_id)
     if settings is None:
         return dict(status="unsupported", reason=reason or "invalid_profile", execution="not_run")
+    eligible(directory, manifest, plan_id, index)
     files = (snapshot(ROOT, manifest["snapshot"], cell["rev"])
              if manifest.get("snapshot") is not None else skills(cell["rev"]))
     if hashes(files) != manifest["inputs"][cell["rev"]]:
         raise ValueError("source drift")
     controls()
     path = directory / f"{index}.json"
+
+    def recheck():
+        if (manifest["directory"] != binding(directory)
+                or digest((directory / "plan.json").read_bytes()) != plan_id
+                or manifest["harness"] != harness()
+                or blocker(cli) or profile(cli, plan_id) != settings):
+            raise ValueError("changed during probe")
+
     record = trial(cli, case, files, "probe" if probe_only else "real", settings["model"],
-                   lambda: claim(directory, manifest, plan_id, index))
+                   lambda: claim(directory, manifest, plan_id, index, recheck))
     if record is None:
         return dict(status="unsupported", reason="probe", execution="not_run")
     if probe_only:
+        eligible(directory, manifest, plan_id, index)
+        recheck()
         return record
     record.update(settings=settings, cell=cell, plan=plan_id, order=index)
     checksum = write(path, record)

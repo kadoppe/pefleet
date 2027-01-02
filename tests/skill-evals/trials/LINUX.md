@@ -26,7 +26,8 @@ scripted controls only.
 ```sh
 BASE=31c81144b30a0199bf6cd2cf47538200796c7f75
 CANDIDATE=0b7f777d92bc9e64d74845403b9ba44e950c66a0
-git diff "$BASE" "$CANDIDATE" -- claude-plugin/skills/operate
+GIT_NO_LAZY_FETCH=1 git --no-replace-objects diff --no-ext-diff --no-textconv \
+  "$BASE" "$CANDIDATE" -- claude-plugin/skills/operate
 mkdir -p target/scratch
 python3 -IB "$runner" controls >target/scratch/controls.json
 python3 -IB "$runner" prepare --base "$BASE" --candidate "$CANDIDATE" --out target/scratch/media
