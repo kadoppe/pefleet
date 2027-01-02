@@ -467,6 +467,7 @@ fn optional_validator_shares_the_staged_skills_with_agnix() {
             r#"#!/bin/bash
 if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
 [[ $(cat claude-plugin/skills/guide/SKILL.md) == staged ]] || exit 2
+if [[ $WARN == timeout ]]; then exit 142; fi
 echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":[]}"
 "#,
         );
@@ -489,15 +490,15 @@ printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs
         path.push(crate::common::path());
         let check = |args: &[&str], warnings: &str, findings: &str| {
             write(&dir.join("node.findings"), findings);
-            Command::new(root().join("tests/lint-agent-instructions.sh"))
+            let result = Command::new(root().join("tests/lint-agent-instructions.sh"))
                 .args(args)
                 .current_dir(&dir)
                 .env("PATH", &path)
                 .env("WARN", warnings)
                 .output()
-                .unwrap()
-                .status
-                .code()
+                .unwrap();
+            assert!(!String::from_utf8_lossy(&result.stdout).contains("unverified"));
+            result.status.code()
         };
         assert_eq!(check(&[], "0", "[]"), Some(0));
         assert_eq!(check(&["--unknown"], "0", "[]"), Some(2));
@@ -506,7 +507,10 @@ printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs
         assert_eq!(check(both, "0", "[]"), Some(0));
         assert!(dir.join("npm.called").exists());
         assert_eq!(check(both, "1", "[]"), Some(1));
-        assert_eq!(check(both, "0", "[{}]"), Some(2));
+        let malformed =
+            r#"[{"severity":"info","ruleId":"test","message":"unverified","fix":"fix"},{}]"#;
+        assert_eq!(check(both, "0", malformed), Some(2));
+        assert_eq!(check(both, "timeout", "[]"), Some(2));
         s.git("add claude-plugin/skills/local");
         assert_eq!(check(both, "0", "[]"), Some(2));
         s.git("rm --cached claude-plugin/skills/local/SKILL.md");

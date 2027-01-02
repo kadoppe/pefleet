@@ -42,7 +42,7 @@ if ! pin=$(staged_agnix_version); then
 fi
 
 if (( $# )); then
-  trap 'echo "Skill Validator unavailable or scan incomplete." >&2; exit 2' ERR
+  trap 'echo "Instruction lint unavailable or incomplete." >&2; exit 2' ERR
   # Count staged files independently of CLI discovery and reject unexpected roots.
   git ls-files -sz -- claude-plugin/skills | perl -0ne '
     m{^100(?:644|755) \w+ 0\t(claude-plugin/skills/(?:add-goals|give-feedback|guide|learn|operate|setup))/(.*)\x00$}s
@@ -88,11 +88,20 @@ if [[ $agnix -ef $(command -v mise) ]]; then
 fi
 if [[ -z $agnix ]] || ! bounded "$agnix" --version | cmp -s - <(echo "agnix $pin"); then
   echo "Put agnix $pin on PATH. See CONTRIBUTING.md." >&2
+  if (( $# )); then exit 2; fi
   exit 1
 fi
 
 status=0
 bounded "$agnix" --format json CLAUDE.md AGENTS.md claude-plugin/skills > report.json || status=$?
+if (( $# )) && ! jq -se --argjson expected "$((skills + 2))" --argjson status "$status" '
+  length == 1 and (.[0] | .files_checked == $expected and (.diagnostics | type == "array")
+    and (.summary.errors | type == "number") and (.summary.warnings | type == "number")
+    and ($status == 0 or ($status == 1 and (.summary.errors + .summary.warnings > 0))))
+' report.json >/dev/null; then
+  echo "agnix did not complete the staged check." >&2
+  exit 2
+fi
 jq -r '.diagnostics[] | select(.level != "info") |
   "\(.file):\(.line) \(.rule) \(.message)"' report.json
 if ! jq -se --argjson expected "$((skills + 2))" '
@@ -108,19 +117,18 @@ if (( $# == 0 )); then exit "$status"; fi
 agnix_status=$status
 status=0
 isolated node tool/node_modules/@skillland/validator/dist/cli.js check claude-plugin/skills --json > report || status=$?
-jq -r 'def present: type == "string" and length > 0;
-  .[] | .path as $dir | .report.findings[] |
-  if ((.ruleId | present) and (.message | present) and (.fix | present)
-      and (.severity | IN("error", "warning", "info", "note"))) then
-    "\($dir)/SKILL.md:\(.line // "-") \(.severity) \(.ruleId) \(.message) \(.fix) https://skillland.io/validate/rules/\(.ruleId)"
-  else error("Malformed finding for " + $dir) end' report
 jq -se --rawfile expected expected --argjson status "$status" '
+  def present: type == "string" and length > 0;
   length == 1 and (.[0] |
     (map([.path, .report.stats.files]) | sort) ==
       ($expected | split("\n") | map(select(length > 0) | split("\t") | [.[0], (.[1]|tonumber)]) | sort)
     and all(.[]; .report | .blocked == [] and .skipped == [] and (.findings | type == "array"))
+    and all(.[].report.findings[]; (.ruleId | present) and (.message | present) and (.fix | present)
+      and (.severity | IN("error", "warning", "info", "note")) and (.line == null or (.line | type == "number")))
     and ($status == (if any(.[].report.findings[]; .severity == "error") then 1 else 0 end)))
 ' report >/dev/null
+jq -r '.[] | .path as $dir | .report.findings[] |
+  "\($dir)/SKILL.md:\(.line // "-") \(.severity) \(.ruleId) \(.message) \(.fix) https://skillland.io/validate/rules/\(.ruleId)"' report
 echo "Checked six skills. See rule links for sources."
 if (( agnix_status != 0 )); then exit "$agnix_status"; fi
 exit "$status"
