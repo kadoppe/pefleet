@@ -96,8 +96,8 @@ validator_tools() {
   materialize mise.skills.lock "$deps/package.json" "$deps/aube-lock.yaml"
   test -s "$tree/mise.skills.lock"
   test -s "$tree/$deps/package.json"
-  node=$(cd "$tree" && bounded mise -E skills --locked where node)/bin/node
-  package=$(cd "$tree" && bounded mise -E skills --locked where npm:@skillland/validator)/node_modules/@skillland/validator
+  node=$(cd "$tree" && bounded mise -E skills --locked where node)/bin/node || return 2
+  package=$(cd "$tree" && bounded mise -E skills --locked where npm:@skillland/validator)/node_modules/@skillland/validator || return 2
   mkdir "$snapshot/home"
   bounded env -i HOME="$snapshot/home" "$node" --version | cmp -s - <(echo "v$node_pin")
   jq -e --arg pin "$pin" '.name == "@skillland/validator" and .version == $pin' "$package/package.json" >/dev/null
@@ -128,7 +128,7 @@ lint_skill_validator() {
   bounded env -i HOME="$snapshot/home" "$node" "$package/dist/cli.js" check claude-plugin/skills --json > report || status=$?
   jq -se --rawfile expected "$snapshot/expected" --argjson status "$status" '
     def present: type == "string" and length > 0;
-    length == 1 and (.[0] |
+    length == 1 and (.[0] | type == "array" and
       (map([.path, .report.stats.files]) | sort) ==
         ($expected | split("\n") | map(select(length > 0) | split("\t") | [.[0], (.[1]|tonumber)]) | sort)
       and all(.[]; .report | .blocked == [] and .skipped == [] and (.findings | type == "array"))

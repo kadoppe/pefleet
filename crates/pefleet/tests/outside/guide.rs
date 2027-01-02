@@ -502,8 +502,20 @@ echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagn
 if [[ $1 == --version ]]; then cat "$0.version"; exit; fi
 [[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
 [[ $(cat "$3/guide/SKILL.md") == staged && ! -e "$3/local" ]] || exit 2
-printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs | {path:.,report:{stats:{files:1},$findings,blocked:[],skipped:[]}}]'
-if grep -q '"error"' "$0.findings"; then exit 1; fi
+findings=$(cat "$0.findings")
+if [[ $findings == object ]]; then
+  printf '{'; end='}'; findings='[]'
+else
+  printf '['; end=']'
+fi
+for path in "$3"/*; do
+  printf '%s' "$comma"
+  if [[ $end == '}' ]]; then printf '"%s":' "$path"; fi
+  printf '{"path":"%s","report":{"stats":{"files":1},"findings":%s,"blocked":[],"skipped":[]}}' "$path" "$findings"
+  comma=,
+done
+printf '%s\n' "$end"
+if [[ $findings == *'"error"'* ]]; then exit 1; fi
 "#,
         );
         let mut path = dir.as_os_str().to_owned();
@@ -575,6 +587,7 @@ if grep -q '"error"' "$0.findings"; then exit 1; fi
         let output = check(&["skill-validator"], "timeout", "[]", 0);
         assert!(!output.contains("agnix (required)"));
         assert!(output.contains("CLAUDE.md and AGENTS.md unsupported"));
+        check(optional, "0", "object", 2);
         let malformed =
             r#"[{"severity":"info","ruleId":"test","message":"unverified","fix":"fix"},{}]"#;
         assert!(
