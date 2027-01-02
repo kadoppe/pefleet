@@ -1689,7 +1689,8 @@ authority. A v1 subscription alone cannot supply a timeline.
    proposal record before `pefleet card --external register FILE [--goal ID]`.
    For an existing **local** unanswered goal card instead run
    `pefleet card --external timeline bind FILE --goal ID` with its authorized
-   v1 review summary and matching title. This pins the local card and stop
+   v1 review summary and matching title. Include the local card fingerprint
+   (`cards::id`) as `local_card` in the proposal fact. This pins the card and stop
    without submitting a second question. Repeat for each revision.
 4. For external reviews, collect all pages with ordinary external sync first.
    Run `pefleet card --external timeline sync` to check the entire source
@@ -1709,8 +1710,9 @@ authority. A v1 subscription alone cannot supply a timeline.
 
 See the [synthetic examples](../crates/pefleet/tests/outside/inbox/pehq/local/producer.rs).
 This local input is separate from pehq's versioned contract. Use a UTF-8
-object containing producer, recipient, audience, goal (null or incarnation,
-safe name and optional issue), and rows. Each row has a unique, stable,
+object containing generation (a fixed source ID), producer, recipient,
+audience, goal (null or incarnation, safe name and optional issue), and
+up to 100 rows. Each row has a unique, stable,
 audience-safe id, consecutive seq from 1, revision, at (actual Unix seconds
 in increasing order) and fact. Use opaque aliases valid as pehq IDs. The
 answer row ID also identifies its decision. Omit secrets and private text.
@@ -1720,7 +1722,7 @@ answer row ID also identifies its decision. Omit secrets and private text.
 | proposal | Exact v1 review card object, scope, validity and purpose. For a correction of an active decision include replacement with supersedes, previousDecision and changeSummary. Revision 1 starts the card. Later proposals advance by one. |
 | question, clarification, defer, wait, retry | Authorized text about the current proposal. A transport retry adds no event. |
 | answer | Original channel (inbox or chat), recipient and exact choice (approve or decline). Optional reason only from that person. For external inbox include reference equal to the v1 event ID. For chat use a stable submission ID as the row ID. |
-| local inbox answer | Use the same answer kind with reference equal to the taken answer_ref and its exact text and time. For a directly settled verdict the independent authority must attest the exact decision fingerprint in the application record. |
+| local inbox answer | Use the same answer kind with reference equal to the taken answer_ref and its exact text and time. For a direct gate verdict the independent authority must attest the displayed revision and save time. Use the SHA-256 hex digest of the original verdict file as reference. |
 | execution | Answer row ID in answer and an explicit check. Omit at. The matching local queue transition supplies time and result. An execution can share the answer's second. |
 | verification | Execution row ID in execution, separate evidence strings and boolean passed. |
 

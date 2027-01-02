@@ -32,7 +32,7 @@ fn install(dir: &Path) {
     );
 }
 fn proposal(goal: Value) -> Value {
-    json!({"producer":"studio","recipient":"reader","audience":"editors","goal":goal,
+    json!({"generation":"trial","producer":"studio","recipient":"reader","audience":"editors","goal":goal,
       "rows":[{"id":"draft","seq":1,"at":1700000000,"revision":1,
       "fact":{"kind":"proposal","card":examples()["review"]["card"],"scope":"cover","validity":"One proof","purpose":"Print the sample"}}]})
 }
@@ -65,6 +65,7 @@ fn reconnect_checks_the_entire_authorized_prefix() {
             "kind":"answer","channel":"chat","recipient":"reader","choice":"approve","reason":"Authorized chat reason"}});
         input["rows"].as_array_mut().unwrap().push(row);
         for (pointer, value) in [
+            ("/generation", json!("changed")),
             ("/rows/1/seq", json!(3)),
             ("/rows/1/revision", json!(2)),
             ("/rows/1/fact/recipient", json!("wrong")),
@@ -121,6 +122,11 @@ fn application(peer: Option<&Path>) {
         }
         source(&dir, &input);
         s.run(INIT);
+        s.refused("card --external timeline bind review --goal a");
+        let stored = super::super::super::cards_in(&s.stage.dir.join("state/cards"));
+        let card = serde_json::from_value(stored[0].clone()).unwrap();
+        input["rows"][0]["fact"]["local_card"] = json!(pefleet::cards::id(&card));
+        source(&dir, &input);
         s.run("card --external timeline bind review --goal a");
         assert!(!dir.join("register.in").exists());
         s.run(SEND);
@@ -138,7 +144,9 @@ fn application(peer: Option<&Path>) {
         input["rows"].as_array_mut().unwrap().push(json!({"id":"reply","seq":2,"revision":1,"at":answer["at"],
             "fact":{"kind":"answer","channel":"inbox","recipient":"reader","choice":"approve","reference":key}}));
         source(&dir, &input);
-        s.run(SEND);
+        if peer.is_none() {
+            s.run(SEND);
+        }
         s.run(&format!("approve --from-answer {key} a"));
         s.refused(SEND);
         input["rows"]
@@ -146,6 +154,15 @@ fn application(peer: Option<&Path>) {
             .unwrap()
             .push(json!({"id":"result","seq":3,"revision":1,
             "fact":{"kind":"execution","answer":"reply","check":"Check the sample"}}));
+        for (path, wrong) in [
+            ("/rows/1/fact/choice", json!("decline")),
+            ("/rows/1/at", json!(1700000001)),
+        ] {
+            let mut changed = input.clone();
+            *changed.pointer_mut(path).unwrap() = wrong;
+            source(&dir, &changed);
+            s.refused(SEND);
+        }
         source(&dir, &input);
         s.run(SEND);
         let result = if peer.is_some() {
@@ -325,4 +342,80 @@ fn finish(s: &Scene) {
             .to_string(),
     );
     assert!(s.run(cmd).contains("applied"));
+}
+
+#[test]
+fn only_the_displayed_revision_can_report_a_direct_verdict() {
+    use super::super::super::{the_card, write_card};
+    for changed in [true, false] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            s.steps(&json!([{"name":"work","prompt":"Review"},{"name":"look","type":"gate"}]));
+            s.run("add a Sample --steps-file steps.json");
+            s.behave("a", "commit:work.txt");
+            s.run("tick");
+            s.run("tick");
+            let tip = s.tip("pefleet/a");
+            let show = format!("card --goal a --commit {} card.json", tip.trim());
+            write_card(s, "Accept the blue cover for the sample booklet?");
+            s.run(&show);
+            let (file, original) = the_card(s);
+            let dir = setup(s);
+            install(&dir);
+            // Simulate another writer replacing the card during append.
+            let name = file.file_name().unwrap().to_str().unwrap();
+            assert!(
+                name.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            );
+            script(
+                &dir.join("append"),
+                &format!(
+                    "#!/bin/sh\nset -eu\n/bin/cat >append.in\nif test -f edit; then /bin/cat edit >../cards/{name}; fi\n/bin/cat append.out"
+                ),
+            );
+            let mut input = proposal(goal(s));
+            let card = serde_json::from_value(original.clone()).unwrap();
+            input["rows"][0]["fact"]["local_card"] = json!(pefleet::cards::id(&card));
+            source(&dir, &input);
+            s.run(INIT);
+            s.run("card --external timeline bind review --goal a");
+            let mut edited = original.clone();
+            edited["title"] = json!("A different proposal");
+            write(&dir.join("edit"), &edited.to_string());
+            s.refused(SEND);
+            assert!(
+                s.run("card --external timeline status")
+                    .contains("\"outstanding\":1")
+            );
+            fs::remove_file(dir.join("edit")).unwrap();
+            write(&file, &original.to_string());
+            s.run(SEND);
+            if changed {
+                write_card(s, "Another question?");
+                s.run(&show);
+            }
+            let displayed = the_card(s).1["clarification_v1"]["revision"].clone();
+            assert!(displayed.is_string());
+            let stop: Value = serde_json::from_str(&s.run("gates")).unwrap();
+            let verdict=json!({"goal":"a","gate":"look","since":stop["since"],"verdict":"approve",
+                "source":"inbox","inbox_saved_at":1700000001,"card_revision":displayed,"commit":tip.trim()}).to_string();
+            s.verdict_file(&format!("inbox-a-{}", stop["since"]), &verdict);
+            s.run("tick");
+            assert_eq!(s.status("a"), "done");
+            let reference = format!("{:x}", Sha256::digest(&verdict));
+            input["rows"].as_array_mut().unwrap().extend([
+                json!({"id":"direct","seq":2,"revision":1,"at":1700000001,"fact":{"kind":"answer","channel":"inbox","recipient":"reader","reference":reference,"choice":"approve"}}),
+                json!({"id":"applied","seq":3,"revision":1,"fact":{"kind":"execution","answer":"direct","check":"Check print"}})
+            ]);
+            source(&dir, &input);
+            if changed {
+                s.refused(SEND);
+                assert!(!read(&dir.join("append.in")).contains("execution"));
+            } else {
+                s.run(SEND);
+                assert!(read(&dir.join("append.in")).contains("execution"));
+            }
+        });
+    }
 }

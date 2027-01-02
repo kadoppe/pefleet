@@ -29,7 +29,8 @@ impl Queue {
         event: &crate::Event,
         stop: String,
         reference: String,
-        card: Option<String>,
+        card: String,
+        saved: Option<Time>,
         at: Time,
     ) {
         use crate::Event;
@@ -43,7 +44,7 @@ impl Queue {
         let Some(current) = self.goal(goal) else {
             return;
         };
-        let receipt = serde_json::json!({"reference":reference,"card":card,"at":at,"action":action,"state":current.status_text()});
+        let receipt = serde_json::json!({"reference":reference,"card":card,"saved":saved,"at":at,"action":action,"state":current.status_text()});
         if let Some(entries) = self
             .top
             .entry("card_applications_v1")

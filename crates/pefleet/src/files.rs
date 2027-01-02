@@ -694,6 +694,58 @@ pub(crate) fn inbox_verdict(goal: &str, since: i64) -> String {
     format!("inbox-{goal}-{since}.json")
 }
 
+/// Only the round holding this claim can associate a direct verdict with
+/// the displayed revision. Never consult the next file at the same stop.
+pub(crate) fn claimed_answer(
+    dir: &Path,
+    event: &pefleet_kernel::Event,
+    at: i64,
+) -> Option<(String, String)> {
+    use pefleet_kernel::Event;
+    let (goal, stop, by, approve) = match event {
+        Event::Approve {
+            goal,
+            stop: Some(stop),
+            by,
+            ..
+        } => (goal, stop, by, true),
+        Event::Reject {
+            goal,
+            stop: Some(stop),
+            by,
+            ..
+        } => (goal, stop, by, false),
+        _ => return None,
+    };
+    let name = inbox_verdict(goal, stop.since.as_i64()?);
+    if by.via != format!("verdict:{name}") {
+        return None;
+    }
+    let path = dir.join(format!("{TAKING}{}.{name}", std::process::id()));
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    if !matches!(
+        (approve, v["verdict"].as_str()),
+        (true, Some("approve" | "proposal-approve")) | (false, Some("reject" | "proposal-reject"))
+    ) || v["source"] != pefleet_kernel::event::INBOX
+        || v["goal"] != *goal
+        || v["gate"] != stop.gate
+        || v["since"] != stop.since
+        || v["inbox_saved_at"] != at
+        || v["inbox_text"].is_string()
+    {
+        return None;
+    }
+    Some((
+        crate::queues::digest(bytes),
+        v["card_revision"].as_str()?.to_owned(),
+    ))
+}
+
 /// Under the cards lock a new inbox verdict cannot appear. A round
 /// may still rename an existing one, so check both names.
 pub(crate) fn has_verdict(dir: &Path, goal: &str, since: i64) -> io::Result<bool> {

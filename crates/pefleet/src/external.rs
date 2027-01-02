@@ -338,9 +338,11 @@ impl<'a> Exchange<'a> {
                 target: bound,
                 hash,
                 kind: c.kind().into(),
-                accepted: false,
+                accepted: local,
             });
-            self.save()?;
+            if !local {
+                self.save()?;
+            }
         } else if n != c.revision
             || versions
                 .last()
@@ -355,6 +357,15 @@ impl<'a> Exchange<'a> {
             if target(self.e, goal)?.as_ref() != Some(bound) {
                 return Err(STALE.into());
             }
+            let place = crate::cards::Place::of(&self.e.settings)?;
+            let cards = crate::cards::Cards::of(self.e.settings.given.as_ref())?;
+            let held = cards.lock(|| true)?;
+            let current = held.same(&place.card(&bound.goal, true, 0)).ok_or(STALE)?;
+            if !current.answers.is_empty()
+                || !b.proposal.as_ref().is_some_and(|p| p.matches(&current))
+            {
+                return Err(STALE.into());
+            }
             let path = self.dir.join(format!("watch-{}", bound.snapshot));
             if !path.try_exists().map_err(|_| LOST)? {
                 OpenOptions::new()
@@ -366,7 +377,12 @@ impl<'a> Exchange<'a> {
                     .map_err(|_| LOST)?;
             }
             private(&path, false)?;
-            Ok(crate::drivers::Registration::Stored("bound".into()))
+            // Publish the local binding in a single ledger replacement while
+            // the stop and card are locked. No pending registration to resume.
+            self.save()?;
+            return Ok(
+                json!({"status":"bound","cardId":c.id,"revision":c.revision,"goalId":bound.incarnation}),
+            );
         } else {
             self.client.register(&self.data.producer, &c)
         };

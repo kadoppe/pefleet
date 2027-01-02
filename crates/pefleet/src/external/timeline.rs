@@ -27,10 +27,20 @@ pub(super) struct Proposal {
     header: String,
     source: String,
     pub(super) local: Option<String>,
+    displayed: Option<String>,
+}
+impl Proposal {
+    pub(super) fn matches(&self, card: &pefleet_kernel::cards::Card) -> bool {
+        self.local.as_ref() == Some(&cards::id(card))
+            && self.displayed
+                == pefleet_kernel::card_times::clarification::Evidence::read(card)
+                    .map(|e| e.revision)
+    }
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Source {
+    generation: String,
     producer: String,
     recipient: String,
     audience: String,
@@ -66,6 +76,7 @@ struct Replacement {
 enum Fact {
     Proposal {
         card: Box<Card>,
+        local_card: Option<String>,
         scope: String,
         validity: String,
         purpose: String,
@@ -164,7 +175,8 @@ impl Exchange<'_> {
         let bytes = self.client.facts()?;
         self.check()?;
         let source: Source = serde_json::from_slice(&bytes).map_err(|_| GAP)?;
-        if source.producer != self.data.producer
+        if !exchange_id(&source.generation)
+            || source.producer != self.data.producer
             || source.recipient != j.recipient
             || source.audience != j.audience
             || source.goal.as_ref().map(|g| &g.incarnation) != target.map(|t| &t.incarnation)
@@ -177,6 +189,7 @@ impl Exchange<'_> {
         }
         let mut ids = BTreeSet::new();
         if source.rows.is_empty()
+            || source.rows.len() > 100
             || source.rows.len() < j.rows.len()
             || j.acknowledged > j.rows.len()
         {
@@ -221,7 +234,7 @@ impl Exchange<'_> {
             return Ok(None);
         }
         let input = self.source(bound)?;
-        let header = hash(&input.goal);
+        let header = hash((&input.generation, &input.goal));
         if c.kind() != "review"
             || self.data.cards.iter().any(|(id, versions)| {
                 id != &c.id
@@ -242,10 +255,20 @@ impl Exchange<'_> {
                     && matches!(&r.fact,Fact::Proposal{card,..} if hash(card)==hash(c))
             })
             .ok_or(GAP)?;
+        // Refuse an unusable source before permanently occupying a revision.
+        if row.at.is_none_or(|at| at < 0 || at > crate::engine::now())
+            || !matches!(&row.fact,Fact::Proposal{scope,validity,purpose,..}
+                if exchange_id(scope)&&valid(validity)&&valid(purpose))
+        {
+            return Err(GAP.into());
+        }
+        let mut displayed = None;
         let local = if local {
             let t = bound.ok_or(STALE)?;
             let _lock = self.e.lock()?;
             let current = self.local_card(t)?;
+            displayed = pefleet_kernel::card_times::clarification::Evidence::read(&current)
+                .map(|e| e.revision);
             if current.text.title != json!(c)["title"] || !current.answers.is_empty() {
                 return Err(STALE.into());
             }
@@ -253,7 +276,11 @@ impl Exchange<'_> {
         } else {
             None
         };
+        if !matches!(&row.fact,Fact::Proposal{local_card,..} if *local_card==local) {
+            return Err(STALE.into());
+        }
         Ok(Some(Proposal {
+            displayed,
             header,
             source: hash(row),
             local,
@@ -284,7 +311,7 @@ impl Exchange<'_> {
         }
         Ok(())
     }
-    pub(crate) fn publish(&mut self) -> Result<Value, String> {
+    fn checked_plan(&self) -> Result<(Vec<Value>, Vec<Stamp>), String> {
         self.journal()?;
         let (id, versions) = self.data.cards.first_key_value().ok_or(GAP)?;
         let latest = versions.last().ok_or(GAP)?;
@@ -297,7 +324,7 @@ impl Exchange<'_> {
         if local.is_none() {
             self.corroborate()?
         }
-        let (events, stamps) = {
+        {
             let _lock = self.e.lock()?;
             let queue = self.e.store.read()?;
             let applied = target
@@ -305,9 +332,9 @@ impl Exchange<'_> {
                 .and_then(|t| queue.application(&t.snapshot));
             let current = if applied.is_none() {
                 self.current(id, versions.len() as u64)?;
-                if let Some(key) = local {
+                if local.is_some() {
                     let card = self.local_card(target.ok_or(GAP)?)?;
-                    if cards::id(&card) != key {
+                    if !latest.proposal.as_ref().ok_or(GAP)?.matches(&card) {
                         return Err(STALE.into());
                     }
                     Some(card)
@@ -317,36 +344,23 @@ impl Exchange<'_> {
             } else {
                 None
             };
-            self.plan(&source, id, versions, current.as_ref(), applied)?
-        };
-        let fingerprint = hash(&source);
-        let target_name = target.map(|t| t.goal.clone());
+            self.plan(&source, id, versions, current.as_ref(), applied)
+        }
+    }
+    pub(crate) fn publish(&mut self) -> Result<Value, String> {
+        let (events, stamps) = self.checked_plan()?;
         self.data.timeline.as_mut().ok_or(GAP)?.rows = stamps;
         self.save()?;
         // Replay the entire small partition to repair a missing remote prefix.
         // A receipt never certifies completeness or a human action.
-        for (i, event) in events.into_iter().enumerate() {
-            let versions = self.data.cards.values().next().ok_or(GAP)?;
-            let binding = versions.last().ok_or(GAP)?;
-            if hash(self.source(binding.target.as_ref())?) != fingerprint {
+        for (i, event) in events.iter().enumerate() {
+            if self.checked_plan()?.0 != events {
                 return Err(GAP.into());
             }
-            if let Some(t) = binding.target.as_ref() {
-                let _lock = self.e.lock()?;
-                let q = self.e.store.read()?;
-                if q.application(&t.snapshot).is_some()
-                    != source
-                        .rows
-                        .iter()
-                        .any(|r| matches!(r.fact, Fact::Execution { .. }))
-                    || (q.application(&t.snapshot).is_none()
-                        && super::target(self.e, target_name.as_deref())?.as_ref() != Some(t))
-                {
-                    return Err(STALE.into());
-                }
+            self.client.append(event.clone())?;
+            if self.checked_plan()?.0 != events {
+                return Err(GAP.into());
             }
-            self.client.append(event)?;
-            self.check()?;
             let j = self.data.timeline.as_mut().ok_or(GAP)?;
             if i >= j.acknowledged {
                 j.acknowledged = i + 1;
@@ -377,13 +391,14 @@ impl Exchange<'_> {
         for (i, row) in source.rows.iter().enumerate() {
             let b = versions.get((row.revision - 1) as usize).ok_or(GAP)?;
             let p = b.proposal.as_ref().ok_or(GAP)?;
-            if !b.accepted || p.header != hash(&source.goal) {
+            if !b.accepted || p.header != hash((&source.generation, &source.goal)) {
                 return Err(GAP.into());
             }
             let mut at = row.at;
             let data = match &row.fact {
                 Fact::Proposal {
                     card,
+                    local_card: _,
                     scope: s,
                     validity,
                     purpose,
@@ -477,21 +492,25 @@ impl Exchange<'_> {
                 }
                 Fact::Execution { answer, check } => {
                     let receipt = applied.ok_or(GAP)?;
-                    let (key, _, rev, reference) = decision.ok_or(GAP)?;
+                    let (key, choice, rev, reference) = decision.ok_or(GAP)?;
                     let reference = reference.ok_or(GAP)?;
-                    let matches = if receipt["card"].is_null() {
+                    let answered = source.rows[..i]
+                        .iter()
+                        .find(|r| r.id == *key)
+                        .and_then(|r| r.at)
+                        .ok_or(GAP)?;
+                    let matches = if !receipt["saved"].is_null() {
                         receipt["reference"] == reference
+                            && p.displayed.is_some()
+                            && receipt["card"] == json!(p.displayed)
+                            && receipt["saved"] == answered
                             && matches!(
-                                (
-                                    receipt["action"].as_str(),
-                                    decision.map(|(_, choice, _, _)| choice.as_str())
-                                ),
-                                (Some("approved"), Some("approve"))
-                                    | (Some("rejected"), Some("decline"))
+                                (receipt["action"].as_str(), choice.as_str()),
+                                (Some("approved"), "approve") | (Some("rejected"), "decline")
                             )
                     } else {
                         receipt["card"] == json!(p.local)
-                            && receipt["reference"] == digest(reference)
+                            && receipt["reference"] == hash((reference, answered, choice))
                     };
                     if executed.is_some()
                         || at.is_some()

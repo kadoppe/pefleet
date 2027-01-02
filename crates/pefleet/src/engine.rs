@@ -562,21 +562,38 @@ impl Engine {
                 && let Some(previous) = before.goal(goal)
                 && let Ok((dir, _)) = self.settings.exchange()
             {
-                use crate::monitor::wake::digest;
+                use crate::queues::digest;
                 let snapshot = digest(json!(previous.json()).to_string());
                 if dir.join(format!("watch-{snapshot}")).is_file() {
                     let source = match taken {
                         Some(t) if !t.preparing => {
                             crate::cards::answer_ref(&t.card, &self.settings)
-                                .map(|r| (digest(r), Some(crate::cards::id(&t.card))))
+                                .zip(t.card.answers.last())
+                                .map(|(r, a)| {
+                                    (
+                                        digest(json!([r, a.at, a.text]).to_string()),
+                                        crate::cards::id(&t.card),
+                                    )
+                                })
                         }
-                        None if saved.flatten().is_some() => {
-                            Some((digest(json!([event, saved]).to_string()), None))
-                        }
+                        None => saved.flatten().and_then(|at| {
+                            crate::files::claimed_answer(&self.settings.verdicts, event, at)
+                        }),
                         _ => None,
                     };
                     if let Some((reference, card)) = source {
-                        queue.record_application(event, snapshot, reference, card, now);
+                        queue.record_application(
+                            event,
+                            snapshot,
+                            reference,
+                            card,
+                            if taken.is_none() {
+                                saved.flatten()
+                            } else {
+                                None
+                            },
+                            now,
+                        );
                     }
                 }
             }
