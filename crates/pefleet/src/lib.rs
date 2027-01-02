@@ -25,6 +25,7 @@ pub mod doctor;
 pub mod drivers;
 pub mod engine;
 pub mod extension;
+mod external;
 pub mod facts;
 pub mod files;
 pub mod flock;

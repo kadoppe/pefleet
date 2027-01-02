@@ -64,6 +64,7 @@ const LAYERS: &[&[&str]] = &[
         "conditions",
         "daemon",
         "engine",
+        "external",
         "follow",
         "issue_check",
         "launch",
@@ -111,14 +112,15 @@ const ONLY: &[(&str, &[&str])] = &[
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
 const DRIVERS: &[&str] = &[
-    "claude", "codex", "desktop", "disk", "github", "herdr", "merges", "orca", "reports", "rex",
-    "tmux", "unknown", "worktree",
+    "claude", "codex", "desktop", "disk", "github", "herdr", "merges", "orca", "pehq", "reports",
+    "rex", "tmux", "unknown", "worktree",
 ];
 
 /// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what
 /// `terminals` has, so that tests can put another one in its place.
 const HELPERS: &[&str] = &[
     "delivery",
+    "exchange",
     "git",
     "include",
     "leftovers",

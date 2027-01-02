@@ -108,6 +108,9 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 }
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
+    if let ["--external", args @ ..] = words {
+        return external(engine, args);
+    }
     if let ["--reconcile", args @ ..] = words {
         return reconcile::run(engine, args);
     }
@@ -1539,5 +1542,55 @@ fn set_until(
             );
         }
     }
+    Ok(())
+}
+
+/// External IDs live in a separate namespace. Never fall back to a local card.
+pub(crate) fn external(e: &Engine, args: &[&str]) -> Done {
+    need_queue(e)?;
+    if worker(e).is_some() {
+        return told("Only the original operator can collect external answers");
+    }
+    let init = match args {
+        ["init", producer] => Some(*producer),
+        _ => None,
+    };
+    let mut exchange = crate::external::Exchange::open(e, init)?;
+    let revision = |s: &str| {
+        s.parse::<u64>()
+            .map_err(|_| "Expected a revision".to_string())
+    };
+    let result = match args {
+        ["init", _] | ["status"] => exchange.status(),
+        ["drain"] => {
+            exchange.drain()?;
+            exchange.status()
+        }
+        ["register", file] | ["register", file, "--goal", _] => exchange.register(
+            &read_text(&e.settings, file, "external card")?,
+            args.get(3).copied(),
+        )?,
+        ["sync"] => exchange.sync()?,
+        ["take", id, rev] | ["take", id, rev, "--again"] => {
+            exchange.take(
+                id,
+                revision(rev)?,
+                args.len() == 4,
+                std::io::stdout().lock(),
+            )?;
+            return Ok(());
+        }
+        ["reconcile", id, rev, file] => exchange.reconcile(
+            id,
+            revision(rev)?,
+            &read_text(&e.settings, file, "chat comparison")?,
+        )?,
+        _ => {
+            return told(
+                "Use card --external init PRODUCER | register FILE [--goal ID] | sync | status | take ID REV [--again] | reconcile ID REV FILE | drain",
+            );
+        }
+    };
+    say(&result.to_string());
     Ok(())
 }
