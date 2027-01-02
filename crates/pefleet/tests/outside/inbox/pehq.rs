@@ -540,3 +540,4 @@ fn bad_events_stop_without_checkpointing() {
     assert_eq!(client.position, 0);
     assert_eq!(client.pending.len(), 1);
 }
+mod local;

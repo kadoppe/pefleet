@@ -158,6 +158,8 @@ Include "Done when" for observed checks. Use "Out of scope", "Already decided" a
 
 For an inbox finding, paraphrase what you observed, distinguish possible explanations, then suggest one concrete change and how to verify it. Keep raw text, identities, identifiers and recognizable details out of drafts, notes and reports, even if someone asks for publication in the exchange.
 
+For recurring inbox or operator mistakes, check pefleet’s local `tests/skill-evals` if available. Reuse a matching decision or follow its README to propose a synthetic case with workflow, failure, expected action, forbidden effects and evidence. Never pass records. If unavailable, report coverage unknown.
+
 **Then look for private things, twice:**
 
 1. `"${CLAUDE_SKILL_DIR}/scripts/private.sh" STATE FILE...` with the title and the text. Repair each hit. A goal can be called "search", so if a hit is only a common word, it may stay. With 2 it could not look: then nobody has checked the draft, so say so.

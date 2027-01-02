@@ -2673,3 +2673,12 @@ A prompt can contain private instructions even on its first line. A display summ
 A person can decide to wait before there is a goal to wait for. Closing the card then leaves the same park with no explanation. Keep the report on the exact taken reply and bind its condition in place. This leaves one open file through a failed update. An explicit record distinguishes that operator task from a read, a correction and a missing question. The target can change who needs to look. It cannot act on the reply.
 
 A merge may end a question or make it time to act. Only the writer knows which. A wait therefore changes who should look now. Even an explicit obsolescence condition only proposes closure. The next check can undo a deferral. Store the observation separately from the question so refreshing it never substitutes a different question under an answer. Keep review results in their original queue so deleting a report leaves no separate archive.
+
+### Why external replies are read again
+
+The [external producer](OPERATING.md#private-external-cards) has a separate
+namespace. A second writable copy would leave two places to resolve the same
+decision during an outage. Keep a receipt and replay the original event to
+read it. The cost is another scan of a small history. If that history cannot
+be verified, wait for recovery. An interrupted response still needs a person
+to check what happened.

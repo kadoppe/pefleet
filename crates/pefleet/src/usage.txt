@@ -144,6 +144,10 @@ Usage: pefleet <command> [arguments]
   card <name> --to PROGRAM [--with ID] [--from TEXT] FILE | --take <name> --to PROGRAM | --state <name>
                            for an extension that asks and reads the answer itself, so that no agent does. --with ends
                            the question with that goal. --state prints whether there is an answer, and uses nothing up
+  inbox --here --external  show private external card references and local collection status
+  card --external init PRODUCER | register FILE [--goal ID] | sync | status | drain
+  card --external take ID REV [--again] | reconcile ID REV FILE
+                           collect external answers in the original session. Never approves a goal
   card --reconcile [--goal] NAME FILE
                            compare submitted replies and reserve one operator response without granting approval
   card --take <name> [--again] | --take --goal ID [--again]

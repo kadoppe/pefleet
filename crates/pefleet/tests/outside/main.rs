@@ -42,6 +42,7 @@ mod review_tools;
 mod reviews;
 mod sent;
 mod state_stream;
+mod trials;
 mod update;
 mod wait;
 mod worktrees;

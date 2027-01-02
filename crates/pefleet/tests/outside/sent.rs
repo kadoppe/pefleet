@@ -807,3 +807,86 @@ fn repeated_rules_only_in_the_same_request() {
         assert!(preview.contains("personal common line 6"));
     });
 }
+
+/// Use the same preview and stand-ins as the delivery tests. Only normalized
+/// synthetic messages go to the evaluator, never the queue or its transcript.
+#[test]
+fn workflow_evaluations() {
+    use std::process::{Command, Stdio};
+
+    play_on_one_terminal(|s| {
+        let root = crate::common::root().canonicalize().unwrap();
+        let mut messages = BTreeMap::new();
+        goal(s);
+        let wait = "wait --json --timeout-min 0";
+        s.run(wait);
+        let file = s.home().join("wait.json");
+        let mut cursor: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        cursor["version"] = json!("0.20.0");
+        write(&file, &cursor.to_string());
+        let update = s.run(wait);
+        let from = update.find("pefleet is ").unwrap();
+        let to = update[from..].find("is the old one").unwrap() + "is the old one".len();
+        messages.insert(
+            "monitor/updated".to_owned(),
+            update[from..from + to].to_owned(),
+        );
+        assert!(!s.run(wait).contains("operate/update.md"));
+        write(&s.home().join("rules/all.md"), "Stay local on {{branch}}.");
+        write(&s.home().join("rules/design.md"), "Read only.");
+        s.behave("a", "working");
+        let preview = sent(&s.run("preview a"));
+        s.run("tick");
+        assert_eq!(got(s, "a"), preview);
+        assert_eq!(s.status("a"), "running");
+        let clean = |text: String| {
+            let text = text
+                .replace(s.stage.dir.to_str().unwrap(), "DIR")
+                .replace(crate::scene::under_test().to_str().unwrap(), "pefleet")
+                .replace(root.to_str().unwrap(), "ROOT");
+            let words = text.split_whitespace().flat_map(|word| word.split('='));
+            for word in words {
+                let path = Path::new(word.trim_start_matches(['`', '"', '\'']));
+                assert!(
+                    !path.is_absolute(),
+                    "unexpected absolute path in synthetic input"
+                );
+            }
+            text
+        };
+        messages.insert("rules".to_owned(), clean(preview.join("\n")));
+        for role in ["operator", "worker"] {
+            let body = s.run(&format!("card --guidance {role}"));
+            messages.insert(format!("guidance/{role}"), clean(body));
+        }
+        for path in fs::read_dir(root.join("pipelines")).unwrap() {
+            let path = path.unwrap().path();
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            let steps: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            for step in steps {
+                if let Some(file) = step["prompt_file"].as_str() {
+                    let at = step["name"].as_str().unwrap();
+                    let shown = s.run(&format!("preview --pipeline {name} --step {at}"));
+                    let body = sent(&shown).join("\n");
+                    assert!(body.contains("PEFLEET_DONE") && body.contains("PEFLEET_NEED_HUMAN"));
+                    messages.insert(format!("pipeline/{name}/{file}"), clean(body));
+                }
+            }
+        }
+        let captures = s.dir().join("captures.json");
+        write(&captures, &json!(messages).to_string());
+        let child = Command::new("python3")
+            .current_dir(&root)
+            .env("PATH", crate::common::path())
+            .args(["-IB", "tests/skill-evals/offline.py"])
+            .stdin(Stdio::from(fs::File::open(captures).unwrap()))
+            .spawn()
+            .unwrap();
+        assert!(crate::common::Started(child).wait().unwrap().success());
+    });
+}

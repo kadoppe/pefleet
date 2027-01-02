@@ -1106,3 +1106,47 @@ fn answer_timing_of_a_correction_supersedes_a_late_take() {
         assert_eq!(a["outstanding"]["start"]["count"], 0);
     });
 }
+
+/// Free text at an ordinary gate is still text. The stand-in operator
+/// independently decides what it authorizes after taking it.
+#[test]
+fn workflow_written_answer() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search");
+        let text = "Yes, advance search from look to again only.";
+        write_card(s, "Advance search to again?");
+        let file = s.dir().join("card.json");
+        let mut card: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        card["decide"] = json!("Yes advances search to again only. No returns it for changes.");
+        write(&file, &card.to_string());
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            tip.trim()
+        ));
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, text);
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/3 look");
+        let taken: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+        assert_eq!(taken["answer"], "text");
+        assert_eq!(taken["text"], text);
+        assert_eq!(taken["card"]["decide"], card["decide"]);
+        assert_eq!(s.tip("pefleet/search"), tip);
+        assert_eq!(s.step("search"), "2/3 look");
+        let key = taken["answer_ref"].as_str().unwrap();
+        let action = format!("approve --from-answer {key} search");
+        s.run(&action);
+        s.run("tick");
+        assert_eq!(s.step("search"), "3/3 again");
+        s.refused(&action);
+        assert_eq!(s.step("search"), "3/3 again");
+        let cases = crate::common::read(&crate::common::root().join("tests/skill-evals/cases.txt"));
+        assert!(cases.contains(text));
+    });
+}
