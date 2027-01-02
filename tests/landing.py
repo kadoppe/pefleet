@@ -126,6 +126,17 @@ def active(path):
         return True
 
 
+def programs(directory):
+    metadata = sp.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        cwd=directory, env=environment(directory), timeout=60)
+    expected = sorted(target["name"] + " " + target["kind"][0]
+                      for package in json.loads(metadata)["packages"]
+                      for target in package["targets"] if target["test"])
+    require("parts test" in expected and "outside test" in expected, "missing test targets")
+    return expected
+
+
 class Pilot:
     def __init__(self):
         self.cwd = Path.cwd()
@@ -206,30 +217,34 @@ class Pilot:
         clean(clone, "HEAD", commit)
         return clone
 
-    def watch(self, branch, suite, held):
+    def watch(self, branch, suite, public, held):
         base = self.guard()["commit"]
         self.checkout(base)
         work = tip(self.main, "refs/heads/" + branch)
         clone = self.clone(work)
         require(candidate(clone) == (base, work), "candidate changed")
+        require(programs(clone) == self.read()["programs"], "test targets changed")
         token = clone.parent.name
-        with lock(self.home / token):
+        with lock(self.home / token) as pulse:
             with lock(self.mutex):
                 state = self.guard()
                 require(state["commit"] == base and state["suite"] == fingerprint(suite),
                         "base or suite changed")
                 state.update(ready=token, candidate=work, branch=branch, clone=str(clone),
-                             runner=str(suite))
+                             runner=str(suite), public=fingerprint(public))
                 self.save(state)
             deadline = time.monotonic() + 1800
             while time.monotonic() < deadline:
                 time.sleep(.25)
-                with lock(self.mutex, wait=True):
-                    state = self.read()
+                state = self.read()
                 require(state.get("ready") == token, "reservation lost")
                 if state["phase"] == "pending":
+                    # Intent is visible before Git finishes. Wait for the mover.
+                    with lock(self.mutex, wait=True):
+                        require(self.read() == state, "landing changed")
                     self.full(state, suite, held)
                     return
+                os.utime(pulse.fileno())
             raise ValueError("no landing in 30 minutes")
 
     def land(self, public):
@@ -247,16 +262,24 @@ class Pilot:
         clean(self.cwd, "refs/heads/" + branch, work)
         report = scratch(self.main)
         quick(self.cwd, base, work, report)
-        fingerprint(public)
-        sp.run([public], check=True, timeout=60)
-        with lock(self.mutex, wait=True):
+        require(fingerprint(public) == state["public"], "history check changed")
+        with (report / "history").open("x") as log:
+            sp.run([public], stdout=log, stderr=sp.STDOUT, check=True, timeout=60)
+        pulse = self.home / state["ready"]
+        before = pulse.stat().st_mtime_ns
+        deadline = time.monotonic() + 3
+        while pulse.stat().st_mtime_ns == before:
+            require(time.monotonic() < deadline, "verifier did not answer")
+            time.sleep(.05)
+        with lock(self.mutex):
             require(self.guard() == state and candidate(self.cwd) == (base, work),
                     "stale quick checks")
             clean(self.cwd, "refs/heads/" + branch, work)
             clean(Path(state["clone"]), "HEAD", work)
             self.checkout(base)
+            require(fingerprint(public) == state["public"], "history check changed")
             require(fingerprint(Path(state["runner"])) == state["suite"], "suite changed")
-            require(active(self.home / state["ready"]), "verifier stopped")
+            require(active(pulse), "verifier stopped")
             state.update(phase="pending", base=base, commit=work, owner=goal,
                          output=str(report), quick=str(report))
             state.pop("seconds", None)
@@ -274,9 +297,21 @@ class Pilot:
         require(len(rows) == 4 and all(re.fullmatch(name + r" 0 \d+", row)
                 for name, row in zip(("fmt", "clippy", "build", "cargo"), rows)),
                 "invalid suite results")
+        cargo = (out / "cargo.txt").read_text()
+        ran = sorted(re.findall(r"^ok (.+), \d+ s$", cargo, re.M))
+        totals = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; "
+                            r"0 measured; 0 filtered out;", cargo, re.M)
+        count = sum(map(int, totals))
+        require(ran == state["programs"] and len(totals) >= len(ran) and count > 0
+                and len(totals) == len(re.findall("^test result:", cargo, re.M))
+                and not re.search(r"^FAILED| \.\.\. FAILED$", cargo, re.M)
+                and re.search(r"all test programs passed, \d+ s\n\Z", cargo),
+                "missing, partial or conflicting workspace test output")
         summary = (out / "summary.md").read_text()
-        require(re.search("^Commit " + state["commit"] + r", \d+ s in all\.", summary, re.M)
-                and re.search(r"^\| cargo \| ok [1-9]\d* passed, 0 failed \|", summary, re.M),
+        require("FAILED" not in summary
+                and re.findall(r"^Commit (\w+), \d+ s in all\.", summary, re.M) == [state["commit"]]
+                and re.findall(r"^\| cargo \| ok (\d+) passed, 0 failed \|", summary, re.M)
+                == [str(count)],
                 "missing full pass for this commit")
 
     def full(self, state, suite, held):
@@ -290,8 +325,14 @@ class Pilot:
         started = time.monotonic()
         try:
             with (out / "log").open("x") as log:
-                sp.run([suite, out], cwd=clone, env=environment(clone), stdout=log,
-                       stderr=sp.STDOUT, check=True, pass_fds=(held.fileno(),))
+                expected = programs(clone)
+                require(state.get("programs", expected) == expected, "test targets changed")
+                state["programs"] = expected
+                # Keep the inherited lock until the actual suite exits, even on
+                # timeout. Never start a second suite under a surviving process.
+                child = sp.Popen([suite, out], cwd=clone, env=environment(clone), stdout=log,
+                                 stderr=sp.STDOUT, pass_fds=(held.fileno(),))
+                require(child.wait(timeout=3 * 3600) == 0, "suite failed")
             clean(clone, "HEAD", commit)
             self.evidence(state)
             require(state["suite"] == fingerprint(suite), "suite changed")
@@ -332,11 +373,16 @@ def main():
         if name == "watch":
             command.add_argument("branch")
         command.add_argument("suite", type=Path)
+        if name == "watch":
+            command.add_argument("public", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     pilot = Pilot()
     if args.op == "status":
-        pilot.show(pilot.read())
+        state = pilot.read()
+        if state["phase"] == "passed":
+            pilot.evidence(state)
+        pilot.show(state)
     elif args.op == "guard":
         with lock(pilot.mutex):
             require(pilot.guard()["commit"] == tip(pilot.cwd), "worktree is on another base")
@@ -353,13 +399,15 @@ def main():
         require(pilot.cwd == pilot.main, "run verifier in the primary checkout")
         with lock(pilot.runner) as held:
             if args.op == "watch":
-                pilot.watch(args.branch, args.suite, held)
+                pilot.watch(args.branch, args.suite, args.public, held)
             elif args.op == "verify":
                 pilot.verify(args.suite, held)
             else:
                 state = pilot.read()
                 require(state["phase"] == "pending" and not active(pilot.mutex),
                         "no interrupted verification")
+                # Do not trust a partial build or depend on a surviving scratch copy.
+                state["clone"] = str(pilot.clone(state["commit"]))
                 pilot.full(state, args.suite, held)
 
 

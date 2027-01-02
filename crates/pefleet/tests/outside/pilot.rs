@@ -18,6 +18,17 @@ struct Pilot {
     work: String,
 }
 
+struct Watcher(Child);
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 impl Pilot {
     fn new(s: &mut Scene) -> Self {
         s.repository();
@@ -45,6 +56,10 @@ impl Pilot {
             &tools.join("cargo"),
             r#"#!/bin/sh
 set -eu
+if [ "$1" = metadata ]; then
+  echo '{"packages":[{"targets":[{"test":true,"name":"parts","kind":["test"]},{"test":true,"name":"outside","kind":["test"]}]}]}'
+  exit 0
+fi
 echo "$1" >> "$TOOLS/commands"
 [ ! -e "$TOOLS/bad-$1" ] || exit 1
 if [ "$1" = test ] && [ ! -e "$TOOLS/empty" ]; then
@@ -70,9 +85,16 @@ while [ -e "$TOOLS/slow" ]; do
 done
 mkdir -p "$1"
 printf 'fmt 0 1\nclippy 0 1\nbuild 0 1\ncargo 0 1\n' > "$1/results"
-echo 'test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' > "$1/cargo.txt"
+{
+  echo 'ok parts test, 1 s'
+  if [ ! -e "$TOOLS/partial" ]; then echo 'ok outside test, 1 s'; fi
+  echo 'test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
+  echo 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
+  echo 'all test programs passed, 1 s'
+} > "$1/cargo.txt"
 [ ! -e "$TOOLS/missing" ] || exit 0
-printf '| cargo | ok 7 passed, 0 failed | 1 s |\nCommit %s, 4 s in all. Outputs: %s\n' "$id" "$1" > "$1/summary.md"
+if [ -e "$TOOLS/mixed" ]; then echo '| cargo | FAILED |' > "$1/summary.md"; fi
+printf '| cargo | ok 7 passed, 0 failed | 1 s |\nCommit %s, 4 s in all. Outputs: %s\n' "$id" "$1" >> "$1/summary.md"
 [ ! -e "$TOOLS/fail" ]"#,
         );
         let p = Self {
@@ -136,16 +158,18 @@ printf '| cargo | ok 7 passed, 0 failed | 1 s |\nCommit %s, 4 s in all. Outputs:
         said
     }
 
-    fn watch(&self, branch: &str) -> Child {
-        let mut child = self
-            .command("watch")
-            .arg(branch)
-            .arg(self.tools.join("suite"))
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+    fn watch(&self, branch: &str) -> Watcher {
+        let mut child = Watcher(
+            self.command("watch")
+                .arg(branch)
+                .arg(self.tools.join("suite"))
+                .arg(self.tools.join("public"))
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
         wait(|| self.run("status", true).contains("ready"));
-        assert!(child.try_wait().unwrap().is_none());
+        assert!(child.0.try_wait().unwrap().is_none());
         child
     }
 
@@ -183,7 +207,7 @@ fn releases_land_and_checks_the_pinned_commit_after_main_moves() {
         p.run("land", false);
         s.git("commit -qm later --allow-empty");
         p.remove("slow");
-        assert!(watcher.wait().unwrap().success());
+        assert!(watcher.0.wait().unwrap().success());
         assert_eq!(
             read(&p.tools.join("runs")),
             format!("{}\n{}\n", p.base, p.work)
@@ -199,15 +223,18 @@ fn interrupted_verification_holds_new_work_until_repair() {
     play_on_one_terminal(|s| {
         let p = Pilot::new(s);
         p.mark("slow");
-        let mut watcher = p.watch("pefleet/a");
+        let watcher = p.watch("pefleet/a");
         p.run("land", true);
         wait(|| read(&p.tools.join("runs")).contains(&p.work));
-        watcher.kill().unwrap();
-        watcher.wait().unwrap();
+        drop(watcher);
         p.run("resume", false);
         p.remove("slow");
         p.mark("fail");
         wait(|| p.run("status", true).contains("interrupted"));
+        let record: serde_json::Value =
+            serde_json::from_str(&read(&p.main.join(".git/landing-pilot/current"))).unwrap();
+        let copy = PathBuf::from(record["clone"].as_str().unwrap());
+        std::fs::rename(&copy, copy.with_file_name("lost")).unwrap();
         p.run("resume", false);
         let status = p.run("status", true);
         assert!(
@@ -222,10 +249,12 @@ fn interrupted_verification_holds_new_work_until_repair() {
         s.run("tick");
         assert_eq!(s.status("blocked"), "park");
         p.remove("fail");
-        p.mark("missing");
-        p.run("verify", false);
-        p.run("guard", false);
-        p.remove("missing");
+        for problem in ["missing", "partial", "mixed"] {
+            p.mark(problem);
+            p.run("verify", false);
+            p.run("guard", false);
+            p.remove(problem);
+        }
         p.run("verify", true);
         p.run("guard", true);
         s.behave("blocked", "working");
@@ -240,11 +269,18 @@ fn stale_readiness_approval_and_missing_checks_cannot_land() {
     play_on_one_terminal(|s| {
         let p = Pilot::new(s);
         p.run("land", false);
-        let mut watcher = p.watch("pefleet/a");
-        watcher.kill().unwrap();
-        watcher.wait().unwrap();
+        let watcher = p.watch("pefleet/a");
+        assert!(
+            Command::new("kill")
+                .args(["-STOP", &watcher.0.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
         p.run("land", false);
-        let mut watcher = p.watch("pefleet/a");
+        drop(watcher);
+        p.run("land", false);
+        let watcher = p.watch("pefleet/a");
         write(&p.main.join("local"), "unrelated edits");
         p.run("land", false);
         assert_eq!(read(&p.main.join("local")), "unrelated edits");
@@ -255,6 +291,11 @@ fn stale_readiness_approval_and_missing_checks_cannot_land() {
         p.run("land", false);
         assert_eq!(s.tip("main"), p.base);
         write(&suite, &saved);
+        let public = p.tools.join("public");
+        let saved = read(&public);
+        write(&public, "#!/bin/sh\nexit 0\n");
+        p.run("land", false);
+        write(&public, &saved);
         assert!(
             !p.command("land")
                 .env("PEFLEET_STEP_COMMIT", &p.base)
@@ -274,8 +315,7 @@ fn stale_readiness_approval_and_missing_checks_cannot_land() {
         assert_ne!(s.tip("main"), p.base);
         assert_ne!(s.tip("main"), p.work);
         assert_eq!(s.git("log -1 --format=%s"), "competing");
-        watcher.kill().unwrap();
-        watcher.wait().unwrap();
+        drop(watcher);
     });
 }
 
@@ -288,6 +328,7 @@ fn only_a_reflow_on_the_current_parent_qualifies() {
             "# Intro\n\nOne two three four six.\n",
             "# Intro\n\nOne two\n\nthree four five.\n",
             "# Intro\n\nOne two  \nthree four five.\n",
+            "# Intro\n\nOne two\nthree four five.",
         ] {
             write(&p.main.join("../work/docs/PATTERN.md"), text);
             s.git("-C ../work commit -qam other --amend");
@@ -297,6 +338,10 @@ fn only_a_reflow_on_the_current_parent_qualifies() {
             "-C ../work restore --source={} docs/PATTERN.md",
             p.work
         ));
+        s.git("-C ../work add --chmod=+x docs/PATTERN.md");
+        s.git("-C ../work commit -qm mode --amend");
+        p.run("quick", false);
+        s.git("-C ../work add --chmod=-x docs/PATTERN.md");
         write(&p.main.join("../work/extra"), "extra");
         s.git("-C ../work add .");
         s.git("-C ../work commit -qm mixed --amend");
@@ -344,7 +389,7 @@ fn a_real_gate_supplies_the_approval_and_full_work_outlives_the_step() {
         assert!(p.run("status", true).contains("pending"));
         p.run("quick", false);
         p.remove("slow");
-        assert!(watcher.wait().unwrap().success());
+        assert!(watcher.0.wait().unwrap().success());
         p.run("guard", true);
     });
 }

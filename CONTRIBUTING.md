@@ -149,18 +149,20 @@ or on the mandatory release checks.
    new worktree. Drain prior work first. Setup does not repeat on an existing worktree.
 2. Only with separate permission to defer the suite for new trial goals, use private steps
    with the existing review and history checks and a personal gate. In the primary checkout
-   run `python3 HELPER watch pefleet/ID SUITE` in the foreground. Wait for ready with the
+   run `python3 HELPER watch pefleet/ID SUITE PUBLIC` in the foreground. PUBLIC is the
+   existing public-history check. Wait for ready with the
    exact proposed commit, then approve that commit with `pefleet approve ID`.
 3. The private land step holds `land`, checks `trunk/merged` and the local public-history
    safeguard, then runs a final check marked `# pefleet-changes: advances local main` that
-   calls `python3 HELPER land PUBLIC` from the goal worktree. PUBLIC names that safeguard.
+   calls `python3 HELPER land PUBLIC` from the goal worktree.
    Allow enough time for the checks within the extension timeout. Keep the normal steps,
    prompts, `suite/ran` and `trunk/land` intact for strict work. A quick run never earns
    `tested`. On refusal inspect the reason and return to the full procedure before landing.
 4. After the fast-forward the verifier runs SUITE on a detached copy of the approved commit.
    Check `python3 HELPER status`. The slot is free but new work waits for a full pass.
    After interruption check Git and any surviving processes, then run `python3 HELPER resume SUITE`
-   for pending work. If the watcher stopped before reservation, start it again.
+   for pending work. If the watcher stopped before reservation, start it again. At three
+   hours the verifier reports a failure. Let any surviving suite finish before retrying.
 5. On failure the goal owner inspects the logs and the proposed inverse diff against today's
    main. Repair separately under full review. Nothing reverts automatically. Run
    `python3 HELPER verify SUITE` on the repaired tip. To disable, stop selecting the private
