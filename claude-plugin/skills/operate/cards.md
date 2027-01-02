@@ -113,3 +113,9 @@ For other clauses use review (including a clear restatement), disagreement, new_
 ### Waiting for a condition
 
 If `pefleet help` lists `card --until`, give a named question or park card an `until` line as described under “Writing a card” in OPERATING.md. When only the person can resolve it, write `until: only the person can end this`. Only use `obsolete-if` if the event would make the question pointless. A `wait_changed` event asks you to check the current inbox. If it says a follower answer expired or the next move could not be checked, inspect `pefleet list` and check whether the daemon is running. Report the missing evidence without assuming the review changed. Show the reason if the evidence is missing or the card may be obsolete. Never treat the event, a chat reply or a closure proposal as permission to answer, close, approve or continue.
+
+In a [migration rehearsal](../../../docs/OPERATING.md#rehearse-inbox-migration),
+use pehq for the displayed external references. Never recreate a local
+card on outage. Only a separately authorized operator may redeem a review
+reservation with --from-answer pehq-TOKEN. Check decision_applied before
+any retry. Never infer a verdict from replacement text.

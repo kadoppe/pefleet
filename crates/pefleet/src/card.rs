@@ -1565,6 +1565,17 @@ pub(crate) fn external(e: &Engine, args: &[&str]) -> Done {
             .map_err(|_| "Expected a revision".to_string())
     };
     let result = match args {
+        [
+            "migrate",
+            op @ ("preflight" | "freeze" | "resume"),
+            file,
+            tail @ ..,
+        ] => exchange.migrate(
+            op,
+            tail,
+            &read_text(&e.settings, file, "migration manifest")?,
+        )?,
+        ["migrate", op, tail @ ..] => exchange.migrate(op, tail, "")?,
         ["init", _] | ["init", _, "--timeline", _, _] | ["status"] => exchange.status(),
         ["timeline", "sync"] => exchange.publish()?,
         ["timeline", "status"] => exchange.timeline_status()?,

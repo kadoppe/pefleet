@@ -1,5 +1,7 @@
 //! One private subscriber per producer. The lease never blocks the queue.
 //! Only bindings, fingerprints and collection receipts survive a command.
+mod migration;
+pub(crate) use migration::Proof;
 mod timeline;
 use crate::{
     drivers::{
@@ -28,6 +30,8 @@ const FILE: &str = "ledger.json";
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Ledger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    migration: Option<migration::Trial>,
     producer: String,
     owner: String,
     launchers: String,
@@ -212,7 +216,7 @@ impl<'a> Exchange<'a> {
             }
             ledger
         };
-        let this = Self {
+        let mut this = Self {
             e,
             dir,
             lease,
@@ -221,6 +225,24 @@ impl<'a> Exchange<'a> {
         };
         if init.is_some() {
             this.save()?
+        }
+        if this.migration_complete() {
+            let queue = e.store.read()?;
+            for r in &mut this.data.events {
+                if r.state == State::Reserved
+                    && let Some(binding) = this
+                        .data
+                        .cards
+                        .get(&r.card)
+                        .and_then(|v| v.first())
+                        .and_then(|b| b.target.as_ref())
+                    && queue
+                        .application(&binding.snapshot)
+                        .is_some_and(|a| a["reference"] == r.hash)
+                {
+                    r.state = State::Applied;
+                }
+            }
         }
         Ok(this)
     }
@@ -297,6 +319,12 @@ impl<'a> Exchange<'a> {
         goal: Option<&str>,
         local: bool,
     ) -> Result<Value, String> {
+        if self.data.migration.is_some() && !self.migration_complete() {
+            return Err("Finish the migration first".into());
+        }
+        self.submit(input, goal, local)
+    }
+    fn submit(&mut self, input: &str, goal: Option<&str>, local: bool) -> Result<Value, String> {
         let c = Card::parse(input)?;
         let existing = self.data.cards.get(&c.id);
         let retry = existing
@@ -549,6 +577,9 @@ impl<'a> Exchange<'a> {
         found.ok_or(HISTORY.into())
     }
     fn locate(&mut self, id: &str, rev: u64) -> Result<usize, String> {
+        if self.data.migration.is_some() && !self.migration_complete() {
+            return Err("Confirm the migration before delivery".into());
+        }
         let index = self
             .data
             .events

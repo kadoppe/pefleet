@@ -260,3 +260,12 @@ and stored history, and keep outstanding effects and replacements tied to
 their original stops. The peer does not emit this attestation. Local
 application receipts do not consume wait notifications. No default change,
 general card conversion, complete-view grant or cutover is included.
+
+## Sandbox migration boundary
+
+The owner chose to delete incompatible cards during migration, preserve
+answers and applied results independently, and reissue outstanding decisions
+in pehq. Unknown outcomes must remain fenced. The [sandbox procedure](docs/OPERATING.md#rehearse-inbox-migration)
+requires an explicit audience witness before removing any synthetic source.
+The pinned peer cannot retire a published card or import a historical reply.
+No production cutover is authorized.
