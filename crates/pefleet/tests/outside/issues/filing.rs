@@ -2,7 +2,7 @@
 use super::*;
 use crate::common::{root, script};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -18,6 +18,7 @@ fn draft() -> Value {
 struct Person {
     home: PathBuf,
     python: PathBuf,
+    path: PathBuf,
 }
 
 impl Person {
@@ -58,14 +59,18 @@ impl Person {
         );
         let helper = root().join("claude-plugin/skills/add-goals/scripts/file-issue.py");
         fs::copy(helper, home.join("file-issue.py")).unwrap();
-        Self { home, python }
+        Self {
+            path: home.clone(),
+            home,
+            python,
+        }
     }
 
     fn invoke(&self, args: &[&str], input: &Value) -> (i32, String) {
         let mut child = Command::new(&self.python)
             .env_clear()
             .env("HOME", &self.home)
-            .env("PATH", &self.home)
+            .env("PATH", &self.path)
             .env("GH_TOKEN", "ignored")
             .current_dir(&self.home)
             .args(["-I", "file-issue.py"])
@@ -216,6 +221,69 @@ fn direct() -> Value {
     request["repository_id"] = json!("R_1");
     request["publisher"] = json!("github:1");
     request
+}
+
+fn filing_with_git_ancestor(linked: bool, granted: bool) {
+    play_on_one_terminal(|s| {
+        let mut p = if granted {
+            Person::new(s)
+        } else {
+            Person::fresh(s)
+        };
+        let (action, input) = if granted {
+            ("file", draft())
+        } else {
+            ("direct", direct())
+        };
+        let args = [action, HERE];
+        let prefix = p.home.join("tools");
+        fs::create_dir_all(prefix.join(".git")).unwrap();
+        let bin = prefix.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let gh = if linked {
+            let target = prefix.join("Cellar/gh/2.108.0/bin/gh");
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            symlink("../Cellar/gh/2.108.0/bin/gh", bin.join("gh")).unwrap();
+            target
+        } else {
+            bin.join("gh")
+        };
+        fs::rename(p.home.join("gh"), &gh).unwrap();
+
+        p.path = PathBuf::from("tools/bin");
+        assert_eq!(p.call(&args, &input, 1).trim(), "Stopped: unsafe PATH");
+        p.path = bin;
+        let store = p.home.join(".config/.git");
+        write(&store, "gitdir: elsewhere");
+        assert_eq!(p.call(&args, &input, 1).trim(), "Stopped: checkout");
+        fs::remove_file(store).unwrap();
+        let helper = p.home.join("file-issue.py");
+        let source = prefix.join("file-issue.py");
+        fs::rename(&helper, &source).unwrap();
+        symlink(&source, &helper).unwrap();
+        assert_eq!(p.call(&args, &input, 1).trim(), "Stopped: checkout");
+        fs::remove_file(&helper).unwrap();
+        fs::rename(source, helper).unwrap();
+        assert!(p.call(&["history"], &Value::Null, 0).is_empty());
+        assert!(!p.home.join("started").exists());
+
+        assert_eq!(p.call(&args, &input, 0).trim(), format!("{URL} github:1"));
+        assert_eq!(read(&p.home.join("started")), gh.to_str().unwrap());
+        assert!(p.call(&args, &input, 1).contains("duplicate"));
+        assert_eq!(p.posts(), 1);
+    });
+}
+
+#[test]
+fn homebrew_link_under_git() {
+    filing_with_git_ancestor(true, false);
+    filing_with_git_ancestor(true, true);
+}
+
+#[test]
+fn ordinary_gh_under_git() {
+    filing_with_git_ancestor(false, true);
+    filing_with_git_ancestor(false, false);
 }
 
 #[test]
