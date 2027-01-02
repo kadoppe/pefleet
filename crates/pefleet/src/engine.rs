@@ -550,7 +550,36 @@ impl Engine {
             None
         };
         before_write(&before, &queue)?;
+        let mut queue = queue;
         if queue != before {
+            // Preserve the exact source before replacing the queue. A later
+            // notification may repeat, or outlive both the card and the goal.
+            if (taken.is_some() || saved.is_some())
+                && let Event::Approve { goal, .. }
+                | Event::Reject { goal, .. }
+                | Event::Continue { goal, .. }
+                | Event::Accept { goal, .. } = event
+                && let Some(previous) = before.goal(goal)
+                && let Ok((dir, _)) = self.settings.exchange()
+            {
+                use crate::monitor::wake::digest;
+                let snapshot = digest(json!(previous.json()).to_string());
+                if dir.join(format!("watch-{snapshot}")).is_file() {
+                    let source = match taken {
+                        Some(t) if !t.preparing => {
+                            crate::cards::answer_ref(&t.card, &self.settings)
+                                .map(|r| (digest(r), Some(crate::cards::id(&t.card))))
+                        }
+                        None if saved.flatten().is_some() => {
+                            Some((digest(json!([event, saved]).to_string()), None))
+                        }
+                        _ => None,
+                    };
+                    if let Some((reference, card)) = source {
+                        queue.record_application(event, snapshot, reference, card, now);
+                    }
+                }
+            }
             #[expect(
                 clippy::disallowed_methods,
                 reason = "this is where a decision gets into the queue"

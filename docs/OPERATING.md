@@ -1657,3 +1657,74 @@ the previous reply available. A changed stop can leave a registration
 unresolved, so compare that ID with the person's pehq view before retiring
 the producer. A held chat conflict still permits reading the original
 answer and preserves any earlier reservation or completion.
+
+### Private decision timeline
+
+Use only synthetic data and a new private installation with the Rust peer
+at `8fc109626272c2aa254c0684df505ddcf5c67aed`. This trial covers **one
+review card** and its revisions per producer. The goal incarnation is
+`g` followed by the original wait_id. A standalone review has a null goal.
+Do not use an existing ledger, migrate a queue or give a worker human
+authority. A v1 subscription alone cannot supply a timeline.
+
+1. In addition to register and subscribe above, the administrator supplies
+   three fixed launchers. `facts` and `seal` each receive JSON null. The
+   first returns the authorized source below. The second independently
+   attests the exact complete bytes with their lowercase SHA-256 hex digest
+   without a newline. It must check the authoritative tail and recipient
+   independently. Hashing whatever was fetched cannot detect missing rows.
+   Freeze this source during publication. Keep the same producer, authority,
+   store and source generation for the lifetime of the installation.
+2. `append` receives one v2 event. The administrator must check the whole
+   event against the authorized source, current access and exact binding,
+   then call `pehq DB append` with independently assigned authority on FD 3
+   as specified in pehq RUST.md. Use exactly one assigned audience. For an
+   answer, require proof of the original human submission, intended recipient
+   and matching channel before granting that operation. Never give the
+   producer a general human launcher. The synthetic tests use fixed
+   authorities. There is no production attestation service in this trial.
+3. In the original operator session run
+   `pefleet card --external init PRODUCER --timeline RECIPIENT AUDIENCE`.
+   These aliases constrain comparison. They grant no rights. Supply the
+   proposal record before `pefleet card --external register FILE [--goal ID]`.
+   For an existing **local** unanswered goal card instead run
+   `pefleet card --external timeline bind FILE --goal ID` with its authorized
+   v1 review summary and matching title. This pins the local card and stop
+   without submitting a second question. Repeat for each revision.
+4. For external reviews, collect all pages with ordinary external sync first.
+   Run `pefleet card --external timeline sync` to check the entire source
+   before sending, then replay immutable events in order. Use
+   `pefleet card --external timeline status` for local counts of planned
+   rows only. Acknowledgement means storage. Neither command attests
+   completeness or applies a decision.
+5. On missing rows, conflicting replies, changed work or uncertain writes,
+   stop new submissions. Restore the same connection, authority, queue,
+   ledger and source. Reconcile every revision, answer and effect before
+   retrying unchanged. Leave viewing disabled on unresolved differences.
+   Only an independent reader reconciling all source records and stored
+   events under a stable snapshot can authorize a complete view. Counts
+   cannot detect consistent rollback.
+
+#### Private source for the trial
+
+See the [synthetic examples](../crates/pefleet/tests/outside/inbox/pehq/local/producer.rs).
+This local input is separate from pehq's versioned contract. Use a UTF-8
+object containing producer, recipient, audience, goal (null or incarnation,
+safe name and optional issue), and rows. Each row has a unique, stable,
+audience-safe id, consecutive seq from 1, revision, at (actual Unix seconds
+in increasing order) and fact. Use opaque aliases valid as pehq IDs. The
+answer row ID also identifies its decision. Omit secrets and private text.
+
+| fact kind | Required source |
+| --- | --- |
+| proposal | Exact v1 review card object, scope, validity and purpose. For a correction of an active decision include replacement with supersedes, previousDecision and changeSummary. Revision 1 starts the card. Later proposals advance by one. |
+| question, clarification, defer, wait, retry | Authorized text about the current proposal. A transport retry adds no event. |
+| answer | Original channel (inbox or chat), recipient and exact choice (approve or decline). Optional reason only from that person. For external inbox include reference equal to the v1 event ID. For chat use a stable submission ID as the row ID. |
+| local inbox answer | Use the same answer kind with reference equal to the taken answer_ref and its exact text and time. For a directly settled verdict the independent authority must attest the exact decision fingerprint in the application record. |
+| execution | Answer row ID in answer and an explicit check. Omit at. The matching local queue transition supplies time and result. An execution can share the answer's second. |
+| verification | Execution row ID in execution, separate evidence strings and boolean passed. |
+
+Free text outside the two choices, an isolated question without a proposal,
+withdrawal without replacement and unverifiable history need reconciliation.
+Do not fabricate choices, reasons, checks or dates. Keep private launcher
+output below 2 MiB and operations within ten seconds each.

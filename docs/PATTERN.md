@@ -2682,3 +2682,15 @@ decision during an outage. Keep a receipt and replay the original event to
 read it. The cost is another scan of a small history. If that history cannot
 be verified, wait for recovery. An interrupted response still needs a person
 to check what happened.
+
+## Recording a decision across inboxes
+
+The registration binds one proposal to one stop. The answer subscription
+does not identify a human channel or establish what else happened. A
+separate authority supplies the ordered facts and attests the tail. Save
+the source and event fingerprints and recording times before append so a
+lost receipt can be retried without retaining a second answer store.
+A watched local transition carries its source fingerprint in the same
+queue replacement. This survives interruption between settlement and
+notification, even when nobody collected the notification. A later
+correction can replace a decision without undoing its effects.

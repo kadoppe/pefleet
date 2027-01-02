@@ -46,6 +46,7 @@
 | `monitor attach STATE [GENERATION yes\|no]` | [Original operator setup](OPERATING.md#chat-and-inbox). Use the canonical queue directory. Only pass a generation and decision for the one-time migration question |
 | `inbox --here --external`, `card --external status` | Show [external references](OPERATING.md#private-external-cards) and collection status for the bound operator |
 | `card --external init PRODUCER`, `card --external register FILE [--goal ID]`, `card --external drain` | Bind one private producer, submit a v1 card or stop new submissions |
+| `card --external init PRODUCER --timeline RECIPIENT AUDIENCE`, `card --external timeline bind FILE --goal ID`, `card --external timeline sync`, `card --external timeline status` | [Synthetic review trial](OPERATING.md#private-decision-timeline). A watched local decision adds its source fingerprint, time, action and state under card_applications_v1 in queue.json. |
 | `card --external sync`, `card --external take ID REV [--again]`, `card --external reconcile ID REV FILE` | Collect one page, read one external answer or coordinate a response without approving work |
 | `card --reconcile [--goal] NAME FILE` | [Compare answers](OPERATING.md#chat-and-inbox) in the original conversation. Read JSON from FILE or standard input with `-`. No approval or execution |
 | `wait --follow --json [--timeout-min N]` | [Subscribe to queue events](OPERATING.md#collecting-batches) with monitoring on. With a limit, return one pending batch or timeout. A bounded call can replay an outstanding batch even after monitoring stops |

@@ -21,6 +21,40 @@ pub struct Queue {
 /// The only form of the queue that there has been so far
 const VERSION: f64 = 1.0;
 
+impl Queue {
+    /// Preserve the association in the same replacement as the transition.
+    /// A stop can settle only once. Never replace an earlier receipt.
+    pub fn record_application(
+        &mut self,
+        event: &crate::Event,
+        stop: String,
+        reference: String,
+        card: Option<String>,
+        at: Time,
+    ) {
+        use crate::Event;
+        let (goal, action) = match event {
+            Event::Approve { goal, .. } => (goal, "approved"),
+            Event::Reject { goal, .. } => (goal, "rejected"),
+            Event::Accept { goal, .. } => (goal, "accepted"),
+            Event::Continue { goal, .. } => (goal, "continued"),
+            _ => return,
+        };
+        let Some(current) = self.goal(goal) else {
+            return;
+        };
+        let receipt = serde_json::json!({"reference":reference,"card":card,"at":at,"action":action,"state":current.status_text()});
+        if let Some(entries) = self
+            .top
+            .entry("card_applications_v1")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+        {
+            entries.entry(stop).or_insert(receipt);
+        }
+    }
+}
+
 /// Fails if this pefleet does not know the form of the queue, because it could misread anything in there. A queue
 /// without a version has the first one: people and tests leave it out.
 pub(crate) fn check_version(queue: &Value) -> Result<(), String> {
@@ -73,6 +107,10 @@ impl Queue {
 
     pub fn goals(&self) -> &[Goal] {
         &self.goals
+    }
+
+    pub fn application(&self, stop: &str) -> Option<&Value> {
+        self.top.get("card_applications_v1")?.get(stop)
     }
 
     pub fn goal(&self, id: &str) -> Option<&Goal> {
