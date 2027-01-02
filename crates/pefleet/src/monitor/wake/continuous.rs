@@ -43,7 +43,7 @@ pub(super) struct Continuous {
 #[serde(deny_unknown_fields)]
 pub(super) struct Hints {
     pub attempts: u8,
-    pub settled_process: bool,
+    pub exited: Option<(i64, u64)>,
     pub warned: bool,
     pub manual: bool,
     pub disconnected: bool,
@@ -124,9 +124,10 @@ impl Continuous {
         let Some(clock) = crate::asleep::sample() else {
             return false;
         };
+        let at = now();
         Reminder {
             attempts: h.attempts,
-            elapsed: now().saturating_sub(s.sent),
+            elapsed: at.saturating_sub(s.sent),
             remaining_ms: s.deadline_ms.saturating_sub(clock.total),
             unread: s.phase == Phase::Sent
                 && !s.records.contains_key(&s.batch)
@@ -135,7 +136,9 @@ impl Continuous {
                 && self.suspended.is_none()
                 && clock.total >= s.began_ms
                 && s.sent != 0,
-            settled_process: h.settled_process,
+            since_exit: h
+                .exited
+                .map(|(wall, ms)| (at.saturating_sub(wall), clock.total.saturating_sub(ms))),
         }
         .due()
     }
@@ -202,7 +205,7 @@ impl Run {
                 h.attempts = 0;
                 h.warned = false;
                 h.disconnected = false;
-                h.settled_process = false;
+                h.exited = None;
             }
             self.turn.clear();
             c.reconciling = false;
@@ -358,7 +361,9 @@ pub fn recover(e: &Engine, run: &str, generation: &str, action: &str) -> Result<
         let c = s.continuous.as_mut().ok_or(GAP)?;
         s.version = 3;
         let h = c.hints.get_or_insert_with(Hints::default);
-        h.stage = Some(stage);
+        if c.retry_at.is_none() || failed.is_some() {
+            h.stage = Some(stage);
+        }
         h.warned |= c.suspended.is_some() && s.sent != 0;
         c.suspended = None;
         let warn = failed.is_some() && !h.disconnected;

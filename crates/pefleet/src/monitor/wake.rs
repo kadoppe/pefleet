@@ -487,7 +487,7 @@ pub fn dispatch(
             s.sent = now();
             if let Some(h) = s.continuous.as_mut().and_then(|c| c.hints.as_mut()) {
                 h.attempts = 1;
-                h.settled_process = false;
+                h.exited = None;
             }
         }
         (Phase::Sent, "retry") if s.continuous.as_ref().is_some_and(|c| c.due(&s)) => {
@@ -497,7 +497,7 @@ pub fn dispatch(
                 .and_then(|c| c.hints.as_mut())
                 .ok_or(GAP)?;
             h.attempts = 2;
-            h.settled_process = false;
+            h.exited = None;
             s.phase = Phase::Reserved;
         }
         (Phase::Reserved, "verify")
@@ -515,7 +515,7 @@ pub fn dispatch(
             if s.continuous.as_ref().is_some_and(Continuous::hint) =>
         {
             if let Some(h) = s.continuous.as_mut().and_then(|c| c.hints.as_mut()) {
-                h.settled_process = true;
+                h.exited = crate::asleep::sample().map(|clock| (now(), clock.total));
                 if action == "unknown" {
                     h.stage = Some(continuous::Stage::Submit);
                 }
@@ -553,7 +553,7 @@ pub fn collect(e: &Engine, run: &str, notice: &str, batch: &str) -> Result<Value
         return Err(GAP.into());
     }
     if let Some(h) = s.continuous.as_mut().and_then(|c| c.hints.as_mut()) {
-        h.settled_process = false;
+        h.exited = None;
     }
     s.token = id()?;
     if s.sent == 0 {

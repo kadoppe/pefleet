@@ -2142,7 +2142,10 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
                 ["inspect"] => say(&wake::inspect(engine)?.to_string()),
                 ["revoke", run] => wake::revoke(engine, run)?,
                 ["recover", run, generation, action] => {
-                    wake::recover(engine, run, generation, action)?
+                    wake::recover(engine, run, generation, action)?;
+                    if action.starts_with("auto-") || action.starts_with("failed-") {
+                        say(&wake::inspect(engine)?["retry_at"].to_string());
+                    }
                 }
                 ["collect", run, notice] => say(&wait::collect(engine, run, notice)?.to_string()),
                 ["finish", run, notice, token, items @ ..] => {

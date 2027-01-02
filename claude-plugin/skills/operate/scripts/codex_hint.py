@@ -46,6 +46,8 @@ class Local:
         self.socket = socket_identity(self.path)
         self.codex = codex
         self.binary = identity(codex)
+        self.helpers = (Path(__file__), Path(__file__).with_name("codex_wake.py"))
+        self.scripts = tuple(map(identity, self.helpers))
         self.sequence = 0
         self.reply = None
         self.checking_offer = False
@@ -130,7 +132,8 @@ class Local:
     def check(self):
         require(self.attached and not self.reader.at_eof() and not self.writer.is_closing()
                 and socket_identity(self.path) == self.socket
-                and identity(self.codex) == self.binary, "Local connection changed")
+                and identity(self.codex) == self.binary
+                and tuple(map(identity, self.helpers)) == self.scripts, "Local connection changed")
 
     def detach(self):
         self.stopping = True
@@ -476,30 +479,44 @@ class Advisory(Watch):
             await self.task
             require(self.error and not self.host.stopping, "Continuous hints stopped")
             print(f"{self.stage}: {self.error}", file=sys.stderr, flush=True)
-            try:
-                await self.restart()
-            except Exception:
-                await self.stop()
-                await self.report_loss("failed-" + self.stage)
-                raise
+            await self.restart()
 
     async def restart(self):
-        # The listener has been reaped. Reporting loss grants no input authority.
+        # A cancelled RPC may leave a late response in the old pump. Discard
+        # the connection, but retain every identity pinned before the loss.
         host = self.host
-        require(await self.report_loss("auto-" + self.stage), "Recovery blocked. Check monitor inspect")
-        if not host.attached or host.pump.done():
+        retry_at = await self.report_loss("auto-" + self.stage)
+        for _ in range(2):
+            require(type(retry_at) is int, "Recovery stopped. Check monitor inspect")
+            delay = retry_at - int(time.time())
+            require(delay <= 15, "Recovery clock changed")
             host.writer.close()
             host.pump.cancel()
             await asyncio.gather(host.pump, return_exceptions=True)
-            require(not host.stopping and socket_identity(host.path) == host.socket
-                    and identity(host.codex) == host.binary, "Host identity changed")
+            for _ in range(delay):
+                require(not host.stopping, "Helper stopped")
+                await asyncio.sleep(1)
+            require(not host.stopping and self.identities == tuple(map(identity, self.paths))
+                    and socket_identity(host.path) == host.socket
+                    and identity(host.codex) == host.binary
+                    and tuple(map(identity, host.helpers)) == host.scripts, "Host identity changed")
             host.attached = self.attachment = object()
             self.stage = "connect"
-            await asyncio.wait_for(host.connect(), 5)
-        self.phase = "listening"
-        self.batch = self.error = None
-        await self.replace_reader()
-        self.task = asyncio.create_task(self.listen())
+            try:
+                await asyncio.wait_for(host.connect(), 5)
+                self.phase = "listening"
+                self.batch = self.error = None
+                self.stage = "status"
+                await self.replace_reader()
+            except Exception:
+                await self.stop()
+                require(not host.stopping, "Helper stopped")
+                print(f"{self.stage} failed during recovery", file=sys.stderr, flush=True)
+                retry_at = await self.report_loss("failed-" + self.stage)
+                continue
+            self.task = asyncio.create_task(self.listen())
+            return
+        raise Unavailable("Recovery stopped. Check monitor inspect")
 
     async def settled(self, state=None):
         if state is None:
@@ -573,6 +590,7 @@ class Advisory(Watch):
             if not await self.ready_to_send(sequence):
                 continue
             if retry:
+                sequence = self.host.activity
                 try:
                     await self.command("dispatch", self.run, self.notice, "verify")
                 except Unavailable:

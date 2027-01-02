@@ -127,6 +127,11 @@ def serve(server):
         conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                      b"Connection: Upgrade\r\nSec-WebSocket-Accept: " +
                      base64.b64encode(hashlib.sha1(key).digest()) + b"\r\n\r\n")
+        if Path("fail_handshake").exists():
+            Path("fail_handshake").unlink()
+            threading.Thread(target=serve, args=(server,), daemon=True).start()
+            emit("unavailable")
+            return
         reads = 0
         while True:
             frame = stream.read(2)
@@ -170,13 +175,14 @@ def serve(server):
                     Path("reads").write_text(str(reads))
                     if Path("interrupt").exists():
                         Path("interrupt").unlink()
+                        Path("fail_handshake").touch()
                         threading.Thread(target=serve, args=(server,), daemon=True).start()
                         emit("interrupted")
                         return
                     if Path("disconnect").exists():
-                        if not Path("lost").exists():
-                            Path("lost").touch()
-                            threading.Thread(target=serve, args=(server,), daemon=True).start()
+                        if mode == "shared":
+                            # Simulate loss of the entire helper, not only its socket.
+                            helper_process.terminate()
                         return
                 if reads == 1 and mode == "cycle":
                     for switch in ("off", "on"):
@@ -196,7 +202,12 @@ def serve(server):
             data = json.dumps({"id": request["id"], "result": result}).encode()
             frame = (b"\x81~" + len(data).to_bytes(2, "big") + data if len(data) >= 126
                      else bytes([129, len(data)]) + data)
-            if method == "thread/read" and reads == 1:
+            deferred = (method == "thread/read" and Path("defer_reminder").exists()
+                        and any(Path(state).glob("codex-hint-*-2")))
+            if deferred:
+                Path("defer_reminder").unlink()
+                emit("deferred")
+            if method == "thread/read" and (reads == 1 or deferred):
                 event = json.dumps({"method": "turn/completed", "params": {"threadId": owner}})
                 frame += bytes([129, len(event)]) + event.encode()
             conn.sendall(frame)
@@ -266,8 +277,15 @@ hint.run()
 """, str(helper.parent)]
     elif mode != "consent":
         args.append("--allow-paid-notice")
-    result = subprocess.run(args, timeout=40, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL if mode == "shared" else None)
-    if mode == "shared" and Path("disconnect").exists():
-        restart(server, args)
-    sys.exit(result.returncode)
+    if mode == "shared":
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as helper_process:
+            try:
+                status = helper_process.wait(timeout=55)
+            finally:
+                if helper_process.poll() is None:
+                    helper_process.kill()
+                    helper_process.wait()
+        if Path("disconnect").exists():
+            restart(server, args)
+        sys.exit(status)
+    sys.exit(subprocess.run(args, timeout=40, stdin=subprocess.DEVNULL).returncode)

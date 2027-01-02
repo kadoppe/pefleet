@@ -231,14 +231,16 @@ pub struct Reminder {
     pub elapsed: i64,
     pub remaining_ms: u64,
     pub unread: bool,
-    pub settled_process: bool,
+    pub since_exit: Option<(i64, u64)>,
 }
 
 impl Reminder {
     pub fn due(&self) -> bool {
         self.attempts == 1
             && self.unread
-            && self.settled_process
+            && self
+                .since_exit
+                .is_some_and(|(seconds, ms)| seconds >= 120 && ms >= 120_000)
             && (120..600).contains(&self.elapsed)
             && (1..=480_000).contains(&self.remaining_ms)
     }

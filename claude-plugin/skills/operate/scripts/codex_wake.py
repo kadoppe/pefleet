@@ -389,9 +389,11 @@ class Watch:
             process = await asyncio.create_subprocess_exec(
                 self.program, "monitor", "recover", self.run, str(self.generation), action,
                 cwd=self.cwd, env=self.env, stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             try:
-                return await asyncio.wait_for(process.wait(), 10) == 0
+                data, _ = await asyncio.wait_for(process.communicate(), 10)
+                if not process.returncode and data:
+                    return json.loads(data)
             finally:
                 end_child(process)
                 await process.wait()

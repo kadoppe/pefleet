@@ -1492,8 +1492,13 @@ fn shared_cli_recovers_after_confirmed_quiet_disconnect() {
         let receipt = host.hear("receipt");
         write(&s.dir().join("interrupt"), "");
         host.hear("interrupted");
+        host.hear("unavailable");
+        s.wait_until("reconnect failure stage", || {
+            inspect(s)["stage"] == "connect"
+        });
         assert_eq!(sample(s)["collected"]["id"], receipt);
         correct(s, "During recovery");
+        s.wait_until("reader restored", || inspect(s)["generation"] == 2);
         host.hear("hint");
         assert_eq!(host.hear("answer"), "During recovery");
         assert_ne!(host.hear("receipt"), receipt);
@@ -1513,20 +1518,55 @@ fn shared_cli_retries_only_one_unread_hint() {
         host.hear("hint");
         s.wait_until("ambiguous send accounted", || inspect(s)["phase"] == "sent");
         assert_eq!(inspect(s)["hint_due"], false);
-        let path = s.home().join("monitor-wake.json");
-        let mut saved: Value = serde_json::from_str(&read(&path)).unwrap();
-        saved["sent"] = json!(now() - 121);
-        saved["deadline_ms"] = json!(saved["deadline_ms"].as_u64().unwrap() - 121000);
-        let replacement = path.with_extension("new");
-        fs::copy(&path, &replacement).unwrap();
-        write(&replacement, &saved.to_string());
-        fs::rename(replacement, &path).unwrap();
+        let age_offer = |after_exit| {
+            let path = s.home().join("monitor-wake.json");
+            let mut saved: Value = serde_json::from_str(&read(&path)).unwrap();
+            saved["sent"] = json!(now() - 121);
+            saved["deadline_ms"] = json!(saved["deadline_ms"].as_u64().unwrap() - 121000);
+            if after_exit {
+                let exited = &mut saved["continuous"]["hints"]["exited"];
+                exited[0] = json!(now() - 121);
+                exited[1] = json!(exited[1].as_u64().unwrap().saturating_sub(121000));
+            }
+            let replacement = path.with_extension("new");
+            fs::copy(&path, &replacement).unwrap();
+            write(&replacement, &saved.to_string());
+            fs::rename(replacement, &path).unwrap();
+        };
+        // A long chat can delay the first submission well past reservation.
+        age_offer(false);
+        assert_eq!(inspect(s)["hint_due"], false);
+        write(&s.dir().join("defer_reminder"), "");
+        age_offer(true);
+        host.hear("deferred");
         host.hear("hint");
         s.wait_until("last attempt", || inspect(s)["phase"] == "sent");
         let state = inspect(s);
         assert_eq!(state["attempts"], 2);
         assert_eq!(state["hint_due"], false);
         assert!(state["pending"].is_object());
+        let ids = format!(
+            "{} {}",
+            state["run"].as_str().unwrap(),
+            state["notice"].as_str().unwrap()
+        );
+        let offer: Value = serde_json::from_str(&s.run(&format!("monitor collect {ids}"))).unwrap();
+        s.run("card --take --goal search");
+        s.run(&format!(
+            "monitor finish {ids} {} pending",
+            offer["token"].as_str().unwrap()
+        ));
+        // A submitted chat turn can take the next answer before reading the offer.
+        correct(s, "Already taken");
+        host.hear("hint");
+        s.wait_until("second offer", || inspect(s)["phase"] == "sent");
+        s.run("card --take --goal search");
+        age_offer(true);
+        s.wait_until("reminder held", || inspect(s)["hint_held"] == true);
+        let reads = s.dir().join("reads");
+        let previous = read(&reads);
+        s.wait_until("check after hold", || read(&reads) != previous);
+        assert_ne!(inspect(s)["phase"], "sent");
         s.run(&format!(
             "monitor revoke {}",
             state["run"].as_str().unwrap()

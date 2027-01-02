@@ -17,9 +17,11 @@ Each case in `monitor.json` gives the `queue`, the monitoring state `before`, th
 
 With `cursorunavailable`, `unread` means a card has an untaken operator reply eligible for a notice even though delivery cannot be checked. The first warning is `stalled`. A later `collectionunknown` notice sets the same `replies` flag as a normal reply notice.
 
+The pairs in `wake.json` give a watch state and the expected offer decision. Each pair in `reminder.json` gives the attempt count, wall time elapsed in seconds, milliseconds left on the original deadline, unread and process exit evidence, and whether a reminder is due.
+
 ## A case
 
-Every file except `monitor.json`, `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
+Every file except `monitor.json`, `wake.json`, `reminder.json`, `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
 
 ```json
 {

@@ -1,9 +1,11 @@
 [
-  [{"attempts":1,"elapsed":119,"remaining_ms":480000,"unread":true,"settled_process":true},false],
-  [{"attempts":1,"elapsed":120,"remaining_ms":480001,"unread":true,"settled_process":true},false],
-  [{"attempts":1,"elapsed":120,"remaining_ms":480000,"unread":true,"settled_process":true},true],
-  [{"attempts":1,"elapsed":600,"remaining_ms":1,"unread":true,"settled_process":true},false],
-  [{"attempts":2,"elapsed":121,"remaining_ms":479000,"unread":true,"settled_process":true},false],
-  [{"attempts":1,"elapsed":121,"remaining_ms":479000,"unread":false,"settled_process":true},false],
-  [{"attempts":1,"elapsed":121,"remaining_ms":479000,"unread":true,"settled_process":false},false]
+  [{"attempts":1,"elapsed":200,"remaining_ms":400000,"unread":true,"since_exit":[119,120000]},false],
+  [{"attempts":1,"elapsed":200,"remaining_ms":400000,"unread":true,"since_exit":[120,119999]},false],
+  [{"attempts":1,"elapsed":119,"remaining_ms":480000,"unread":true,"since_exit":[120,120000]},false],
+  [{"attempts":1,"elapsed":120,"remaining_ms":480001,"unread":true,"since_exit":[120,120000]},false],
+  [{"attempts":1,"elapsed":120,"remaining_ms":480000,"unread":true,"since_exit":[120,120000]},true],
+  [{"attempts":1,"elapsed":600,"remaining_ms":1,"unread":true,"since_exit":[120,120000]},false],
+  [{"attempts":2,"elapsed":121,"remaining_ms":479000,"unread":true,"since_exit":[120,120000]},false],
+  [{"attempts":1,"elapsed":121,"remaining_ms":479000,"unread":false,"since_exit":[120,120000]},false],
+  [{"attempts":1,"elapsed":121,"remaining_ms":479000,"unread":true,"since_exit":null},false]
 ]
