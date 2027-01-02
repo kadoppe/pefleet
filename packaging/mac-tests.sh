@@ -71,7 +71,13 @@ case "$role" in
     partition ;;
   candidate-outside)
     cargo build "${options[@]}" -p pefleet-extensions
-    check -p pefleet --test outside ;;
+    # Preserve --no-fail-fast across programs. A failed step cannot
+    # produce a receipt or reach the workflow's later probe and fallback.
+    check -p pefleet --test outside || {
+      record_failure "$?"
+      check -p pefleet-extensions --test outside
+      exit "$failed"
+    } ;;
   remaining) check -p pefleet-extensions --test outside ;;
   matched)
     check -p pefleet-extensions --test outside -- start:: | tee "$tmp/log"

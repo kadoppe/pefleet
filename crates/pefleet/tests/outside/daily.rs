@@ -139,6 +139,9 @@ fn the_mac_runs_the_version_test_even_on_a_match() {
 echo "$*" >> calls
 echo "test start::the_program_says_its_version_and_refuses_an_unknown_name ... ok"
 for i in 1 2 3 4 5 6; do echo "test start::case$i ... ok"; done
+case "$FAIL" in
+  101|130) case "$*" in *"-p pefleet --test outside"*) exit "$FAIL" ;; esac; exit 0 ;;
+esac
 exit "$FAIL""#,
     );
     let run = |part: &str, fail: &str| {
@@ -179,6 +182,8 @@ exit "$FAIL""#,
     assert!(missed.contains("--test outside") && !missed.contains("start::"));
     run("remaining", "1");
     run("candidate-outside", "1");
+    assert!(run("candidate-outside", "101").contains("-p pefleet-extensions --test outside"));
+    assert!(!run("candidate-outside", "130").contains("-p pefleet-extensions --test outside"));
     run("matched", "1");
 }
 
