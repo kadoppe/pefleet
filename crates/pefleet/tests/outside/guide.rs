@@ -426,3 +426,205 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
         assert_eq!(read(&skill), "unstaged");
     });
 }
+
+#[test]
+fn instruction_linters_compare_the_same_index_and_report_independent_results() {
+    use crate::common::{script, write};
+    use std::process::Command;
+
+    play_on_one_terminal(|s| {
+        s.repository();
+        let dir = s.dir();
+        for name in [
+            "add-goals",
+            "give-feedback",
+            "guide",
+            "learn",
+            "operate",
+            "setup",
+        ] {
+            write(
+                &dir.join(format!("claude-plugin/skills/{name}/SKILL.md")),
+                "staged",
+            );
+        }
+        write(&dir.join("CLAUDE.md"), "Rules");
+        std::os::unix::fs::symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
+        write(&dir.join("mise.toml"), "pin");
+        let lock = dir.join("mise.skills.lock");
+        write(&lock, "locked");
+        write(&dir.join("mise.skills.toml"), "pins");
+        let deps = dir.join(".mise/locks/mise.skills/npm-skillland-validator/1.2.3");
+        write(&deps.join("aube-lock.yaml"), "  yaml@4.5.6:\n");
+        write(&deps.join("package.json"), "{}");
+        s.git("add claude-plugin CLAUDE.md AGENTS.md mise.toml mise.skills.toml mise.skills.lock .mise");
+        write(&lock, "edited");
+        write(&dir.join("claude-plugin/skills/guide/SKILL.md"), "edited");
+        write(&dir.join("claude-plugin/skills/local/SKILL.md"), "private");
+        script(
+            &dir.join("mise"),
+            r#"#!/bin/bash
+[[ $MISE_OFFLINE == true && $MISE_AUTO_INSTALL == false ]] || exit 2
+if [[ $1 == config ]]; then
+  if [[ $5 == tools.node ]]; then echo 7.8.9; else echo 1.2.3; fi
+  exit
+fi
+[[ $* == "-E skills --locked where "* && $(cat mise.skills.lock) == locked ]] || exit 2
+touch "$0.called"
+[[ ! -e "$0.missing" ]] || exit 2
+dirname "$0"
+"#,
+        );
+        script(
+            &dir.join("agnix"),
+            r#"#!/bin/bash
+if [[ $1 == --version ]]; then echo 'agnix 1.2.3'; exit; fi
+[[ $(cat claude-plugin/skills/guide/SKILL.md) == staged ]] || exit 2
+if [[ $WARN == timeout ]]; then exit 142; fi
+diagnostics='[]'
+if [[ $WARN != 0 ]]; then diagnostics='[{"level":"warning","file":"CLAUDE.md","line":1,"rule":"demo","message":"check"}]'; fi
+if [[ $WARN == inconsistent ]]; then WARN=0; fi
+echo "{\"files_checked\":8,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"diagnostics\":$diagnostics}"
+"#,
+        );
+        let package = dir.join("node_modules/@skillland/validator/package.json");
+        let yaml = dir.join("node_modules/yaml/package.json");
+        write(
+            &package,
+            r#"{"name":"@skillland/validator","version":"1.2.3"}"#,
+        );
+        write(&yaml, r#"{"name":"yaml","version":"4.5.6"}"#);
+        let node = dir.join("bin/node");
+        std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+        script(
+            &node,
+            r#"#!/bin/bash
+if [[ $1 == --version ]]; then cat "$0.version"; exit; fi
+[[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
+[[ $(cat "$3/guide/SKILL.md") == staged && ! -e "$3/local" ]] || exit 2
+findings=$(cat "$0.findings")
+if [[ $findings == object ]]; then
+  printf '{'; end='}'; findings='[]'
+else
+  printf '['; end=']'
+fi
+for path in "$3"/*; do
+  printf '%s' "$comma"
+  if [[ $end == '}' ]]; then printf '"%s":' "$path"; fi
+  printf '{"path":"%s","report":{"stats":{"files":1},"findings":%s,"blocked":[],"skipped":[]}}' "$path" "$findings"
+  comma=,
+done
+printf '%s\n' "$end"
+if [[ $findings == *'"error"'* ]]; then exit 1; fi
+"#,
+        );
+        let mut path = dir.as_os_str().to_owned();
+        path.push(":");
+        path.push(crate::common::path());
+        let runner = dir.join("runner");
+        let source = read(&root().join("tests/lint-agent-instructions.sh"));
+        script(&runner, &source);
+        let missing = Command::new(&runner)
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .env("GIT_INDEX_FILE", dir.join("missing-index"))
+            .output()
+            .unwrap();
+        assert_eq!(missing.status.code(), Some(2));
+        let check = |args: &[&str], warnings: &str, findings: &str, expected: i32| {
+            write(&dir.join("bin/node.findings"), findings);
+            let result = Command::new(&runner)
+                .args(args)
+                .current_dir(&dir)
+                .env("PATH", &path)
+                .env("WARN", warnings)
+                .output()
+                .unwrap();
+            let output = format!(
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(!output.contains("unverified"));
+            assert_eq!(result.status.code(), Some(expected), "{output}");
+            output
+        };
+        assert!(check(&[], "0", "[]", 0).contains("agnix (required): passed"));
+        assert!(check(&["agnix"], "inconsistent", "[]", 2).contains("incomplete"));
+        assert!(check(&["skill-validator", "unknown"], "0", "[]", 2).contains("Unknown linter"));
+        assert!(!dir.join("mise.called").exists());
+        let optional = &["skill-validator"];
+        let missing = dir.join("mise.missing");
+        write(&missing, "");
+        check(optional, "0", "[]", 2);
+        std::fs::remove_file(missing).unwrap();
+        write(&dir.join("bin/node.version"), "v7.8.8\n");
+        check(optional, "0", "[]", 2);
+        write(&dir.join("bin/node.version"), "v7.8.9\n");
+        write(
+            &package,
+            r#"{"name":"@skillland/validator","version":"1.2.4"}"#,
+        );
+        check(optional, "0", "[]", 2);
+        write(
+            &package,
+            r#"{"name":"@skillland/validator","version":"1.2.3"}"#,
+        );
+        write(&yaml, r#"{"name":"yaml","version":"4.5.7"}"#);
+        check(optional, "0", "[]", 2);
+        write(&yaml, r#"{"name":"yaml","version":"4.5.6"}"#);
+        let both = &["agnix", "skill-validator"];
+        let output = check(both, "1", "[]", 1);
+        assert!(output.contains("agnix (required): findings"));
+        assert!(output.contains("skill-validator (advisory): passed"));
+        assert!(dir.join("mise.called").exists());
+        let error =
+            r#"[{"severity":"error","ruleId":"missing","message":"empty","fix":"write it"}]"#;
+        let output = check(&["skill-validator", "agnix"], "0", error, 0);
+        assert!(output.contains("skill-validator (advisory): findings"));
+        assert!(output.contains("agnix (required): passed"));
+        assert!(output.contains("https://skillland.io/validate/rules/missing"));
+        let output = check(&["skill-validator"], "timeout", "[]", 0);
+        assert!(!output.contains("agnix (required)"));
+        assert!(output.contains("CLAUDE.md and AGENTS.md unsupported"));
+        check(optional, "0", "object", 2);
+        let malformed =
+            r#"[{"severity":"info","ruleId":"test","message":"unverified","fix":"fix"},{}]"#;
+        assert!(
+            check(&["skill-validator", "agnix"], "0", malformed, 2)
+                .contains("agnix (required): passed")
+        );
+        assert!(check(both, "timeout", "[]", 2).contains("skill-validator (advisory): passed"));
+        let extended = source
+            .replace(
+                "skill-validator:advisory)",
+                "skill-validator:advisory probe:advisory)",
+            )
+            .replace(
+                "agnix) lint_agnix ;;",
+                r#"agnix) lint_agnix ;;
+    probe) materialize CLAUDE.md; grep -q Rules "$tree/CLAUDE.md" ;;"#,
+            );
+        script(&runner, &extended);
+        let output = check(&["all"], "0", "[]", 0);
+        for name in [
+            "agnix (required)",
+            "skill-validator (advisory)",
+            "probe (advisory): passed",
+        ] {
+            assert!(output.contains(name));
+        }
+        script(&runner, &source);
+        assert!(check(&["probe"], "0", "[]", 2).contains("Unknown linter"));
+        s.git("add claude-plugin/skills/local");
+        check(both, "0", "[]", 2);
+        s.git("rm --cached claude-plugin/skills/local/SKILL.md");
+        script(
+            &node,
+            "#!/bin/bash\nif [[ $1 == --version ]]; then echo v7.8.9; else echo '[]'; fi",
+        );
+        check(both, "0", "[]", 2);
+        script(&node, "#!/bin/bash\nexit 1");
+        check(both, "0", "[]", 2);
+    });
+}
