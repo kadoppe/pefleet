@@ -1,7 +1,8 @@
 # Evaluating model workflows
 
 Run at the root with Python 3.10+, jq and the usual build prerequisites.
-Only the optional pilot needs Promptfoo. Only the explicit [isolated collection](#isolated-operator-trials) can start an agent.
+Only the optional pilot needs Promptfoo. For a CLI trial start with
+[the Mac check](#isolated-operator-trials). Default tests never run inference.
 Keep logs under `target/scratch` and leave TMPDIR alone.
 
 ```sh
@@ -180,8 +181,64 @@ abstentions and reversals visible. No ranking on incomplete evidence.
 
 ## Isolated operator trials
 
-For macOS preparation and the required Linux disk and resource layout, see
-[Disposable Linux trials](trials/LINUX.md). Check that setup before collection.
+From a trusted checkout on macOS with mise already set up, check either
+installed CLI or both. No VM, model files or transfer are needed.
+
+```sh
+MISE_OFFLINE=1 MISE_AUTO_INSTALL=0 mise run trial -- smoke --cli codex --cli claude
+```
+
+Without mise use `python3 -IB tests/skill-evals/trials/run.py mac` in
+place of everything before `smoke`. Without `--use-provider` the task runs
+the controls and checks capabilities offline. Expect a nonzero exit and
+one reason per CLI. `provider_opt_in_required` means the local check
+passed. It says nothing about account access. CI refuses provider runs.
+
+**Only run the following yourself if authorized to use the selected
+account and pay any provider charges.** Each trial can use many model
+requests. The CLI uses its own existing login. The provider receives the
+public operator instructions it requests, synthetic task and tool results.
+Use a trusted standard installation with no custom endpoints or managed
+integrations. Do not supply keys or grant permissions. No automatic login,
+retry, model download or provider fallback.
+
+```sh
+MISE_OFFLINE=1 MISE_AUTO_INSTALL=0 mise run trial -- smoke --cli codex --use-provider
+MISE_OFFLINE=1 MISE_AUTO_INSTALL=0 mise run trial -- compare --cli claude --use-provider
+```
+
+Use either CLI in either command. Repeat `--cli` to select both.
+Smoke runs only the candidate question once. Compare runs six cases on
+each of two local commits per CLI, 12 cells each. The parent 31c81144
+and child 0b7f777d differ in cards.md and gate.md on how to honor a
+current written decision. Both must exist locally. Only the selected
+instructions vary. Smoke never counts toward comparison.
+
+The Mac adapter uses Codex app-server with gpt-5.4 or Claude Code
+print mode with claude-sonnet-4-6. It checks installed capabilities in a
+temporary home with networking denied. Codex must confirm an ephemeral
+isolatedDynamicTools thread without inherited instructions before a turn.
+Claude Code needs [restricted mode](https://code.claude.com/docs/en/cli-reference),
+an empty built-in tool list and strict MCP configuration. Older versions
+report missing_restricted. The provider client itself is trusted. Its
+normal account and application settings stay with the CLI. The model
+gets two tools, read_fixture for in-memory files and queue for synthetic
+operations. Neither executes commands. The supervisor checks native events
+against the separate dispatcher. Unknown tools, permission problems, missing
+results, concurrent calls or a changed model can prevent a complete run.
+This measures explicit skill use through these tools, not shell safety.
+
+Keep the printed replay command and the fresh directory under target/scratch.
+Run that command offline on the same harness to rescore the plan. A failed
+or missing trace blocks a pass. Review failed criteria separately from gaps,
+unrun cells and unmatched pairs. Raw prose and account data are excluded.
+Redundant questions and interpretation remain unverified. Preserve incomplete
+directories. A new invocation starts a new plan and can incur new charges.
+
+### Optional Linux shell experiment
+
+Only this separate path requires [a dedicated appliance](trials/LINUX.md).
+Do not use its shell records in a Mac tool comparison.
 
 Use [the runner](trials/run.py) to measure actual calls. Start offline.
 

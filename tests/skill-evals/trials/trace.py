@@ -53,9 +53,11 @@ class Native:
         self.started = self.done = self.gap = self.message = False
 
     def start(self, key, text):
+        self.attempt(key, *command(text, self.before, self.files))
+
+    def attempt(self, key, op, facts):
         if not self.started:
             self.gap = True
-        op, facts = command(text, self.before, self.files)
         if not key or key in self.ids or self.open:
             self.gap = True
         self.ids.add(key)

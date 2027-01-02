@@ -1,4 +1,4 @@
-"""Bounded supervisor. The only real launch path requires a provisioned Linux host."""
+"""Bounded supervisor. Linux shell trials and offline controls."""
 import json
 import os
 from pathlib import Path

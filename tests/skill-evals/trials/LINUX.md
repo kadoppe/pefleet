@@ -1,4 +1,7 @@
-# Disposable Linux trials from an arm64 Mac
+# Optional Linux shell trials from an arm64 Mac
+
+For ordinary Codex and Claude Code use [the Mac trial](../README.md#isolated-operator-trials).
+This separate experiment measures shell calls with local inference.
 
 Use only preapproved offline artifacts. Stop when any check is unknown.
 This recipe needs a dedicated appliance. A working Docker socket or OrbStack

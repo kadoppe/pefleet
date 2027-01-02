@@ -150,6 +150,9 @@ def controls():
                 else:
                     raise RuntimeError("revoked profile accepted")
     report["preflight"] = "checked"
+    from native import check_tools
+    check_tools(files)
+    report["native_tools"] = "checked"
     return report
 
 
@@ -160,7 +163,8 @@ def inspect(record):
 
 
 def sources():
-    modules = ("client", "collect", "fake", "fixture", "isolation", "probe", "run", "trace")
+    modules = ("bridge", "client", "collect", "fake", "fixture", "isolation", "mac",
+               "native", "probe", "run", "trace")
     paths = [HERE / (name + ".py") for name in modules]
     if set(HERE.glob("*.py")) != set(paths):
         raise ValueError("review modules")
@@ -360,6 +364,8 @@ def read_cell(directory, manifest, plan_id, index):
                 or json.loads(marker.read_bytes()) != dict(plan=plan_id, order=index)
                 or record["plan"] != plan_id or record["order"] != index
                 or record["settings"]["plan"] != plan_id
+                or (manifest.get("version") == 2
+                    and record["settings"] != dict(manifest["provider"], plan=plan_id))
                 or any(record["files"][name] != sha for name, sha in
                        manifest["inputs"][cell["rev"]].items())
                 or record["cell"] != cell or record["before"]["id"] != cell["case"]
@@ -375,6 +381,11 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("controls")
     commands.add_parser("host")
+    mac = commands.add_parser("mac", allow_abbrev=False)
+    mac.add_argument("mode", choices=("smoke", "compare"))
+    mac.add_argument("--cli", action="append", choices=CLIS, required=True)
+    mac.add_argument("--use-provider", action="store_true",
+                     help="send synthetic tasks and skill text to the provider, possibly billable")
     for name in ("prepare", "plan", "preflight", "collect", "replay", "compare"):
         p = commands.add_parser(name)
         p.add_argument("--out", type=Path, required=True)
@@ -391,6 +402,9 @@ def main():
         if name in ("preflight", "collect", "replay"):
             p.add_argument("--cell", type=int, required=True)
     args = parser.parse_args()
+    if args.command == "mac":
+        from mac import run
+        return run(sys.modules[__name__], args)
     if args.command == "host":
         print(wire(host()))
         return 1
@@ -412,9 +426,17 @@ def main():
         return 0
     raw = path.read_bytes()
     manifest = json.loads(raw)
-    if digest(raw) != args.digest or manifest["harness"] != harness() or manifest["version"] != 1:
+    if digest(raw) != args.digest or manifest["harness"] != harness() or manifest["version"] not in (1, 2):
         raise ValueError("plan drift")
     cells = manifest["cells"]
+    if manifest["version"] == 2:
+        if args.command == "compare":
+            from mac import summarize
+            result = summarize(sys.modules[__name__], directory, manifest, args.digest)
+            print(wire(result))
+            return 0 if result["status"] == "pass" else 1
+        if args.command != "replay":
+            raise ValueError("use a fresh Mac plan")
     if hasattr(args, "cell") and not 0 <= args.cell < len(cells):
         raise ValueError("cell")
     if args.command in ("preflight", "collect"):
