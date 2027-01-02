@@ -55,6 +55,8 @@ fn start(s: &mut Scene, pipeline: &str) {
     assert_eq!(s.status("a"), "gate");
     s.run("approve a");
     s.run("tick");
+    s.stage
+        .processes(s.goal("a")["pane"].as_str().unwrap(), None);
 }
 
 fn report(s: &Scene) -> String {
@@ -168,6 +170,10 @@ fn repair_needs_an_explicit_route_and_current_evidence() {
     for case in [
         "unsupported",
         "stale",
+        "moved",
+        "busy",
+        "missing",
+        "wrong-step",
         "tested",
         "dirty",
         "human",
@@ -186,6 +192,17 @@ fn repair_needs_an_explicit_route_and_current_evidence() {
             let mut mark = report(s);
             let token = s.token("a").trim().to_owned();
             match case {
+                "moved" => {
+                    s.git("commit --allow-empty -qm moved");
+                }
+                "busy" => s
+                    .stage
+                    .processes(s.goal("a")["pane"].as_str().unwrap(), Some("S")),
+                "missing" => mark = format!("PEFLEET_NEED_HUMAN: {token} required tool missing"),
+                "wrong-step" => {
+                    let path = s.goal_dir("a").join("repair.json");
+                    write(&path, &read(&path).replace("\"land\"", "\"other\""));
+                }
                 "stale" => {
                     let path = s.goal_dir("a").join("repair.json");
                     write(&path, &read(&path).replace(&token, "obsolete"));
@@ -264,5 +281,91 @@ fn repair_in_an_overlay_is_explicit() {
         );
         s.run("add b B --pipeline local");
         assert_eq!(s.goal("b")["steps"][3]["repair_to"]["step"], "impl");
+    });
+}
+
+#[test]
+fn repair_requires_a_known_idle_process_group() {
+    play_on_one_terminal(|s| {
+        start(s, "quick-trunk");
+        let mark = report(s);
+        std::fs::remove_file(s.stage.stub.join("ps")).unwrap();
+        send(s, &mark);
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn repair_cannot_follow_a_completion_check_fix() {
+    play_on_one_terminal(|s| {
+        start(s, "quick-trunk");
+        let _ = report(s);
+        finish(s);
+        assert!(s.last_request("a").contains("no record"));
+        let token = s.token("a").trim().to_owned();
+        let path = s.goal_dir("a").join("repair.json");
+        let mut late: Value = serde_json::from_str(&read(&path)).unwrap();
+        late["token"] = json!(token);
+        write(&path, &late.to_string());
+        send(s, &format!("PEFLEET_REPAIR: a {token}"));
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn repair_requires_an_object_with_named_evidence() {
+    play_on_one_terminal(|s| {
+        start(s, "quick-trunk");
+        let mark = report(s);
+        let path = s.goal_dir("a").join("repair.json");
+        let data: Value = serde_json::from_str(&read(&path)).unwrap();
+        let array: Vec<_> = data.as_object().unwrap().values().collect();
+        write(&path, &json!(array).to_string());
+        send(s, &mark);
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn repair_requires_a_blocking_pre_review_check() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        for checks in [json!([]), json!([{"run":"suite/ran","on_fail":"warn"}])] {
+            s.steps(&json!([
+                {"name":"impl","prompt":"work","checks":checks},
+                {"name":"review","type":"gate"},
+                {"name":"land","prompt":"land","checks":["trunk/land"],
+                 "repair_to":{"step":"impl","evidence":"tested"}}
+            ]));
+            assert!(
+                s.refused("add a A --steps-file steps.json")
+                    .contains("repair_to")
+            );
+        }
+    });
+}
+
+#[test]
+fn repair_does_not_authorize_a_later_edit() {
+    play_on_one_terminal(|s| {
+        start(s, "quick-trunk");
+        let mark = report(s);
+        send(s, &mark);
+        assert!(s.step("a").ends_with("impl"));
+        commit(s, "opened\n");
+        finish(s);
+        tested(s);
+        finish(s);
+        let before = s.tip("main");
+        let revised = s.tip("pefleet/a");
+        s.run("approve a");
+        s.run("tick");
+        assert_eq!(s.goal("a")["reached"]["land"]["commit"], revised.trim());
+        commit(s, "closed\n");
+        tested(s);
+        finish(s);
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.goal("a")["look"]["check"], "trunk/land");
+        assert_eq!(s.tip("main"), before);
     });
 }

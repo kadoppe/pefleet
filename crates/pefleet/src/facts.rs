@@ -389,20 +389,9 @@ pub fn supply(
             });
         }
         Need::Quiescence => {
-            // Some terminals read by name but look up processes by pane.
-            // A person may have moved the worker to a different pane.
-            let handle = Handle::of(goal);
-            let worker = handle.worker();
-            let group = terminal(settings, goal)
-                .filter(|t| matches!(t.namesake(&worker), Ok(None)))
-                .and_then(|t| t.process_group(&worker))
-                .filter(|group| *group > 0);
-            let table = Processes::list(&settings.ps());
-            let Some((group, table)) = group.zip(table).filter(|(g, t)| t.group_of(*g) == Some(*g))
-            else {
-                return Err("Cannot verify the worker process group. Leave it parked and inspect its terminal.".into());
-            };
-            facts.commands = Some(table.started_by(group) > 0);
+            facts.commands = Some(verified_commands(settings, goal).ok_or(
+                "Cannot verify the worker process group. Leave it parked and inspect its terminal.",
+            )?);
             facts.uncommitted = Some(
                 changes(settings, goal).ok_or("Cannot inspect the worktree. Leave it parked.")?,
             );
@@ -767,4 +756,18 @@ pub fn arrived(settings: &Settings, goal: &Goal) -> bool {
     };
     let screen = read_screen(settings, goal).unwrap_or_default();
     screen.contains(&format!("`{token}`")) || session(&*settings.harness_for(goal), goal).is_some()
+}
+
+/// Some terminals read by name but look up processes by pane. Confirm both
+/// still identify the same worker before giving up its resources.
+fn verified_commands(settings: &Settings, goal: &Goal) -> Option<bool> {
+    let handle = Handle::of(goal);
+    let worker = handle.worker();
+    let terminal = terminal(settings, goal)?;
+    if terminal.namesake(&worker).ok()?.is_some() {
+        return None;
+    }
+    let group = terminal.process_group(&worker).filter(|g| *g > 0)?;
+    let table = Processes::list(&settings.ps())?;
+    (table.group_of(group) == Some(group)).then(|| table.started_by(group) > 0)
 }

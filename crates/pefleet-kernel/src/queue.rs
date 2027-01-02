@@ -442,6 +442,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         Type::List(&[("step", Type::Text), ("check", Type::Text)]),
     ),
     ("attempts", Type::Object),
+    ("repair_offer", Type::Text),
     (
         "step_repair",
         Type::Keys(&[

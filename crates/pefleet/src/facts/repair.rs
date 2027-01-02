@@ -19,6 +19,10 @@ fn report(dir: &Path) -> Option<RepairReport> {
     if bytes.len() > 4096 {
         return None;
     }
+    // Serde also accepts positional arrays for structs. Require field names.
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return None;
+    }
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -54,8 +58,10 @@ pub(super) fn observe(settings: &Settings, goal: &Goal) -> Option<RepairFacts> {
         facts.integrated = repo.contains(&facts.head, approved)?
             && repo.contains(&facts.head, &facts.target)?
             && !repo.contains(&facts.target, approved)?
-            && repo.branch_tip(goal.text("target")?)? == facts.target
-            && super::commands(settings, goal) != Some(true);
+            && repo.branch_tip(goal.text("target")?)? == facts.target;
+        facts.commands = super::verified_commands(settings, goal);
+        facts.declaration = super::screen(settings, goal);
+        facts.worker = Some(super::state(super::presence(settings, goal)));
     }
     (repo.branch_tip(branch)? == facts.head && repo.changes()? == 0).then_some(facts)
 }

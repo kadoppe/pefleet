@@ -581,7 +581,7 @@ impl Work<'_> {
             return Err(Refusal::no("the token is in use"));
         }
         self.update(id, |g| {
-            g.del(&["no_pr_request"]);
+            g.del(&["no_pr_request", "repair_offer"]);
             g.set("token", token);
             g.del(&["check_moves", "dialog_since"]);
         });

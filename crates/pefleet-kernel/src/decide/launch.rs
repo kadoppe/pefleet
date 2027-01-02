@@ -204,6 +204,9 @@ impl Work<'_> {
                     g.set("started_at", now);
                     g.set("step_started_at", now);
                     g.set("prompted_step", position);
+                    if g.repair_request().is_some() && g.get("step_repair").is_null() {
+                        g.set("repair_offer", g.get("token").clone());
+                    }
                     g.mark_delivered("feedback", now);
                     g.mark_delivered("instructions", now);
                     g.del(&["new_worker"]);

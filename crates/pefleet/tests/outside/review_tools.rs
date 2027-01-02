@@ -1191,6 +1191,8 @@ fn local_gate(s: &mut Scene) {
     let mut steps = s.goal("a")["steps"].clone();
     let shipped: Value =
         serde_json::from_str(include_str!("../../../../pipelines/quick-trunk.json")).unwrap();
+    // This local pipeline runs the full checks in implementation before review.
+    steps[0]["checks"] = json!(["suite/ran"]);
     steps.as_array_mut().unwrap().push(shipped[3].clone());
     s.edit("a", "steps", steps);
     write_card(s, "Land locally?");
@@ -1469,6 +1471,11 @@ fn inbox_action_refuses_a_correction_or_changed_scope() {
     for changed in ["answer", "scope", "commit", "review", "stop", "test"] {
         play_on_one_terminal(|s| {
             action_gate(s);
+            if changed == "scope" {
+                // Only the older form allows adding push, so the changed pipeline
+                // remains valid and it is the action that has to refuse it.
+                stored_land(s);
+            }
             let test = s.stage.stub.join("test");
             if changed == "test" {
                 script(&test, "#!/bin/sh\nexit 0");
@@ -1774,5 +1781,24 @@ echo finish"#,
         );
         assert_eq!(records(s).last().unwrap()["ended"]["how"], "nothing");
         assert_eq!(s.status("a"), "gate");
+    });
+}
+
+fn stored_land(s: &Scene) {
+    let mut steps = s.goal("a")["steps"].clone();
+    steps[2].as_object_mut().unwrap().remove("repair_to");
+    s.edit("a", "steps", steps);
+}
+
+#[test]
+fn inbox_action_preserves_stored_land_without_a_repair_route() {
+    play_on_one_terminal(|s| {
+        action_gate(s);
+        stored_land(s);
+        choose_action(s, "L", "Land locally on main");
+        s.behave("a", "working");
+        s.run("tick");
+        assert!(s.step("a").ends_with("land"));
+        assert!(!s.last_request("a").contains("PEFLEET_REPAIR"));
     });
 }

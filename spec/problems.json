@@ -446,14 +446,14 @@
   {
     "name": "repair needs an explicit earlier work step and mandatory review",
     "queue": {"goals": [
-      {"id":"unknown","steps":[{"name":"build","prompt":"x"},{"name":"review","type":"gate"},{"name":"land","prompt":"x","repair_to":{"step":"impl","evidence":"tested"}}]},
-      {"id":"question","steps":[{"name":"build","prompt":"x"},{"name":"review","type":"gate","only_if_asked":true},{"name":"land","prompt":"x","repair_to":{"step":"build","evidence":"tested"}}]},
-      {"id":"unsafe","steps":[{"name":"build","prompt":"x"},{"name":"review","type":"gate"},{"name":"land","prompt":"x","repair_to":{"step":"build","evidence":"../tested"}}]}
+      {"id":"unknown","steps":[{"name":"build","prompt":"x","checks":["suite/ran"]},{"name":"review","type":"gate"},{"name":"land","prompt":"x","checks":["trunk/land"],"repair_to":{"step":"impl","evidence":"tested"}}]},
+      {"id":"question","steps":[{"name":"build","prompt":"x","checks":["suite/ran"]},{"name":"review","type":"gate","only_if_asked":true},{"name":"land","prompt":"x","checks":["trunk/land"],"repair_to":{"step":"build","evidence":"tested"}}]},
+      {"id":"unsafe","steps":[{"name":"build","prompt":"x","checks":["suite/ran"]},{"name":"review","type":"gate"},{"name":"land","prompt":"x","checks":["trunk/land"],"repair_to":{"step":"build","evidence":"../tested"}}]}
     ]},
     "problems": [
-      "unknown: step land: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate",
-      "question: step land: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate",
-      "unsafe: step land: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate"
+      "unknown: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review",
+      "question: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review",
+      "unsafe: step land: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review"
     ]
   },
   {

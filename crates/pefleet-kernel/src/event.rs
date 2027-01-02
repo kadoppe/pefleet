@@ -985,4 +985,7 @@ pub struct RepairFacts {
     pub target: String,
     pub integrated: bool,
     pub cleared: bool,
+    pub commands: Option<bool>,
+    pub declaration: Option<Screen>,
+    pub worker: Option<Worker>,
 }

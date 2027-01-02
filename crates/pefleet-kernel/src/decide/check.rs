@@ -110,7 +110,7 @@ impl Work<'_> {
         let duty = look.goal.duty();
         // It had nothing to do with the work, which is finished.
         self.update(id, |g| {
-            g.del(&["dialog_since"]);
+            g.del(&["dialog_since", "repair_offer"]);
             look.facts.branch.iter().for_each(|on| g.ended_on(on));
         });
         let Some(first) = duty.check(0) else {

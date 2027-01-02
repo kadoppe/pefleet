@@ -118,8 +118,12 @@ fn runner(s: &Settings, goal: &Goal) -> Option<(String, String)> {
 fn local(s: &Settings, g: &Goal) -> Option<(String, String)> {
     let steps = items(g.get("steps"));
     let land = steps.last()?;
-    let standard: Value =
+    let mut standard: Value =
         serde_json::from_str(include_str!("../../../pipelines/quick-trunk.json")).ok()?;
+    // Older queues and overlays keep the same landing protections without the rewind.
+    if land.get("repair_to").is_none() {
+        standard[3].as_object_mut()?.remove("repair_to");
+    }
     if land != &standard[3] || g.text("target")?.is_empty() {
         return None;
     }

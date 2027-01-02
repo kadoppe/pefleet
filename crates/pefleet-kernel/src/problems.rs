@@ -280,7 +280,7 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
     }
     for (i, step) in steps.iter().enumerate() {
         if !get(step, "repair_to").is_null() && repair_route(steps, i).is_none() {
-            out.push(format!("{id}: step {}: repair_to needs an earlier work step, a safe evidence filename and a final work step after a mandatory review gate", name(step)));
+            out.push(format!("{id}: step {}: repair_to requires a final local step, an earlier work step, a safe evidence filename and blocking checks on both sides of mandatory review", name(step)));
         }
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
@@ -647,6 +647,11 @@ pub(crate) fn repair_route(steps: &[Value], at: usize) -> Option<(usize, &str)> 
     let name = route.get("step")?.as_str()?;
     let file = route.get("evidence")?.as_str()?;
     let work = |s: &Value| get(s, "type").is_null() || get(s, "type") == "agent";
+    let blocks = |s: &Value| {
+        items(get(s, "checks"))
+            .iter()
+            .any(|c| c.is_string() || (get(c, "run").is_string() && get(c, "on_fail") != "warn"))
+    };
     let gate = at.checked_sub(1)?;
     let mut matches = steps
         .iter()
@@ -661,6 +666,8 @@ pub(crate) fn repair_route(steps: &[Value], at: usize) -> Option<(usize, &str)> 
         && at + 1 == steps.len()
         && work(source)
         && steps[to..gate].iter().all(work)
+        && blocks(&steps[gate - 1])
+        && blocks(source)
         && get(&steps[gate], "type") == "gate"
         && !truthy(get(&steps[gate], "only_if_asked"))
         && get(&steps[gate], "approve_if").is_null()

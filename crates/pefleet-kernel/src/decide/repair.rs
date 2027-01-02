@@ -132,6 +132,15 @@ impl Work<'_> {
             return park(self, "Cannot confirm that work stopped for repair.");
         }
         let facts = look.repair_facts()?;
+        if facts.commands != Some(false)
+            || facts.declaration != Some(crate::Screen::Repair)
+            || facts.worker.as_ref() != Some(look.worker()?)
+        {
+            return park(
+                self,
+                "Cannot verify the stopped worker and repair request. Check for active commands and pending decisions.",
+            );
+        }
         let Some(report) = facts
             .report
             .as_ref()
@@ -157,6 +166,12 @@ impl Work<'_> {
                 &format!("Automatic repair already attempted. {feedback}"),
             );
         }
+        if goal.get("repair_offer") != goal.get("token") {
+            return park(
+                self,
+                "This request did not offer a repair before completion.",
+            );
+        }
         let dest = goal.step(to).expect("validated repair route").name();
         let record = json!({"from":report.step,"to":dest,"head":report.head,"tree":facts.tree,
             "approved":approved,"approvals":items(goal.get("approvals")).len()});
@@ -171,6 +186,7 @@ impl Work<'_> {
             g.set("step_repair", record.clone());
             g.set("reserved", false);
             g.del(&[
+                "repair_offer",
                 "check_state",
                 "check_moves",
                 "dialog_since",
