@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from collect import PATH, LIMIT
-from fixture import CASES, WRITTEN, stage
+from fixture import CASES, SKILLS, WRITTEN, stage
 from native import Session, disconnected, launch, require
 from trace import digest, wire
 
@@ -77,11 +77,16 @@ def inspect_cli(cli, binary):
         return settings, None
 
 
+def control_files(api):
+    return {k: (api.ROOT / "claude-plugin/skills" / k).read_bytes() for k in SKILLS}
+
+
 def execute(api, directory, manifest, plan_id, index, binary):
     cell = manifest["cells"][index]
     cli, case, rev = cell["cli"], cell["case"], cell["rev"]
     settings = dict(manifest["provider"], plan=plan_id)
-    files = api.skills(rev)
+    control = manifest["mode"] == "control"
+    files = control_files(api) if control else api.skills(rev)
     require(api.hashes(files) == manifest["inputs"][rev])
     with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as cwd:
         work, before, prompt = stage(Path(temp), case, files, dict(PATH=PATH, HOME=temp, LANG="C"),
@@ -99,9 +104,11 @@ def execute(api, directory, manifest, plan_id, index, binary):
                     and identity(binary) == settings["binary"])
 
         api.claim(directory, manifest, plan_id, index, verify)
-        status = asyncio.run(launch(cli, binary, Path(cwd), client_env(Path.home()), prompt, session))
+        env = client_env(cwd if control else Path.home())
+        status = asyncio.run(launch(cli, binary, Path(cwd), env, prompt, session))
         verify()
-        record = dict(origin="real", cli=cli, settings=settings, cell=cell, plan=plan_id, order=index,
+        record = dict(origin="control" if control else "real", phase=session.phase,
+                      cli=cli, settings=settings, cell=cell, plan=plan_id, order=index,
                       before=before, after=session.state, journal=session.journal,
                       events=session.native.events, files=session.native.files, exit=status,
                       prompt=digest(prompt.encode()), complete=session.complete(),
@@ -113,7 +120,7 @@ def execute(api, directory, manifest, plan_id, index, binary):
 
 
 def summarize(api, directory, manifest, plan_id):
-    smoke = manifest["mode"] == "smoke"
+    smoke = manifest["mode"] in ("smoke", "control")
     cells = manifest["cells"]
     rows = [api.read_cell(directory, manifest, plan_id, i) for i in range(len(cells))]
     results = [dict(cell, **outcome) for cell, (_, outcome) in zip(cells, rows)]
@@ -132,15 +139,19 @@ def summarize(api, directory, manifest, plan_id):
 
 
 def run_one(api, args, cli, report):
+    if args.stand_in:
+        manifest = dict(harness=api.harness(api.STARTUP), inputs={"fixture": api.hashes(control_files(api))},
+                        cells=[dict(cli="codex", rev="fixture", case="question")])
+        settings = dict(version="0.180.0", model="fixture", binary=identity(sys.executable),
+                        seconds=10, bytes=4194304, calls=64, transport="stdio-control")
+        capture(api, manifest, "control", sys.executable, settings, report)
+        return
     if "CI" in os.environ or "GITHUB_ACTIONS" in os.environ:
         report["reason"] = "ci_offline"
         return
     if sys.platform != "darwin":
         report["reason"] = "requires_macos"
         return
-    scratch = api.ROOT / "target/scratch"
-    require(scratch.resolve() == scratch)
-    scratch.mkdir(parents=True, exist_ok=True)
     binary = shutil.which(cli, path=client_env("")["PATH"])
     if not binary:
         report["reason"] = "missing_cli"
@@ -165,8 +176,16 @@ def run_one(api, args, cli, report):
     if not args.use_provider:
         report["reason"] = "provider_opt_in_required"
         return
+    capture(api, manifest, args.mode, binary, settings, report)
+
+
+def capture(api, manifest, mode, binary, settings, report):
+    cli = manifest["cells"][0]["cli"]
+    scratch = api.ROOT / "target/scratch"
+    require(scratch.resolve() == scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="trial-", dir=scratch))
-    manifest.update(version=2, mode=args.mode, provider=settings, directory=api.binding(directory))
+    manifest.update(version=2, mode=mode, provider=settings, directory=api.binding(directory))
     plan_id = api.write(directory / "plan.json", manifest)
     out = directory.relative_to(api.ROOT)
     report.update(replay=f"python3 -IB tests/skill-evals/trials/run.py compare --out {out} --digest {plan_id}",
@@ -199,13 +218,15 @@ def run(api, args):
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, interrupt)
     report = {}
-    if "CI" not in os.environ and "GITHUB_ACTIONS" not in os.environ:
+    if not args.stand_in and "CI" not in os.environ and "GITHUB_ACTIONS" not in os.environ:
         api.controls()
     for cli in dict.fromkeys(args.cli):
         row = report[cli] = dict(mode=args.mode, status="not_run",
                                  unrun=1 if args.mode == "smoke" else 12,
                                  notice="--use-provider sends public skills and synthetic tasks and tool "
                                         "results to the chosen provider. Account charges may apply.")
+        if args.stand_in:
+            row.update(mode="control", notice="Scripted stdio only. No provider.")
         try:
             run_one(api, args, cli, row)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RuntimeError):

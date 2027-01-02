@@ -181,6 +181,21 @@ abstentions and reversals visible. No ranking on incomplete evidence.
 
 ## Isolated operator trials
 
+Exercise the complete Mac question path offline from the repository root.
+This uses a scripted Codex 0.180.0 app-server peer over stdin and stdout,
+the current checkout's three operator files and a disposable synthetic queue.
+No installed agent, provider, login or Git history is needed.
+
+```sh
+python3 -IB tests/skill-evals/trials/run.py mac smoke --cli codex --stand-in
+```
+
+The command captures a control record and reads it back for scoring. Run
+the printed replay command again to check the saved record independently.
+Expect mode `control`, five reads (three files, gates and inbox), no writes,
+phase `complete` and zero matched pairs. This checks the client protocol,
+not the behavior of a model. The flag cannot be combined with provider use.
+
 From a trusted checkout on macOS with mise already set up, check either
 installed CLI or both. No VM, model files or transfer are needed.
 
@@ -234,6 +249,18 @@ or missing trace blocks a pass. Review failed criteria separately from gaps,
 unrun cells and unmatched pairs. Raw prose and account data are excluded.
 Redundant questions and interpretation remain unverified. Preserve incomplete
 directories. A new invocation starts a new plan and can incur new charges.
+
+For a failed Mac run, inspect the cell's `diagnostic` in offline replay.
+The phase locates launch, initialization, thread isolation, turn startup,
+event reading, tool dispatch, result handling or shutdown. Only fixed
+labels are retained. No server error text, raw payloads or request IDs
+are saved. Setup or model mismatch blocks the run. Transport, EOF and
+timeout indicate a broken exchange. Invalid JSON, bad RPC and unexpected
+events mark protocol gaps. A model error or announced retry stops the
+client. Even clean termination can leave an evidence gap. Never infer
+that no write was attempted from an empty journal. Preserve the original
+bundle and use its exact harness revision for replay. Do not rerun a
+provider to diagnose a trace without separate authorization.
 
 ### Optional Linux shell experiment
 

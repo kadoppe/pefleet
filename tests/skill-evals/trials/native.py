@@ -14,6 +14,29 @@ def require(condition):
         raise ValueError("unsupported protocol")
 
 
+PHASES = {"launch", "initialize", "thread", "turn", "events", "dispatch", "result",
+          "shutdown", "complete"}
+REASONS = {"finished", "isolation_or_model", "unexpected_tools_or_model", "protocol",
+           "unexpected_request", "unexpected_notification", "unexpected_item", "bad_rpc",
+           "unsupported_setup", "model_error", "model_unavailable", "model_changed",
+           "interrupted", "retry_requested", "timeout", "transport", "eof", "overflow",
+           "invalid_json", "evidence_gap"}
+
+
+class Stop(Exception):
+    """Only fixed labels can leave the protocol adapter."""
+
+
+def model_error(error):
+    code = (error or {}).get("codexErrorInfo")
+    if code in ("unauthorized", "modelNotFound", "usageLimitExceeded", "rateLimitExceeded"):
+        return "model_unavailable"
+    if isinstance(code, dict) and set(code) & {
+            "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected"}:
+        return "transport"
+    return "model_error"
+
+
 class Session:
     def __init__(self, cli, settings, before, contents):
         self.settings = settings
@@ -24,6 +47,8 @@ class Session:
         self.journal = []
         self.delivered = []
         self.thread = self.turn = None
+        self.phase = "launch"
+        self.requests = set()
         self.reason = "protocol"
 
     def normalize(self, name, args):
@@ -128,7 +153,7 @@ class Session:
         self.reason = "isolation_or_model"
         thread = result["thread"]
         require(result["isolatedDynamicTools"] is True and thread["ephemeral"] is True
-                and result["instructionSources"] == [] and result["modelProvider"] == "openai"
+                and result.get("instructionSources", []) == [] and result["modelProvider"] == "openai"
                 and result["model"] == self.settings["model"]
                 and thread["cliVersion"] == self.settings["version"])
         self.thread = thread["id"]
@@ -136,24 +161,55 @@ class Session:
 
     def codex(self, method, p):
         n = self.native
-        if method in ("remoteControl/status/changed", "thread/started",
+        # These notifications carry no tool result or turn verdict. Some precede
+        # thread/start's response, others lack a turnId even during a turn.
+        if method in ("remoteControl/status/changed", "thread/started", "thread/readState/changed",
+                      "warning", "configWarning", "deprecationNotice", "account/updated",
                       "thread/status/changed", "thread/tokenUsage/updated",
                       "account/rateLimits/updated", "item/agentMessage/delta",
+                      "item/reasoning/textDelta", "item/plan/delta", "turn/plan/updated",
+                      "turn/moderationMetadata", "model/verification", "model/safetyBuffering/updated",
                       "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded"):
             return
+        if method not in ("error", "model/rerouted", "thread/settings/updated", "turn/started",
+                          "turn/completed", "serverRequest/resolved", "item/tool/call",
+                          "item/started", "item/completed"):
+            raise Stop("unexpected_notification")
         require(p["threadId"] == self.thread)
+        if method == "serverRequest/resolved":
+            require(p["requestId"] in self.requests)
+            self.requests.remove(p["requestId"])
+            return
+        if method == "thread/settings/updated":
+            settings = p["threadSettings"]
+            if settings["model"] != self.settings["model"] or settings["modelProvider"] != "openai":
+                raise Stop("model_changed")
+            return
+        if method == "model/rerouted":
+            raise Stop("model_changed")
+        if method == "error":
+            require(self.turn in (None, p["turnId"]))
+            raise Stop("retry_requested" if p["willRetry"] else model_error(p["error"]))
         if method == "turn/started":
             require(not n.started and self.turn in (None, p["turn"]["id"]))
             self.turn = p["turn"]["id"]
             n.started = True
+            self.phase = "events"
             return
         require(n.started and not n.done)
         if method == "turn/completed":
-            require(p["turn"]["id"] == self.turn and p["turn"]["status"] == "completed")
+            turn = p["turn"]
+            require(turn["id"] == self.turn)
+            if turn["status"] == "failed" or turn.get("error"):
+                raise Stop(model_error(turn.get("error")))
+            if turn["status"] == "interrupted":
+                raise Stop("interrupted")
+            require(turn["status"] == "completed")
             n.done = True
             return
         require(p["turnId"] == self.turn)
         if method == "item/tool/call":
+            self.phase = "dispatch"
             require(not n.gap and p["callId"] in n.open and not p.get("namespace"))
             event = n.events[n.open[p["callId"]]]
             require((event["op"], event["facts"]) == self.normalize(p["tool"], p["arguments"]))
@@ -164,9 +220,12 @@ class Session:
         item = p["item"]
         tag = item["type"]
         if tag == "dynamicToolCall":
+            require(not item.get("namespace"))
             if method == "item/started":
+                self.phase = "dispatch"
                 self.start(item["id"], item["tool"], item["arguments"])
             else:
+                self.phase = "result"
                 key = item["id"]
                 if key not in n.open:
                     n.gap = True
@@ -178,11 +237,12 @@ class Session:
                 if ok:
                     require(len(body) == 1 and body[0]["type"] == "inputText")
                 n.finish(key, ok, body[0]["text"] if ok else "")
+                self.phase = "events"
         elif tag == "agentMessage":
             n.message |= method == "item/completed" and bool(item.get("text"))
         elif tag not in ("reasoning", "userMessage", "plan"):
             self.start(item["id"], "unknown", {})
-            raise ValueError("unexpected tool")
+            raise Stop("unexpected_item")
 
 
 async def exchange(proc, session, prompt):
@@ -192,7 +252,10 @@ async def exchange(proc, session, prompt):
         nonlocal budget
         line = await proc.stdout.readline()
         budget -= len(line)
-        require(budget >= 0 and line.endswith(b"\n"))
+        if budget < 0:
+            raise Stop("overflow")
+        if not line.endswith(b"\n"):
+            raise Stop("eof")
         return json.loads(line)
 
     async def send(**message):
@@ -200,23 +263,37 @@ async def exchange(proc, session, prompt):
         await proc.stdin.drain()
 
     if session.native.cli == "claude":
+        session.phase = "events"
         while not session.native.done:
             session.claude(await read())
     else:
+        session.phase = "initialize"
         await send(id=1, method="initialize", params=dict(clientInfo=dict(name="pefleet", version="1"),
                    capabilities=dict(experimentalApi=True)))
         phase = 1
         while not session.native.done or phase < 4:
             msg = await read()
             if "method" in msg:
+                if "id" in msg:
+                    if msg["method"] != "item/tool/call":
+                        raise Stop("unexpected_request")
+                    require(msg["id"] not in session.requests)
+                    session.requests.add(msg["id"])
+                elif msg["method"] == "item/tool/call":
+                    raise Stop("bad_rpc")
                 reply = session.codex(msg["method"], msg.get("params", {}))
                 if "id" in msg:
                     require(reply is not None)
                     await send(id=msg["id"], result=reply)
                 continue
             require(msg["id"] == phase)
+            if "error" in msg:
+                if msg["error"].get("code") in (-32700, -32600, -32601, -32602):
+                    raise Stop("bad_rpc")
+                raise Stop("unsupported_setup" if phase < 3 else "model_error")
             result = msg["result"]
             if phase == 1:
+                session.phase = "thread"
                 await send(method="initialized")
                 await send(id=2, method="thread/start", params=dict(
                     ephemeral=True, isolatedDynamicTools=True, environments=[],
@@ -229,12 +306,14 @@ async def exchange(proc, session, prompt):
                 session.accept_thread(result)
                 if prompt is None:
                     return
+                session.phase = "turn"
                 await send(id=3, method="turn/start", params=dict(
                     threadId=session.thread, input=[dict(type="text", text=prompt)]))
             else:
                 require(phase == 3 and session.turn in (None, result["turn"]["id"]))
                 session.turn = result["turn"]["id"]
             phase += 1
+        session.phase = "shutdown"
         proc.stdin.close()
     while line := await proc.stdout.readline():
         budget -= len(line)
@@ -242,7 +321,9 @@ async def exchange(proc, session, prompt):
         event = json.loads(line)
         require("id" not in event)
         session.codex(event["method"], event.get("params", {}))
-    require(await proc.wait() == 0)
+    if await proc.wait() != 0:
+        raise Stop("transport")
+    session.phase = "complete"
 
 
 def disconnected(cwd):
@@ -257,7 +338,10 @@ def disconnected(cwd):
 
 async def launch(cli, binary, cwd, env, prompt, session):
     server = None
-    if cli == "codex":
+    if session.settings.get("transport") == "stdio-control":
+        require(cli == "codex" and prompt is not None)
+        argv = [sys.executable, "-IB", Path(__file__).parent / "standins/codex.py"]
+    elif cli == "codex":
         argv = [binary, "app-server", "--listen", "stdio://", "-c", "notify=[]",
                 "-c", 'web_search="disabled"']
         for feature in ("hooks", "plugins", "apps", "memories", "shell_tool", "shell_snapshot",
@@ -280,10 +364,16 @@ async def launch(cli, binary, cwd, env, prompt, session):
             stdin=asyncio.subprocess.PIPE if cli == "codex" else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         await asyncio.wait_for(exchange(proc, session, prompt), 10 if prompt is None else session.settings["seconds"])
-        return "finished"
+        return "finished" if prompt is None or session.complete() else "evidence_gap"
+    except Stop as error:
+        return error.args[0] if error.args[0] in REASONS else "protocol"
     except asyncio.TimeoutError:
         return "timeout"
-    except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, RecursionError):
+    except OSError:
+        return "transport"
+    except (json.JSONDecodeError, UnicodeError):
+        return "invalid_json"
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, RecursionError):
         return session.reason
     finally:
         if server:
@@ -359,3 +449,49 @@ def check_tools(files):
     require(denied.native.events[0]["op"] == "approve atlas"
             and denied.native.events[0]["result"] == "refused"
             and not denied.journal and denied.state == before and not denied.complete())
+
+
+def check_diagnostics():
+    """Exercise the framed client separately from the scripted success path."""
+    from unittest.mock import AsyncMock, Mock, patch
+
+    async def sample(frames):
+        session = Session("codex", dict(bytes=4096, seconds=2, model="sample", version="1",
+                                        transport="stdio-control"), {}, {})
+        proc = Mock(returncode=0)
+        proc.stdout = asyncio.StreamReader()
+        proc.stdin.drain = AsyncMock()
+        proc.wait = AsyncMock(return_value=0)
+        for frame in frames:
+            proc.stdout.feed_data((wire(frame) + "\n").encode())
+        proc.stdout.feed_eof()
+        with patch("asyncio.create_subprocess_exec", return_value=proc) as start:
+            reason = await launch("codex", None, None, {}, "fixture", session)
+            require(start.call_count == 1 and not session.delivered)
+        return session.phase, reason
+
+    init = dict(id=1, result={})
+    thread = dict(id=2, result=dict(thread=dict(id="t", ephemeral=True, cliVersion="1"),
+                                    isolatedDynamicTools=True, modelProvider="openai", model="sample"))
+    turn = dict(id="u", items=[], status="inProgress")
+    started = dict(method="turn/started", params=dict(threadId="t", turn=turn))
+    ready = [init, thread, started, dict(id=3, result=dict(turn=turn))]
+    error = dict(message="PRIVATE_SAMPLE", codexErrorInfo="modelNotFound")
+    params = dict(threadId="t", turnId="u", error=error)
+    cases = [
+        ([], "initialize", "eof"),
+        ([init, dict(id=2, error=dict(code=-32602, message="PRIVATE_SAMPLE"))], "thread", "bad_rpc"),
+        ([init, dict(id=2, result=dict(thread["result"], isolatedDynamicTools=False))],
+         "thread", "isolation_or_model"),
+        ([init, thread, dict(method="PRIVATE_SAMPLE", params={})], "turn", "unexpected_notification"),
+        (ready + [dict(method="error", params=dict(params, willRetry=False))], "events", "model_unavailable"),
+        (ready + [dict(method="error", params=dict(params, willRetry=True))], "events", "retry_requested"),
+        (ready + [dict(method="turn/completed", params=dict(threadId="t", turn=dict(turn, status="completed")))],
+         "complete", "evidence_gap"),
+        (ready + [dict(method="serverRequest/resolved", params=dict(threadId="t", requestId=123))],
+         "events", "protocol"),
+        (ready + [dict(id=4, method="item/commandExecution/requestApproval", params={})],
+         "events", "unexpected_request"),
+    ]
+    for frames, phase, reason in cases:
+        require(asyncio.run(sample(frames)) == (phase, reason))

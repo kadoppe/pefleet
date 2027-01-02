@@ -22,7 +22,8 @@ def sources():
     paths = [HERE / (name + ".py") for name in modules]
     if set(HERE.glob("*.py")) != set(paths):
         raise ValueError("review modules")
-    return paths + [SUITE / n for n in ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet")]
+    return paths + [HERE / "standins/codex.py"] + [
+        SUITE / n for n in ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet")]
 
 
 # Capture before importing fixture (which reads evals.json and cases.txt).
@@ -164,9 +165,11 @@ def controls():
                 else:
                     raise RuntimeError("revoked profile accepted")
     report["preflight"] = "checked"
-    from native import check_tools
+    from native import check_diagnostics, check_tools
     check_tools(files)
     report["native_tools"] = "checked"
+    check_diagnostics()
+    report["codex_diagnostics"] = "checked"
     return report
 
 
@@ -364,7 +367,8 @@ def read_cell(directory, manifest, plan_id, index):
     try:
         raw = path.read_bytes()
         record = json.loads(raw)
-        if (record["origin"] != "real" or
+        control = manifest.get("version") == 2 and manifest.get("mode") == "control"
+        if (record["origin"] != ("control" if control else "real") or
                 digest(raw) != json.loads((directory / f"{index}.digest").read_bytes())
                 or json.loads(marker.read_bytes()) != dict(plan=plan_id, order=index)
                 or record["plan"] != plan_id or record["order"] != index
@@ -376,7 +380,14 @@ def read_cell(directory, manifest, plan_id, index):
                 or record["cell"] != cell or record["before"]["id"] != cell["case"]
                 or record["cli"] != cell["cli"]):
             raise ValueError("binding")
-        return record, inspect(record)
+        outcome = inspect(record)
+        if manifest.get("version") == 2:
+            from native import PHASES, REASONS
+            if (record["phase"] not in PHASES or record["exit"] not in REASONS
+                    or control != (record["settings"]["transport"] == "stdio-control")):
+                raise ValueError("diagnostic")
+            outcome["diagnostic"] = dict(phase=record["phase"], reason=record["exit"])
+        return record, outcome
     except (ValueError, OSError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
         return None, dict(status="incomplete", reason="invalid")
 
@@ -389,7 +400,9 @@ def main():
     mac = commands.add_parser("mac", allow_abbrev=False)
     mac.add_argument("mode", choices=("smoke", "compare"))
     mac.add_argument("--cli", action="append", choices=CLIS, required=True)
-    mac.add_argument("--use-provider", action="store_true",
+    source = mac.add_mutually_exclusive_group()
+    source.add_argument("--stand-in", action="store_true", help="offline Codex question over stdio")
+    source.add_argument("--use-provider", action="store_true",
                      help="send synthetic tasks and skill text to the provider, possibly billable")
     for name in ("prepare", "plan", "preflight", "collect", "replay", "compare"):
         p = commands.add_parser(name)
@@ -409,6 +422,8 @@ def main():
     args = parser.parse_args()
     if args.command == "mac":
         from mac import run
+        if args.stand_in and (args.cli != ["codex"] or args.mode != "smoke"):
+            parser.error("stand-in requires smoke --cli codex")
         if STARTUP is None or harness(STARTUP) != harness():
             raise ValueError("changed before controls")
         return run(sys.modules[__name__], args)

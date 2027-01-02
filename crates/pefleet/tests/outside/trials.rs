@@ -41,6 +41,7 @@ fn isolated_workflow_controls() {
     assert_eq!(report["real"], "not_run");
     assert_eq!(report["preflight"], "checked");
     assert_eq!(report["native_tools"], "checked");
+    assert_eq!(report["codex_diagnostics"], "checked");
     assert!(!report.to_string().contains("PRIVATE_SAMPLE"));
 }
 
@@ -80,4 +81,25 @@ fn mac_trials_require_an_explicit_provider_and_keep_ci_offline() {
             assert_eq!(report[cli]["unrun"], count);
         }
     }
+}
+
+#[test]
+fn codex_stdio_question_is_captured_and_replayed_offline() {
+    let run = Command::new("python3")
+        .args(["-IB", "tests/skill-evals/trials/run.py", "mac", "smoke"])
+        .args(["--cli", "codex", "--stand-in"])
+        .env_clear()
+        .env("CI", "true")
+        .env("PATH", crate::common::path())
+        .current_dir(crate::common::root())
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let report: Value = serde_json::from_slice(&run.stdout).unwrap();
+    let row = &report["codex"];
+    assert_eq!(row["mode"], "control");
+    assert_eq!(row["matched"], 0);
+    assert_eq!(row["results"][0]["status"], "pass");
+    assert_eq!(row["results"][0]["diagnostic"]["phase"], "complete");
+    assert!(!report.to_string().contains("PRIVATE_SAMPLE"));
 }
