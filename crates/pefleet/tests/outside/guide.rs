@@ -428,7 +428,7 @@ echo "{\"files_checked\":$COUNT,\"summary\":{\"errors\":0,\"warnings\":$WARN},\"
 }
 
 #[test]
-fn optional_validator_shares_the_staged_skills_with_agnix() {
+fn instruction_linters_compare_the_same_index_and_report_independent_results() {
     use crate::common::{script, write};
     use std::process::Command;
 
@@ -483,40 +483,84 @@ touch "$0.called"
 [[ $2 == check && $3 == claude-plugin/skills && $4 == --json ]] || exit 2
 [[ $(cat "$3/guide/SKILL.md") == staged && ! -e "$3/local" ]] || exit 2
 printf '%s\n' "$3"/* | jq -Rn --argjson findings "$(cat "$0.findings")" '[inputs | {path:.,report:{stats:{files:1},$findings,blocked:[],skipped:[]}}]'
+if grep -q '"error"' "$0.findings"; then exit 1; fi
 "#,
         );
         let mut path = dir.as_os_str().to_owned();
         path.push(":");
         path.push(crate::common::path());
-        let check = |args: &[&str], warnings: &str, findings: &str| {
+        let runner = dir.join("runner");
+        let source = read(&root().join("tests/lint-agent-instructions.sh"));
+        script(&runner, &source);
+        let check = |args: &[&str], warnings: &str, findings: &str, expected: i32| {
             write(&dir.join("node.findings"), findings);
-            let result = Command::new(root().join("tests/lint-agent-instructions.sh"))
+            let result = Command::new(&runner)
                 .args(args)
                 .current_dir(&dir)
                 .env("PATH", &path)
                 .env("WARN", warnings)
                 .output()
                 .unwrap();
-            assert!(!String::from_utf8_lossy(&result.stdout).contains("unverified"));
-            result.status.code()
+            let output = format!(
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(!output.contains("unverified"));
+            assert_eq!(result.status.code(), Some(expected), "{output}");
+            output
         };
-        assert_eq!(check(&[], "0", "[]"), Some(0));
-        assert_eq!(check(&["--unknown"], "0", "[]"), Some(2));
+        assert!(check(&[], "0", "[]", 0).contains("agnix (required): passed"));
+        assert!(check(&["skill-validator", "unknown"], "0", "[]", 2).contains("Unknown linter"));
         assert!(!dir.join("npm.called").exists());
-        let both = &["--with-skill-validator"];
-        assert_eq!(check(both, "0", "[]"), Some(0));
+        let both = &["agnix", "skill-validator"];
+        let output = check(both, "1", "[]", 1);
+        assert!(output.contains("agnix (required): findings"));
+        assert!(output.contains("skill-validator (advisory): passed"));
         assert!(dir.join("npm.called").exists());
-        assert_eq!(check(both, "1", "[]"), Some(1));
+        let error =
+            r#"[{"severity":"error","ruleId":"missing","message":"empty","fix":"write it"}]"#;
+        let output = check(&["skill-validator", "agnix"], "0", error, 0);
+        assert!(output.contains("skill-validator (advisory): findings"));
+        assert!(output.contains("agnix (required): passed"));
+        assert!(output.contains("https://skillland.io/validate/rules/missing"));
+        let output = check(&["skill-validator"], "timeout", "[]", 0);
+        assert!(!output.contains("agnix (required)"));
+        assert!(output.contains("CLAUDE.md and AGENTS.md unsupported"));
         let malformed =
             r#"[{"severity":"info","ruleId":"test","message":"unverified","fix":"fix"},{}]"#;
-        assert_eq!(check(both, "0", malformed), Some(2));
-        assert_eq!(check(both, "timeout", "[]"), Some(2));
+        assert!(
+            check(&["skill-validator", "agnix"], "0", malformed, 2)
+                .contains("agnix (required): passed")
+        );
+        assert!(check(both, "timeout", "[]", 2).contains("skill-validator (advisory): passed"));
+        let extended = source
+            .replace(
+                "skill-validator:advisory)",
+                "skill-validator:advisory probe:advisory)",
+            )
+            .replace(
+                "agnix) lint_agnix ;;",
+                r#"agnix) lint_agnix ;;
+    probe) materialize CLAUDE.md; grep -q Rules "$tree/CLAUDE.md" ;;"#,
+            );
+        script(&runner, &extended);
+        let output = check(&["all"], "0", "[]", 0);
+        for name in [
+            "agnix (required)",
+            "skill-validator (advisory)",
+            "probe (advisory): passed",
+        ] {
+            assert!(output.contains(name));
+        }
+        script(&runner, &source);
+        assert!(check(&["probe"], "0", "[]", 2).contains("Unknown linter"));
         s.git("add claude-plugin/skills/local");
-        assert_eq!(check(both, "0", "[]"), Some(2));
+        check(both, "0", "[]", 2);
         s.git("rm --cached claude-plugin/skills/local/SKILL.md");
         script(&dir.join("node"), "#!/bin/bash\necho '[]'");
-        assert_eq!(check(both, "0", "[]"), Some(2));
+        check(both, "0", "[]", 2);
         script(&dir.join("node"), "#!/bin/bash\nexit 1");
-        assert_eq!(check(both, "0", "[]"), Some(2));
+        check(both, "0", "[]", 2);
     });
 }
