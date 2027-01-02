@@ -200,7 +200,13 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
                 let kind = Kind::No;
                 return Err(Halt::Refused(Refusal { kind, text }));
             }
-            let source = saved.map(|at| crate::engine::AnswerSource::Inbox(at, answers));
+            use pefleet_kernel::queue::AnswerRoute;
+            let route = if answers {
+                AnswerRoute::WorkerAnswer
+            } else {
+                AnswerRoute::Inbox
+            };
+            let source = saved.map(|at| crate::engine::AnswerSource::Inbox(at, route));
             let settled = if let Some(target) = target {
                 let stale = || {
                     Halt::Refused(Refusal {

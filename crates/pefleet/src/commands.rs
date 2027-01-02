@@ -1827,10 +1827,27 @@ fn back_to_gate(engine: &Engine, words: &[&str]) -> Done {
 fn accept(engine: &Engine, words: &[&str]) -> Done {
     let (source, words) = from_answer(words);
     need_queue(engine)?;
+    // The inbox subprocess still uses all ordinary accept checks.
+    let (park, words) = match words {
+        ["--inbox-park", since, id] if source.is_none() => (Some(*since), std::slice::from_ref(id)),
+        _ => (None, words),
+    };
     let id = only_id(engine, "accept", words, "usage: accept <id>")?;
     recover_check(engine, &id);
     let left = comments_left(engine, &id);
-    let seen = engine.store.read()?.stamp(&id);
+    let queue = engine.store.read()?;
+    let seen = queue.stamp(&id);
+    let source = if let Some(since) = park {
+        let stop = queue.goal(&id).and_then(pefleet_kernel::cards::Stop::of);
+        if !stop
+            .is_some_and(|s| s.why == "park" && s.since.is_some_and(|at| at.to_string() == since))
+        {
+            return told("The goal is not parked there any more.");
+        }
+        Some(crate::engine::AnswerSource::Park)
+    } else {
+        source
+    };
     let asked = engine.ask_answer(
         Some(&id),
         &|known| Event::Accept {

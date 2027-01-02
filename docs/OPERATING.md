@@ -1287,7 +1287,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `unpaused` | A person has ended the pause, so the goal waits at its gate for them again |
 | `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
-| `decision_applied` | pefleet acted on an inbox verdict or a taken goal reply linked with `--from-answer`. See below |
+| `decision_applied` | pefleet applied an inbox decision (including a reviewed park or a proposal to finish without a PR) or acted on a taken goal reply linked with `--from-answer`. See below |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |

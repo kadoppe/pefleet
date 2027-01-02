@@ -59,8 +59,75 @@ pub struct Applied {
 
 const RESULTS: &str = "decision_results_v1";
 
+/// Provenance checked by the caller for this one settlement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AnswerRoute {
+    Inbox,
+    WorkerAnswer,
+    Operator,
+}
+
+impl crate::Decision {
+    /// Include the result in the decision before its queue is checked and written.
+    pub fn record_answer(
+        &mut self,
+        before: &Queue,
+        event: &crate::Event,
+        route: Option<AnswerRoute>,
+        now: Time,
+    ) -> Result<Option<Applied>, String> {
+        use crate::Event;
+        let (goal, action) = match event {
+            Event::AnswerNoPr { goal, .. } => {
+                let last = self
+                    .queue
+                    .goal(goal)
+                    .and_then(|g| items(g.get("no_pr_decisions")).last());
+                match last.and_then(|v| v["decision"].as_str()) {
+                    Some("approved") => (goal, "approved"),
+                    Some("rejected") => (goal, "rejected"),
+                    _ => return Ok(None), // changed evidence expired the proposal
+                }
+            }
+            Event::Reject { goal, by, .. } if by.via == crate::event::INBOX && by.is_inbox() => {
+                (goal, "rejected")
+            }
+            _ if route.is_none() => return Ok(None),
+            Event::Approve { goal, .. } => (goal, "approved"),
+            Event::Reject { goal, .. } if route == Some(AnswerRoute::WorkerAnswer) => {
+                (goal, "answered")
+            }
+            Event::Reject { goal, .. } => (goal, "rejected"),
+            Event::Continue { goal, .. } => (goal, "continued"),
+            Event::Accept { goal, .. } => (goal, "accepted"),
+            _ => return Ok(None),
+        };
+        let previous = before.goal(goal).ok_or("missing original goal")?;
+        let stop = crate::cards::Stop::of(previous).ok_or("missing original stop")?;
+        let current = self.queue.goal(goal).ok_or("missing resulting goal")?;
+        let result = Applied {
+            goal: goal.clone(),
+            action: action.into(),
+            at: now,
+            route: if route == Some(AnswerRoute::Operator) {
+                "operator"
+            } else {
+                "inbox"
+            }
+            .into(),
+            kind: stop.why,
+            since: stop.since,
+            step: previous.step_name(),
+            state: current.status_text(),
+            next_step: (current.text("status") != Some("done")).then(|| current.step_name()),
+        };
+        self.queue.record_result(&result)?;
+        Ok(Some(result))
+    }
+}
+
 impl Queue {
-    pub fn record_result(&mut self, result: &Applied) -> Result<(), String> {
+    fn record_result(&mut self, result: &Applied) -> Result<(), String> {
         let entries = self
             .top
             .entry(RESULTS)
