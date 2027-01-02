@@ -13,9 +13,23 @@ import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+SUITE = HERE.parent
+
+
+def sources():
+    modules = ("bridge", "client", "collect", "fake", "fixture", "isolation", "mac",
+               "native", "probe", "run", "trace")
+    paths = [HERE / (name + ".py") for name in modules]
+    if set(HERE.glob("*.py")) != set(paths):
+        raise ValueError("review modules")
+    return paths + [SUITE / n for n in ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet")]
+
+
+# Capture before importing fixture (which reads evals.json and cases.txt).
+STARTUP = {p: p.read_bytes() for p in sources()} if sys.argv[1:2] == ["mac"] else None
 sys.path.insert(0, str(HERE))
 from collect import BWRAP, LIMIT, PROFILE, trial
-from fixture import CASES, SKILLS, SUITE, WRITTEN
+from fixture import CASES, SKILLS, WRITTEN
 from isolation import blocker, dedicated, host
 from trace import digest, replay, wire
 
@@ -160,15 +174,6 @@ def inspect(record):
     if record is None:
         return dict(status="incomplete", reason="missing")
     return replay(record)
-
-
-def sources():
-    modules = ("bridge", "client", "collect", "fake", "fixture", "isolation", "mac",
-               "native", "probe", "run", "trace")
-    paths = [HERE / (name + ".py") for name in modules]
-    if set(HERE.glob("*.py")) != set(paths):
-        raise ValueError("review modules")
-    return paths + [SUITE / n for n in ("stage.sh", "cases.txt", "evals.json", "check.jq", "pefleet")]
 
 
 def harness(captured=None):
@@ -404,6 +409,8 @@ def main():
     args = parser.parse_args()
     if args.command == "mac":
         from mac import run
+        if STARTUP is None or harness(STARTUP) != harness():
+            raise ValueError("changed before controls")
         return run(sys.modules[__name__], args)
     if args.command == "host":
         print(wire(host()))
@@ -465,6 +472,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except KeyboardInterrupt:
+        print('{"status":"incomplete","reason":"interrupted"}')
+        sys.exit(130)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError):
         print('{"status":"incomplete","reason":"preparation_or_input"}')
         sys.exit(2)

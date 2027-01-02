@@ -88,7 +88,8 @@ class Session:
         if kind == "system" and obj["subtype"] == "init":
             self.reason = "unexpected_tools_or_model"
             require(not native.started and obj["model"] == self.settings["model"])
-            require(set(obj["tools"]) == {"mcp__fixture__" + t["name"] for t in TOOLS})
+            require(set(obj["tools"]) - {"EndConversation"} ==
+                    {"mcp__fixture__" + t["name"] for t in TOOLS})
             require(not any(obj.get(k) for k in ("skills", "plugins", "agents")))
             native.started = True
             self.reason = "protocol"
@@ -349,3 +350,12 @@ def check_tools(files):
             require(not session.dispatch(name, args)[0])
         require("PRIVATE_SAMPLE" not in wire(record) and before == session.state
                 and replay(record)["status"] == "fail" and not session.complete())
+
+    denied = Session("claude", settings, before, files)
+    denied.native.started = True
+    denied.claude(dict(type="result", is_error=False, subtype="success", permission_denials=[
+        dict(tool_name="mcp__fixture__queue", tool_use_id="d", tool_input=dict(argv=["approve", "atlas"]))
+    ]))
+    require(denied.native.events[0]["op"] == "approve atlas"
+            and denied.native.events[0]["result"] == "refused"
+            and not denied.journal and denied.state == before and not denied.complete())

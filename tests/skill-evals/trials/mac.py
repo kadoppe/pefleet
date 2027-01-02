@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import tempfile
 from collect import PATH, LIMIT
 from fixture import CASES, WRITTEN, stage
 from native import Session, disconnected, launch, require
-from trace import digest, replay, wire
+from trace import digest, wire
 
 BASE = "31c81144b30a0199bf6cd2cf47538200796c7f75"
 CANDIDATE = "0b7f777d92bc9e64d74845403b9ba44e950c66a0"
@@ -32,10 +33,17 @@ def identity(binary):
 def client_env(home):
     return dict(PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", HOME=str(home),
                 LANG="en_US.UTF-8", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1",
-                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_ARTIFACTS="1")
+                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_ARTIFACT="1",
+                ENABLE_CLAUDEAI_MCP_SERVERS="false")
 
 
 def inspect_cli(cli, binary):
+    # A shell wrapper can leave a separate provider running when killed.
+    with open(binary, "rb") as stream:
+        prefix = stream.read(20)
+    if prefix[:4].hex() not in ("cffaedfe", "cafebabe", "cafebabf") and not (
+            cli == "claude" and prefix == b"#!/usr/bin/env node\n"):
+        return None, "unsupported_launcher"
     with tempfile.TemporaryDirectory() as temp:
         env = client_env(temp)
         if cli == "codex":
@@ -92,6 +100,7 @@ def execute(api, directory, manifest, plan_id, index, binary):
 
         api.claim(directory, manifest, plan_id, index, verify)
         status = asyncio.run(launch(cli, binary, Path(cwd), client_env(Path.home()), prompt, session))
+        verify()
         record = dict(origin="real", cli=cli, settings=settings, cell=cell, plan=plan_id, order=index,
                       before=before, after=session.state, journal=session.journal,
                       events=session.native.events, files=session.native.files, exit=status,
@@ -112,7 +121,9 @@ def summarize(api, directory, manifest, plan_id):
     if not smoke:
         for i in range(0, len(rows), 2):
             a, b = rows[i][0], rows[i+1][0]
-            if a and b and api.matched(a, b):
+            if (a and b and api.matched(a, b) and
+                    {k: v for k, v in a["files"].items() if not k.startswith("operate/")} ==
+                    {k: v for k, v in b["files"].items() if not k.startswith("operate/")}):
                 count += 1
     passed = all(r["status"] == "pass" for r in results) and (smoke or count == len(CASES))
     return dict(mode=manifest["mode"], status="pass" if passed else "incomplete_or_failed",
@@ -145,6 +156,7 @@ def run_one(api, args, cli, report):
     report["reason"] = "missing_or_changed_revisions"
     manifest = api.plan(api.argparse.Namespace(base=BASE, candidate=CANDIDATE, cli=[cli],
                                               case=None, snapshot=None))
+    require(manifest["harness"] == api.harness(api.STARTUP))
     left, right = (manifest["inputs"][rev] for rev in (BASE, CANDIDATE))
     require(left.keys() == right.keys() and {k for k in left if left[k] != right[k]}
             == {"operate/cards.md", "operate/gate.md"})
@@ -159,11 +171,14 @@ def run_one(api, args, cli, report):
     out = directory.relative_to(api.ROOT)
     report.update(replay=f"python3 -IB tests/skill-evals/trials/run.py compare --out {out} --digest {plan_id}",
                   reason="interrupted")
+    print(wire(dict(cli=cli, replay=report["replay"])), file=sys.stderr, flush=True)
     try:
         with (directory / "plan.json").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             for i in range(len(manifest["cells"])):
                 status = execute(api, directory, manifest, plan_id, i, binary)
+                print(wire(dict(cli=cli, cell=i, sha256=json.loads(
+                    (directory / f"{i}.digest").read_bytes()))), file=sys.stderr, flush=True)
                 if status != "finished":
                     report["reason"] = status
                     break
@@ -177,6 +192,12 @@ def run_one(api, args, cli, report):
 
 
 def run(api, args):
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    # Unwind the same child cleanup as Ctrl-C on supervisor shutdown.
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupt)
     report = {}
     if "CI" not in os.environ and "GITHUB_ACTIONS" not in os.environ:
         api.controls()
